@@ -2104,3 +2104,29 @@ FS 或 L0 新运行时验收。
   `951eab4f8d145ab39ad4e6925b84ba1a41cecae98232a02f8803721a4beb65ca`，
   FS socket 可用，专用 CKM Server 保持 2/2 Ready。仅验证源码构建的临时
   二进制；本轮未发布镜像或 Helm Chart。
+
+## 2026-11-30 提交 a5d4bfa 后 218 复测
+
+- `a5d4bfa` 已推送到 GitHub `origin/main`。`git diff --check`、
+  `cd fs && go test ./...` 和 `go test -race ./seccomp` 通过。由该提交构建的
+  静态 FS 二进制 SHA256 为
+  `d22a956c92be3910700164ed145271ce85ba0e7d500c91278d09b4905d817846`。
+- 在专用 CKM `k3k-console-164315/ckm-sysrunc-fresh-1125` 的 L1 release
+  临时替换 FS 二进制，确认运行中 `/proc/<pid>/exe` 与上述 SHA256 一致，
+  `sysfs.sock` 和 `sysfs-seccomp.sock` 均可用。测试 Pod
+  `default/sysrunc-proc-fastpath-a5d4bfa` 的 UID 为
+  `94cd49b3-3a46-46b8-a71d-955e3a7b6532`，`sysrunc.io/fs=true`，
+  `runtimeClassName=sysrunc`，Running、重启 0；CRI sandbox 为
+  `SANDBOX_READY`，`runtimeHandler=sysrunc`，`/proc/sys` 是 `sysruncfs` FUSE 挂载。
+- 直接 syscall 探针通过：`openat` 读取
+  `/proc/sys/user/max_user_namespaces`，`openat2` 读取
+  `/proc/sys/kernel/threads-max` 和
+  `/proc/sys/net/ipv4/conf/all/forwarding`，普通只读 fd 均为 memfd；
+  `O_NONBLOCK` 打开的 fd 均回退 FUSE，内容分别一致为 `2147483647`、
+  `1539254`、`1`。`getdents64` 读取 `/proc/sys/user` 返回 496 字节，
+  FS 日志记录 `getdents64 fast path served /proc/sys/user through seccomp notify`。
+  `/proc/sys/kernel/hostname` 的 `statx` 成功，mode `0644`、size `4096`。
+- 测试 Pod 已删除，原 FS 二进制已恢复；运行中进程 SHA256 为
+  `951eab4f8d145ab39ad4e6925b84ba1a41cecae98232a02f8803721a4beb65ca`，
+  FS 两个 socket 可用，专用 CKM Server 2/2 Ready，原有 L1 工作负载状态正常。
+  本次为提交后源码二进制实测，未发布镜像或 Helm Chart。
