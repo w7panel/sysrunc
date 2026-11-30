@@ -50,6 +50,14 @@ type PassThrough struct {
 	domain.HandlerBase
 }
 
+var procSnapshotInvalidator func(string)
+
+// SetProcSnapshotInvalidator keeps seccomp snapshots in step with FUSE writes.
+// It is installed during FS startup, before handlers begin serving requests.
+func SetProcSnapshotInvalidator(invalidate func(string)) {
+	procSnapshotInvalidator = invalidate
+}
+
 var PassThrough_Handler = &PassThrough{
 	domain.HandlerBase{
 		Name:    "PassThrough",
@@ -304,6 +312,9 @@ func (h *PassThrough) WriteWithNS(
 
 	if len, err = h.pushFile(process, namespaces, n, req.Offset, req.Data); err != nil {
 		return 0, err
+	}
+	if procSnapshotInvalidator != nil {
+		procSnapshotInvalidator(path)
 	}
 
 	// If the write comes from a process inside the sys container's namespaces,

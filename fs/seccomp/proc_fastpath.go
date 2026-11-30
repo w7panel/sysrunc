@@ -481,39 +481,20 @@ func (t *syscallTracer) tryProcPassthroughOpen(req *sysRequest, notifyFD int32, 
 		t.service.procHandlers == nil || t.service.prs == nil {
 		return nil, false
 	}
-	service := t.service.procHandlers
-	node := service.IOService().NewIOnode(filepath.Base(path), path, 0444)
-	handler, ok := service.LookupHandler(node)
-	if !ok || !procPassthroughHandlerPath(handler, path) {
-		return nil, false
-	}
-	// Check the caller's mounted view before bypassing it. A bind mount,
-	// masked path, or non-FUSE file must retain the kernel's path resolution.
-	traceePath := fmt.Sprintf("/proc/%d/root%s", req.Pid, path)
-	traceeMount := fmt.Sprintf("/proc/%d/root/proc/sys", req.Pid)
-	var fsStat unix.Statfs_t
-	var fileStat unix.Stat_t
-	var mountStat unix.Stat_t
-	if unix.Statfs(traceePath, &fsStat) != nil || fsStat.Type != unix.FUSE_SUPER_MAGIC ||
-		unix.Stat(traceeMount, &mountStat) != nil ||
-		unix.Lstat(traceePath, &fileStat) != nil || fileStat.Dev != mountStat.Dev ||
-		fileStat.Mode&unix.S_IFMT != unix.S_IFREG ||
-		fileStat.Mode&0004 == 0 {
-		return nil, false
-	}
 	process := t.service.prs.ProcessCreate(req.Pid, 0, 0)
-	cntr = t.procStateContainer(cntr)
-	owner := service.AcquireResourceOwner(cntr)
-	defer service.ReleaseResourceOwner(owner)
-	node.SetOpenFlags(unix.O_RDONLY)
-	readReq := &domain.HandlerRequest{
-		Pid: req.Pid, Uid: process.Uid(), Gid: process.Gid(),
-		Container: cntr, ResourceOwner: owner, SkipWorker: true,
+	cacheable := domain.ProcessNsMatch(process, cntr.InitProc())
+	if cacheable {
+		if cachedFD, ok := t.service.procCache.open(cntr.ID(), path); ok {
+			defer unix.Close(cachedFD)
+			opener := openat2SyscallInfo{flags: flags, notifyFd: notifyFD, syscallCtx: syscallCtx{reqId: req.ID}}
+			newFD, err := opener.injectFd(cachedFD)
+			if err == nil {
+				return t.createSuccessResponseWithRetValue(req.ID, uint64(newFD)), true
+			}
+			return t.createContinueResponse(req.ID), true
+		}
 	}
-	if _, err := handler.Open(node, readReq); err != nil {
-		return nil, false
-	}
-	data, err := readProcHandlerSnapshot(handler, node, readReq)
+	data, err := t.readProcPassthroughSnapshot(req.Pid, cntr, path)
 	if err != nil {
 		return nil, false
 	}
@@ -522,12 +503,58 @@ func (t *syscallTracer) tryProcPassthroughOpen(req *sysRequest, notifyFD int32, 
 		return nil, false
 	}
 	defer unix.Close(memfd)
+	if cacheable {
+		t.service.procCache.putIf(cntr.ID(), path, memfd, func() bool {
+			return t.service.css.ContainerLookupById(cntr.ID()) == cntr
+		})
+	}
 	opener := openat2SyscallInfo{flags: flags, notifyFd: notifyFD, syscallCtx: syscallCtx{reqId: req.ID}}
 	newFD, err := opener.injectFd(memfd)
 	if err != nil {
 		return t.createContinueResponse(req.ID), true
 	}
 	return t.createSuccessResponseWithRetValue(req.ID, uint64(newFD)), true
+}
+
+func (t *syscallTracer) readProcPassthroughSnapshot(pid uint32, cntr domain.ContainerIface, path string) ([]byte, error) {
+	if !procPassthroughPath(path) || cntr == nil || procPathMasked(path, cntr.ProcMaskPaths()) ||
+		t.service.procHandlers == nil || t.service.prs == nil {
+		return nil, syscall.EINVAL
+	}
+	service := t.service.procHandlers
+	node := service.IOService().NewIOnode(filepath.Base(path), path, 0444)
+	handler, ok := service.LookupHandler(node)
+	if !ok || !procPassthroughHandlerPath(handler, path) {
+		return nil, syscall.EINVAL
+	}
+	// Check the caller's mounted view before bypassing it. A bind mount,
+	// masked path, or non-FUSE file must retain the kernel's path resolution.
+	traceePath := fmt.Sprintf("/proc/%d/root%s", pid, path)
+	traceeMount := fmt.Sprintf("/proc/%d/root/proc/sys", pid)
+	var fsStat unix.Statfs_t
+	var fileStat unix.Stat_t
+	var mountStat unix.Stat_t
+	if unix.Statfs(traceePath, &fsStat) != nil || fsStat.Type != unix.FUSE_SUPER_MAGIC ||
+		unix.Stat(traceeMount, &mountStat) != nil ||
+		unix.Lstat(traceePath, &fileStat) != nil || fileStat.Dev != mountStat.Dev ||
+		fileStat.Mode&unix.S_IFMT != unix.S_IFREG ||
+		fileStat.Mode&0004 == 0 {
+		return nil, syscall.EINVAL
+	}
+	process := t.service.prs.ProcessCreate(pid, 0, 0)
+	cntr = t.procStateContainer(cntr)
+	owner := service.AcquireResourceOwner(cntr)
+	defer service.ReleaseResourceOwner(owner)
+	node.SetOpenFlags(unix.O_RDONLY)
+	readReq := &domain.HandlerRequest{
+		Pid: pid, Uid: process.Uid(), Gid: process.Gid(),
+		Container: cntr, ResourceOwner: owner, SkipWorker: true,
+	}
+	if _, err := handler.Open(node, readReq); err != nil {
+		return nil, err
+	}
+	data, err := readProcHandlerSnapshot(handler, node, readReq)
+	return data, err
 }
 
 // These handlers delegate unknown files to the passthrough handler. The

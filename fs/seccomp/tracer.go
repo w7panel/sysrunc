@@ -107,6 +107,7 @@ type SyscallMonitorService struct {
 		ReadResource(context.Context, string, uint32, string) ([]byte, error)
 	}
 	procHandlers           domain.HandlerServiceIface
+	procCache              procSnapshotCache
 	fdStore                *fdStore
 	brokerStore            *brokerStore
 	inheritedListeners     []int
@@ -189,6 +190,78 @@ func (scs *SyscallMonitorService) SetProcHandlers(handlers domain.HandlerService
 
 func NewSyscallMonitorService() *SyscallMonitorService {
 	return &SyscallMonitorService{}
+}
+
+// PrepareProcSnapshots builds the common read-only proc backing files after a
+// container has registered. Other passthrough paths are populated on first use.
+func (scs *SyscallMonitorService) PrepareProcSnapshots(id string) {
+	if scs.tracer == nil || scs.css == nil || scs.procHandlers == nil || scs.prs == nil {
+		return
+	}
+	scs.procCache.remove(id, false)
+	// Registration can finish before the runtime mounts sysruncfs into the
+	// tracee's view. Warm in the background so registration stays nonblocking,
+	// then retry briefly until that mount becomes visible.
+	go scs.prewarmProcSnapshots(id)
+}
+
+func (scs *SyscallMonitorService) prewarmProcSnapshots(id string) {
+	ready := make([]bool, len(prewarmProcSnapshots))
+	lastErrors := make([]error, len(prewarmProcSnapshots))
+	for attempt := 0; attempt < 100; attempt++ {
+		cntr := scs.css.ContainerLookupById(id)
+		if cntr == nil {
+			return
+		}
+		if cntr.InitProc() != nil {
+			allReady := true
+			for i, path := range prewarmProcSnapshots {
+				if ready[i] || procPathMasked(path, cntr.ProcMaskPaths()) {
+					continue
+				}
+				data, err := scs.tracer.readProcPassthroughSnapshot(cntr.InitPid(), cntr, path)
+				if err != nil {
+					lastErrors[i] = err
+					allReady = false
+					continue
+				}
+				fd, err := makeReadOnlyProcFD("sysrunc-"+filepath.Base(path), data)
+				if err != nil {
+					lastErrors[i] = err
+					allReady = false
+					continue
+				}
+				stored := scs.procCache.putIf(id, path, fd, func() bool {
+					return scs.css.ContainerLookupById(id) == cntr
+				})
+				unix.Close(fd)
+				if !stored {
+					return
+				}
+				ready[i] = true
+				logrus.Infof("proc snapshot prewarmed for container %s: %s (attempt %d)", id, path, attempt+1)
+			}
+			if allReady {
+				return
+			}
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	for i, path := range prewarmProcSnapshots {
+		if !ready[i] {
+			logrus.Warnf("proc snapshot prewarm skipped for container %s: %s: %v", id, path, lastErrors[i])
+		}
+	}
+}
+
+// DropProcSnapshots releases backing descriptors when a container exits, or
+// disables the shortcut after its mount view may have changed.
+func (scs *SyscallMonitorService) DropProcSnapshots(id string, disable bool) {
+	scs.procCache.remove(id, disable)
+}
+
+func (scs *SyscallMonitorService) InvalidateProcSnapshotPath(path string) {
+	scs.procCache.invalidate(path)
 }
 
 func (scs *SyscallMonitorService) Setup(
@@ -697,9 +770,11 @@ func (t *syscallTracer) processSyscall(
 		resp, err = t.processGetdents64(req, fd, cntr)
 
 	case "mount":
+		t.service.DropProcSnapshots(cntrID, true)
 		resp, err = t.processMount(req, fd, cntr)
 
 	case "umount2":
+		t.service.DropProcSnapshots(cntrID, true)
 		resp, err = t.processUmount(req, fd, cntr)
 
 	case "reboot":

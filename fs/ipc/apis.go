@@ -27,17 +27,28 @@ import (
 )
 
 type ipcService struct {
-	grpcServer *grpc.Server
-	css        domain.ContainerStateServiceIface
-	prs        domain.ProcessServiceIface
-	ios        domain.IOServiceIface
-	workers    *worker.Supervisor
-	checkpoint func() error
+	grpcServer    *grpc.Server
+	css           domain.ContainerStateServiceIface
+	prs           domain.ProcessServiceIface
+	ios           domain.IOServiceIface
+	workers       *worker.Supervisor
+	checkpoint    func() error
+	procSnapshots interface {
+		PrepareProcSnapshots(string)
+		DropProcSnapshots(string, bool)
+	}
 }
 
 // SetWorkers attaches the process supervisor without changing the public
 // IpcServiceIface used by existing service implementations and tests.
 func (ips *ipcService) SetWorkers(workers *worker.Supervisor) { ips.workers = workers }
+
+func (ips *ipcService) SetProcSnapshots(snapshots interface {
+	PrepareProcSnapshots(string)
+	DropProcSnapshots(string, bool)
+}) {
+	ips.procSnapshots = snapshots
+}
 
 // SetCheckpoint persists completed registrations before their RPC succeeds.
 func (ips *ipcService) SetCheckpoint(checkpoint func() error) { ips.checkpoint = checkpoint }
@@ -142,6 +153,9 @@ func ContainerRegister(ctx interface{}, data *grpc.ContainerData) error {
 			return err
 		}
 	}
+	if ipcService.procSnapshots != nil {
+		ipcService.procSnapshots.PrepareProcSnapshots(data.Id)
+	}
 	if err := ipcService.checkpointState(); err != nil {
 		return grpcStatus.Errorf(grpcCodes.Internal, "save FS recovery checkpoint: %v", err)
 	}
@@ -169,6 +183,9 @@ func ContainerUnregister(ctx interface{}, data *grpc.ContainerData) error {
 	}
 	if ipcService.workers != nil {
 		ipcService.workers.Unregister(data.Id)
+	}
+	if ipcService.procSnapshots != nil {
+		ipcService.procSnapshots.DropProcSnapshots(data.Id, false)
 	}
 	if err := ipcService.checkpointState(); err != nil {
 		return grpcStatus.Errorf(grpcCodes.Internal, "save FS recovery checkpoint: %v", err)

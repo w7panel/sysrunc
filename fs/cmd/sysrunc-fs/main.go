@@ -513,8 +513,17 @@ func main() {
 		syscallMonitorService.SetStatReader(workers)
 		syscallMonitorService.SetResourceReader(workers)
 		syscallMonitorService.SetProcHandlers(handlerService)
+		implementations.SetProcSnapshotInvalidator(syscallMonitorService.InvalidateProcSnapshotPath)
 		if endpoint, ok := ipcService.(interface{ SetWorkers(*worker.Supervisor) }); ok {
 			endpoint.SetWorkers(workers)
+		}
+		if endpoint, ok := ipcService.(interface {
+			SetProcSnapshots(interface {
+				PrepareProcSnapshots(string)
+				DropProcSnapshots(string, bool)
+			})
+		}); ok {
+			endpoint.SetProcSnapshots(syscallMonitorService)
 		}
 		if recoveryState != nil {
 			recoveryState.workers = workers
@@ -533,6 +542,11 @@ func main() {
 			ctx.Bool("allow-immutable-unmounts"),
 			ctx.GlobalString("seccomp-fd-release"),
 		)
+		if recoveryState != nil {
+			for _, restored := range recoveryState.restored {
+				syscallMonitorService.PrepareProcSnapshots(restored.ID)
+			}
+		}
 
 		if recoveryState != nil {
 			if err := syscallMonitorService.RestoreSessions(); err != nil {

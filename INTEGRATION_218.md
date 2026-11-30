@@ -2172,3 +2172,45 @@ FS 或 L0 新运行时验收。
 - 测试结束后删除临时 Pod，恢复原 FS；运行中进程 SHA256 回到
   `951eab4f8d145ab39ad4e6925b84ba1a41cecae98232a02f8803721a4beb65ca`，
   两个 FS socket 可用，专用 CKM Server 2/2 Ready，原有 L1 工作负载正常。
+
+## 2026-11-30 容器级 proc snapshot 缓存优化与 218 复测
+
+- `/proc/sys` 透传只读快路径改为按容器 ID 和路径保存已封存的 memfd。
+  `max_user_namespaces`、`threads-max` 在容器注册后异步预热；注册时挂载尚未
+  可见则短时重试，其他符合条件的透传路径在首次访问时填充，上限每容器
+  128 个。热路径只查缓存、重新打开已有 memfd 取得独立读偏移，再用
+  seccomp `ADDFD` 注入；不再每次重新检查 FUSE 挂载和创建 memfd。
+  FUSE 透传写入使同路径缓存立即失效，`mount`/`umount2` 使该容器缓存
+  停用；外部修改按 5 秒有效期在下次打开时刷新。
+- `cd fs && go test ./...`、`go test -race ./seccomp ./handler/implementations`
+  通过。测试覆盖独立 fd 读偏移、只读权限、写入失效、过期与已注销容器
+  拒绝填充。
+- 在 218 专用 CKM 创建 `default/sysrunc-io-cache-prewarm2-1130`，Pod UID
+  `93647a2b-814b-482e-af24-30c2ed57e1e8`，配置 `sysrunc.io/fs=true`、
+  `runtimeClassName=sysrunc`，CRI sandbox 为 `SANDBOX_READY` 且
+  `runtimeHandler=sysrunc`。源码构建的临时 FS 二进制 SHA256
+  `03e64378c8c204256fa7e5d8b98b4890f5fdf6052f4fe158354bb059c5afc571`
+  运行时，日志记录两条路径均在容器注册后的第 2 次尝试完成预热；同一
+  静态探针首次 `openat`、读、关闭为 276 µs，随后为 164/141 µs。
+- 加入快速注销时的缓存填充竞态保护后，最终临时 FS 二进制 SHA256
+  `9abc7d66aa86c0e74ddd97d7d7149acf4b925c95b9066c3bb90d6843598a501b`。
+  同一 Pod、同一静态探针，每组预热 1000 次，再测 500 次 × 3 轮；下表为
+  三轮中位数，路径均为 `/proc/sys/user/max_user_namespaces`，值均为
+  `2147483647`：
+
+| 每次打开、读一次、关闭 | 原 FS | 上一版优化 FS | 本轮最终 FS |
+| --- | ---: | ---: | ---: |
+| `openat` | 17,584 µs/次 | 25,338 µs/次 | 185 µs/次 |
+| `openat2` | 25,830 µs/次 | 25,239 µs/次 | 200 µs/次 |
+| `openat O_NONBLOCK`（FUSE 对照） | 17,474 µs/次 | 16,527 µs/次 | 18,406 µs/次 |
+
+- 最终 `openat` 相对原 FS 约快 95 倍，相对上一版优化 FS 约快 137 倍；
+  `openat2` 相对原 FS 约快 129 倍。普通只读 fd 指向 memfd，
+  `O_NONBLOCK` fd 仍指向 FUSE。对照组的变化说明测试环境有数百分点漂移；
+  这些结果是微基准，不代表应用端到端吞吐。5 秒有效期意味着到期后的
+  首次打开仍会承担一次刷新成本。
+- 四个本轮临时 Pod 已删除。L1 release 的 FS 已恢复原版，磁盘文件与
+  运行中进程 SHA256 都为
+  `951eab4f8d145ab39ad4e6925b84ba1a41cecae98232a02f8803721a4beb65ca`；
+  两个 FS socket 可用，专用 CKM Server 2/2 Ready，原有 L1 工作负载正常。
+  本轮仅测试源码构建的临时 FS 二进制，未发布新镜像或 Chart。
