@@ -58,7 +58,6 @@ type recoveryRunner struct {
 	repairMu                                        sync.Mutex
 	statsMu                                         sync.Mutex
 	repaired                                        sync.Map
-	fallbackDone                                    sync.Map
 	silentDone                                      map[string]map[uint64]bool
 	pendingMounts                                   map[string][]string
 	attempts, succeeded, failed, stale, skipped     uint64
@@ -187,9 +186,9 @@ func prepareRecovery(css domain.ContainerStateServiceIface, fss *fuse.FuseServer
 		if !brokerRecovery {
 			return nil, err
 		}
-		// L1 user namespaces may not permit BPF attachment. The bounded
+		// L1 user namespaces may not permit BPF attachment. The startup
 		// namespace scan still repairs disconnected mounts without events.
-		logrus.WithError(err).Warn("FUSE fault events unavailable; using namespace scan")
+		logrus.WithError(err).Warn("FUSE fault events unavailable; using one-time startup namespace scan")
 		r.events = &idleRecoveryEvents{done: make(chan struct{})}
 	}
 	if saved != nil {
@@ -402,7 +401,6 @@ func (r *recoveryRunner) forgetRecords(dead map[string]bool) {
 	}
 	r.recordsMu.Unlock()
 	for id := range dead {
-		r.fallbackDone.Delete(id)
 		delete(r.silentDone, id)
 	}
 }
@@ -439,64 +437,54 @@ func (r *recoveryRunner) recordOwners(device uint32) []state.RestartContainer {
 func (r *recoveryRunner) run(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	// The minute fallback inspects only registered containers and their cgroups.
+	// Inspect checkpointed containers and their cgroups once after startup.
 	fallbackDone := make(chan struct{})
 	go func() {
 		defer close(fallbackDone)
-		ticker := time.NewTicker(time.Minute)
-		defer ticker.Stop()
 		first := time.NewTimer(time.Second)
 		defer first.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-first.C:
-			case <-ticker.C:
+		select {
+		case <-ctx.Done():
+			return
+		case <-first.C:
+		}
+		scanStarted := time.Now()
+		r.statsMu.Lock()
+		r.faultCounts = make(map[faultProcess]int)
+		r.statsMu.Unlock()
+		dead := make(map[string]bool)
+		active := make(map[faultMount]bool)
+		complete := true
+		candidates := 0
+		for _, c := range r.checkpointContainers() {
+			start, err := state.ProcessStartTime(c.PID)
+			if r.css.ContainerLookupById(c.ID) == nil || err != nil || start != c.StartTime {
+				dead[c.ID] = true
+				continue
 			}
-			scanStarted := time.Now()
-			r.statsMu.Lock()
-			r.faultCounts = make(map[faultProcess]int)
-			r.statsMu.Unlock()
-			dead := make(map[string]bool)
-			active := make(map[faultMount]bool)
-			complete := true
-			candidates := 0
-			for _, c := range r.checkpointContainers() {
-				start, err := state.ProcessStartTime(c.PID)
-				if r.css.ContainerLookupById(c.ID) == nil || err != nil || start != c.StartTime {
-					dead[c.ID] = true
-					continue
-				}
-				candidates++
-				namespaces, err := r.repairSilentNamespaces(ctx, c)
-				if err != nil {
-					complete = false
-				} else {
-					for namespace := range namespaces {
-						for _, device := range c.Devices {
-							active[faultMount{namespace, device}] = true
-						}
+			candidates++
+			namespaces, err := r.repairSilentNamespaces(ctx, c)
+			if err != nil {
+				complete = false
+			} else {
+				for namespace := range namespaces {
+					for _, device := range c.Devices {
+						active[faultMount{namespace, device}] = true
 					}
 				}
-				if _, done := r.fallbackDone.Load(c.ID); done {
-					continue
-				}
-				// Only checkpointed, disconnected devices are eligible. Inspect
-				// mount metadata directly rather than block on a FUSE stat.
-				if result := r.repair(ctx, c.PID, c, c.Devices); result != repairFailed && result != repairUnsupported {
-					r.fallbackDone.Store(c.ID, struct{}{})
-				}
 			}
-			r.forgetRecords(dead)
-			r.pruneRepaired(active, complete)
-			r.statsMu.Lock()
-			r.fallbackScanDuration += time.Since(scanStarted)
-			r.fallbackScanCount++
-			r.fallbackScanCandidates = candidates
-			logrus.WithFields(logrus.Fields{"attempts": r.attempts, "successes": r.succeeded, "failures": r.failed, "old_fd_events": r.stale, "unsupported": r.skipped, "scan_candidates": candidates, "scan_duration_ms": time.Since(scanStarted).Milliseconds()}).Info("FUSE recovery counters")
-			r.statsMu.Unlock()
+			// Only checkpointed, disconnected devices are eligible. Inspect
+			// mount metadata directly rather than block on a FUSE stat.
+			r.repair(ctx, c.PID, c, c.Devices)
 		}
+		r.forgetRecords(dead)
+		r.pruneRepaired(active, complete)
+		r.statsMu.Lock()
+		r.fallbackScanDuration += time.Since(scanStarted)
+		r.fallbackScanCount++
+		r.fallbackScanCandidates = candidates
+		logrus.WithFields(logrus.Fields{"attempts": r.attempts, "successes": r.succeeded, "failures": r.failed, "old_fd_events": r.stale, "unsupported": r.skipped, "scan_candidates": candidates, "scan_duration_ms": time.Since(scanStarted).Milliseconds()}).Info("FUSE recovery counters")
+		r.statsMu.Unlock()
 	}()
 	err := r.runEvents(ctx, r.handleFault)
 	cancel()
@@ -504,9 +492,9 @@ func (r *recoveryRunner) run(ctx context.Context) error {
 	return err
 }
 
-// runEvents keeps reading kernel faults while one worker performs mount repairs.
-// Duplicate faults share one pending repair; a full queue leaves recovery to the
-// minute fallback without blocking the ring buffer reader.
+// runEvents reads kernel faults while one worker performs mount repairs.
+// Duplicate faults share one pending repair. A full queue applies backpressure
+// instead of discarding a fault after the one-time startup scan.
 func (r *recoveryRunner) runEvents(ctx context.Context, handle func(context.Context, recovery.Fault)) error {
 	ctx, cancel := context.WithCancel(ctx)
 	eventsClosed := make(chan struct{})
@@ -564,16 +552,18 @@ func (r *recoveryRunner) runEvents(ctx context.Context, handle func(context.Cont
 		pendingMu.Lock()
 		if !pending[key] {
 			pending[key] = true
+			pendingMu.Unlock()
 			select {
 			case queue <- fault:
-			default:
+			case <-ctx.Done():
+				pendingMu.Lock()
 				delete(pending, key)
-				r.statsMu.Lock()
-				r.droppedFaultEvents++
-				r.statsMu.Unlock()
+				pendingMu.Unlock()
+				return nil
 			}
+		} else {
+			pendingMu.Unlock()
 		}
-		pendingMu.Unlock()
 	}
 }
 

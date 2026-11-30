@@ -32,13 +32,15 @@ func (e *testFaultEvents) Close() error {
 	return nil
 }
 
-func TestRecoveryEventsContinueWhileRepairBlocks(t *testing.T) {
+func TestRecoveryEventsWaitForFullRepairQueue(t *testing.T) {
 	events := &testFaultEvents{faults: make(chan recovery.Fault, 400), closed: make(chan struct{})}
 	r := &recoveryRunner{events: events, faultCounts: make(map[faultProcess]int)}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	started := make(chan struct{})
 	release := make(chan struct{})
+	var handled int
+	var handledMu sync.Mutex
 	done := make(chan error, 1)
 	go func() {
 		done <- r.runEvents(ctx, func(ctx context.Context, fault recovery.Fault) {
@@ -48,6 +50,9 @@ func TestRecoveryEventsContinueWhileRepairBlocks(t *testing.T) {
 				close(started)
 			}
 			<-release
+			handledMu.Lock()
+			handled++
+			handledMu.Unlock()
 		})
 	}()
 	events.faults <- recovery.Fault{PID: 1, Namespace: 1, Device: 1}
@@ -56,7 +61,7 @@ func TestRecoveryEventsContinueWhileRepairBlocks(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("repair did not start")
 	}
-	// More distinct faults than the queue can hold must not block event reads.
+	// More distinct faults than the queue can hold must remain pending.
 	for i := 0; i < 300; i++ {
 		events.faults <- recovery.Fault{PID: 1, Namespace: uint64(i + 2), Device: 1}
 	}
@@ -64,17 +69,29 @@ func TestRecoveryEventsContinueWhileRepairBlocks(t *testing.T) {
 	for {
 		var metrics bytes.Buffer
 		r.writeMetrics(&metrics)
-		if strings.Contains(metrics.String(), "sysrunc_fs_recovery_fault_events_total 301\n") &&
-			strings.Contains(metrics.String(), "sysrunc_fs_recovery_dropped_fault_events_total 44\n") {
+		if strings.Contains(metrics.String(), "sysrunc_fs_recovery_fault_events_total 258\n") {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatal("event reader blocked behind slow repair or full queue")
+			t.Fatal("event reader did not fill the repair queue")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	close(release)
+	deadline = time.Now().Add(2 * time.Second)
+	for {
+		handledMu.Lock()
+		count := handled
+		handledMu.Unlock()
+		if count == 301 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("only %d of 301 fault events handled", count)
 		}
 		time.Sleep(time.Millisecond)
 	}
 	cancel()
-	close(release)
 	select {
 	case err := <-done:
 		if err != nil {

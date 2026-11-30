@@ -16,10 +16,11 @@ managed by the snapshotter.
 On startup, FS recreates registered views and listeners. BPF reports ENOTCONN/EIO
 on checkpointed FUSE devices, deduplicated per namespace/device for one second.
 The helper pins the target namespace and root, clones only the matching sysruncfs
-mounts, retains their access flags and overlays the old mounts. A minute fallback
-checks registered containers and mount namespaces in their cgroup subtrees; it
-does not scan unrelated host processes. New opens
-recover; already-open descriptors remain attached to the disconnected session.
+mounts, retains their access flags and overlays the old mounts. One startup scan
+checks registered containers and mount namespaces in their cgroup subtrees;
+subsequent recovery uses BPF fault events. The scan does not inspect unrelated
+host processes. New opens recover; already-open descriptors remain attached to
+the disconnected session.
 No host `/proc` passthrough is used.
 
 This is same-boot graceful replacement, not crash recovery. A dirty checkpoint,

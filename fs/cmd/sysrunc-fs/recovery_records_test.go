@@ -12,7 +12,6 @@ func TestRecoveryForgetsDeadCheckpointOwners(t *testing.T) {
 		1: {{ID: "dead"}, {ID: "live"}},
 		2: {{ID: "dead"}},
 	}}
-	r.fallbackDone.Store("dead", struct{}{})
 	r.silentDone = map[string]map[uint64]bool{"dead": {10: true}, "live": {20: true}}
 	r.forgetRecords(map[string]bool{"dead": true})
 	if got := r.checkpointContainers(); len(got) != 1 || got[0].ID != "live" {
@@ -23,9 +22,6 @@ func TestRecoveryForgetsDeadCheckpointOwners(t *testing.T) {
 	}
 	if got := r.recordOwners(2); len(got) != 0 {
 		t.Fatalf("dead device still has owners: %+v", got)
-	}
-	if _, ok := r.fallbackDone.Load("dead"); ok {
-		t.Fatal("dead container remains marked as scanned")
 	}
 	if _, ok := r.silentDone["dead"]; ok {
 		t.Fatal("dead container retains nested namespaces")

@@ -2047,3 +2047,37 @@ FS 或 L0 新运行时验收。
   `5803d086-5643-45e3-b637-86a2a615c82d`、K3s restartCount `1`、
   installer/admission Pod UID 和三个主要 L2 Pod UID 均未变化。
   内层只验证了 `local-path` PVC；CSI StorageClass 场景未运行。
+
+## 2026-11-30 恢复挂载启动扫描改为一次的 218 验证
+
+- 将当前工作区的 `sysrunc-fs` 静态二进制（SHA256
+  `8ac8a8f98e57dea7e237aee39b679a07cf9a1297a4c67d11d887d6b7a62c3662`）
+  临时安装到 L0 宿主机并重启 `sysrunc-fs.service`。服务使用
+  `--session-recovery`，测试前旧进程的兜底扫描计数为 `3826`。
+- 创建 `default/sysrunc-recovery-scan-1130`（RuntimeClass `sysrunc`、
+  `sysrunc.io/fs=true`）。重启时 FD store 有 2 个 listener。新进程启动扫描
+  计数为 `1`，候选容器 `2`，挂载恢复 attempts/successes/failures 为
+  `2/2/0`；日志记录两次 `FUSE mounts recovered`。超过原有 1 分钟周期后，
+  服务 PID 不变，扫描计数仍为 `1`。
+- 测试 Pod 的 UID 始终为 `23e2475d-7055-42fa-adbd-2e2d20247bed`，
+  容器重启次数为 `0`；重启后 `/proc/sys/kernel/hostname` 和
+  `/proc/meminfo` 可读。专用 CKM Server 保持 2/2 Ready。本轮 BPF 故障
+  事件计数为 `0`，未单独注入启动扫描后的 BPF 故障。
+- 测试 Pod 已删除，宿主机 `/usr/bin/sysrunc-fs` 已恢复到测试前 SHA256
+  `951eab4f8d145ab39ad4e6925b84ba1a41cecae98232a02f8803721a4beb65ca`，
+  服务重启后 Active、FD store 为 `0`，专用 CKM Server 仍 2/2 Ready。
+
+### BPF 故障事件补测
+
+- 再次临时安装同一测试二进制，在 `sysrunc-recovery-scan-1130` 中运行持续
+  `openat2(RESOLVE_BENEATH)` 读取的单进程探针，同时重启 L0 FS。测试 Pod
+  的容器 ID 为 `c8c5f6b74a5d4b7c8e7dfc23d520f7d589019c7edd78034c8c2f4d84ea93b82a`。
+- systemd 于 `02:18:40.642` 记录新服务启动；`02:18:40.787` 日志记录该容器
+  的 `FUSE mounts recovered`。启动扫描在运行 1 秒后才触发，其汇总日志在
+  `02:18:41.827`，因此上述修复由先到达的 BPF 故障事件触发。最终指标为
+  BPF 故障事件 `27`、恢复 attempts/successes/failures `3/2/0`、扫描次数
+  `1`；服务运行超过 1 分钟后仍为 `1`。
+- 持续读探针保留重启前打开的目录 fd，最终 `ok=375 failed=2625`；新起
+  探针重新打开目录后 `20/20` 次读取成功。Pod UID 未变、容器重启次数
+  仍为 `0`。临时 Pod 与测试二进制已清理，宿主 FS 恢复原 SHA256 并 Active，
+  FD store 为 `0`，专用 CKM Server 仍 2/2 Ready。
