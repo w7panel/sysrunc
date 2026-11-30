@@ -2130,3 +2130,17 @@ FS 或 L0 新运行时验收。
   `951eab4f8d145ab39ad4e6925b84ba1a41cecae98232a02f8803721a4beb65ca`，
   FS 两个 socket 可用，专用 CKM Server 2/2 Ready，原有 L1 工作负载状态正常。
   本次为提交后源码二进制实测，未发布镜像或 Helm Chart。
+
+## 2026-11-30 v0.1.4 制品发布
+
+- 将 Chart `version` 和 `appVersion` 升至 `0.1.4`，默认镜像标签因此为
+  `v0.1.4`。`make test`、host/nested Helm lint 与模板渲染通过。
+- 使用仓库 `make build-image` 发布
+  `ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:v0.1.4`，远端 manifest
+  digest 为 `sha256:d13980ab18b4c2d48ac3342a7f3144f7e172b14507e2be0afe08afc7c8cd2964`。
+  镜像内 `/opt/sysrunc/bin/generic/sysrunc-fs` 与本地构建的 SHA256 同为
+  `c1c835608f9151ce77e7b7f284b1ee321c8bb71fb2924f25f0ebc3ffe4dbf5f5`。
+- `dist/charts/sysrunc-0.1.4.tgz` SHA256 为
+  `f9f50368fa86d5be86e1682ca8be58b2466ec3026d2477cb379a94e3f078f8ce`；
+  已通过 ZPK 发布到应用 `w7panel-sysrunc`，远端制品版本 `1.0.4` 可查询。
+  218 上一节验证的是同源码单独构建的 FS 二进制，本次未将发布制品部署到 218。
