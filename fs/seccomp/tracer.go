@@ -1517,6 +1517,9 @@ func (t *syscallTracer) processOpenat2(
 		if response, handled := t.tryProcVirtualOpen(req, fd, cntr, resolved, flags, resolve); handled {
 			return response, nil
 		}
+		if response, handled := t.tryProcPassthroughOpen(req, fd, cntr, resolved, flags, resolve); handled {
+			return response, nil
+		}
 	}
 
 	if canEarlyContinueOpenat2(path, dirfd, resolve) {

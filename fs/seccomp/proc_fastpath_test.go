@@ -207,7 +207,9 @@ func TestVirtualRelativeComponent(t *testing.T) {
 	}{
 		{"meminfo", "meminfo", true},
 		{"./meminfo", "meminfo", true},
+		{"././meminfo", "meminfo", true},
 		{"./hostname", "hostname", true},
+		{"././hostname", "hostname", true},
 		{"../hostname", "../hostname", false},
 		{"./../hostname", "../hostname", false},
 		{"./subdir/file", "subdir/file", false},
@@ -217,6 +219,65 @@ func TestVirtualRelativeComponent(t *testing.T) {
 		name, ok := virtualRelativeComponent(tc.path)
 		if name != tc.name || ok != tc.ok {
 			t.Errorf("relative component %q = (%q, %t), want (%q, %t)", tc.path, name, ok, tc.name, tc.ok)
+		}
+	}
+}
+
+func TestProcFastPathRepeatedCurrentDirectoryComponents(t *testing.T) {
+	dir, err := os.Open("/proc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dir.Close()
+	tracer := &syscallTracer{service: &SyscallMonitorService{prs: process.NewProcessService()}}
+	req := &sysRequest{Pid: uint32(os.Getpid()), Data: libseccomp.ScmpNotifData{
+		Args: []uint64{uint64(dir.Fd())},
+	}}
+	if got := tracer.procFastPath(req, "././meminfo"); got != "/proc/meminfo" {
+		t.Fatalf("repeated dot lookup = %q", got)
+	}
+	for _, path := range []string{"./../meminfo", "././subdir/meminfo", "././meminfo/"} {
+		if got := tracer.procFastPath(req, path); got != path {
+			t.Fatalf("traversing path %q was resolved as %q", path, got)
+		}
+	}
+}
+
+func TestProcPassthroughPathBoundary(t *testing.T) {
+	for _, path := range []string{
+		"/proc/sys/abi/vsyscall32", "/proc/sys/user/max_user_namespaces",
+	} {
+		if !procPassthroughPath(path) {
+			t.Errorf("safe passthrough path %q was rejected", path)
+		}
+	}
+	for _, path := range []string{
+		"/proc/sys", "/proc/sys/", "/proc/sys/kernel/../user/max_user_namespaces",
+		"/proc/sys/user//max_user_namespaces", "/proc/sys/user/max_user_namespaces/",
+		"/proc/sysx/user/max_user_namespaces", "proc/sys/user/max_user_namespaces",
+	} {
+		if procPassthroughPath(path) {
+			t.Errorf("unsafe passthrough path %q was accepted", path)
+		}
+	}
+}
+
+func TestProcPassthroughHandlerKeepsVirtualResources(t *testing.T) {
+	for _, tc := range []struct {
+		handler domain.HandlerIface
+		path    string
+		want    bool
+	}{
+		{implementations.ProcSys_Handler, "/proc/sys/user/max_user_namespaces", true},
+		{implementations.ProcSysKernel_Handler, "/proc/sys/kernel/threads-max", true},
+		{implementations.ProcSysKernel_Handler, "/proc/sys/kernel/hostname", false},
+		{implementations.ProcSysFs_Handler, "/proc/sys/fs/file-max", false},
+		{implementations.ProcSysNetIpv4_Handler, "/proc/sys/net/ipv4/conf/all/forwarding", true},
+		{implementations.ProcSysNetIpv4_Handler, "/proc/sys/net/ipv4/ping_group_range", false},
+		{implementations.ProcSysNetIpv4Neigh_Handler, "/proc/sys/net/ipv4/neigh/eth0/retrans_time", false},
+	} {
+		if got := procPassthroughHandlerPath(tc.handler, tc.path); got != tc.want {
+			t.Errorf("handler %s, path %s: passthrough = %t, want %t", tc.handler.GetPath(), tc.path, got, tc.want)
 		}
 	}
 }

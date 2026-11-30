@@ -183,7 +183,10 @@ func virtualRelativeFile(name string) bool {
 // tracee's FUSE directory fd. Keep all other path traversal on the kernel
 // path, where mount and openat2 resolution rules remain authoritative.
 func virtualRelativeComponent(path string) (string, bool) {
-	name := strings.TrimPrefix(path, "./")
+	name := path
+	for strings.HasPrefix(name, "./") {
+		name = strings.TrimPrefix(name, "./")
+	}
 	return name, name != "" && name != "." && name != ".." && !strings.Contains(name, "/")
 }
 
@@ -468,6 +471,105 @@ func (t *syscallTracer) tryProcVirtualOpen(req *sysRequest, notifyFD int32, cntr
 	return t.createSuccessResponseWithRetValue(req.ID, uint64(newFD)), true
 }
 
+// The /proc/sys root handler is a pure passthrough. For its regular,
+// world-readable descendants, read through that handler directly and inject a
+// snapshot instead of opening the FUSE inode. More specific handlers may
+// emulate or cache values, so they keep their existing fast paths or FUSE.
+func (t *syscallTracer) tryProcPassthroughOpen(req *sysRequest, notifyFD int32, cntr domain.ContainerIface, path string, flags, resolve uint64) (*sysResponse, bool) {
+	if !procPassthroughPath(path) || !procPlainReadFlags(flags, resolve) ||
+		cntr == nil || procPathMasked(path, cntr.ProcMaskPaths()) ||
+		t.service.procHandlers == nil || t.service.prs == nil {
+		return nil, false
+	}
+	service := t.service.procHandlers
+	node := service.IOService().NewIOnode(filepath.Base(path), path, 0444)
+	handler, ok := service.LookupHandler(node)
+	if !ok || !procPassthroughHandlerPath(handler, path) {
+		return nil, false
+	}
+	// Check the caller's mounted view before bypassing it. A bind mount,
+	// masked path, or non-FUSE file must retain the kernel's path resolution.
+	traceePath := fmt.Sprintf("/proc/%d/root%s", req.Pid, path)
+	traceeMount := fmt.Sprintf("/proc/%d/root/proc/sys", req.Pid)
+	var fsStat unix.Statfs_t
+	var fileStat unix.Stat_t
+	var mountStat unix.Stat_t
+	if unix.Statfs(traceePath, &fsStat) != nil || fsStat.Type != unix.FUSE_SUPER_MAGIC ||
+		unix.Stat(traceeMount, &mountStat) != nil ||
+		unix.Lstat(traceePath, &fileStat) != nil || fileStat.Dev != mountStat.Dev ||
+		fileStat.Mode&unix.S_IFMT != unix.S_IFREG ||
+		fileStat.Mode&0004 == 0 {
+		return nil, false
+	}
+	process := t.service.prs.ProcessCreate(req.Pid, 0, 0)
+	cntr = t.procStateContainer(cntr)
+	owner := service.AcquireResourceOwner(cntr)
+	defer service.ReleaseResourceOwner(owner)
+	node.SetOpenFlags(unix.O_RDONLY)
+	readReq := &domain.HandlerRequest{
+		Pid: req.Pid, Uid: process.Uid(), Gid: process.Gid(),
+		Container: cntr, ResourceOwner: owner, SkipWorker: true,
+	}
+	if _, err := handler.Open(node, readReq); err != nil {
+		return nil, false
+	}
+	data, err := readProcHandlerSnapshot(handler, node, readReq)
+	if err != nil {
+		return nil, false
+	}
+	memfd, err := makeReadOnlyProcFD("sysrunc-"+filepath.Base(path), data)
+	if err != nil {
+		return nil, false
+	}
+	defer unix.Close(memfd)
+	opener := openat2SyscallInfo{flags: flags, notifyFd: notifyFD, syscallCtx: syscallCtx{reqId: req.ID}}
+	newFD, err := opener.injectFd(memfd)
+	if err != nil {
+		return t.createContinueResponse(req.ID), true
+	}
+	return t.createSuccessResponseWithRetValue(req.ID, uint64(newFD)), true
+}
+
+// These handlers delegate unknown files to the passthrough handler. The
+// neighbor handler is omitted because its Read method deliberately returns
+// empty data for unknown paths instead of delegating.
+var procPassthroughHandlers = map[string]bool{
+	"/proc/sys": true, "/proc/sys/fs": true,
+	"/proc/sys/kernel": true, "/proc/sys/kernel/random": true,
+	"/proc/sys/kernel/yama": true,
+	"/proc/sys/net/core":    true, "/proc/sys/net/ipv4": true,
+	"/proc/sys/net/ipv4/vs":   true,
+	"/proc/sys/net/netfilter": true, "/proc/sys/net/unix": true,
+	"/proc/sys/vm": true,
+}
+
+func procPassthroughHandlerPath(handler domain.HandlerIface, path string) bool {
+	if handler == nil || !handler.GetEnabled() || !procPassthroughHandlers[handler.GetPath()] {
+		return false
+	}
+	for _, resource := range handler.GetResourcesList() {
+		if resource == handler.GetPath() {
+			continue // The /proc/sys handler lists its own root as ".".
+		}
+		if path == resource || strings.HasPrefix(path, resource+"/") {
+			return false
+		}
+	}
+	return true
+}
+
+func procPassthroughPath(path string) bool {
+	if !strings.HasPrefix(path, "/proc/sys/") || path != filepath.Clean(path) || strings.HasSuffix(path, "/") {
+		return false
+	}
+	for _, component := range strings.Split(strings.TrimPrefix(path, "/proc/sys/"), "/") {
+		if component == "" || component == "." || component == ".." {
+			return false
+		}
+	}
+	return true
+}
+
 func writeProcMemfd(fd int, data []byte) error {
 	for len(data) != 0 {
 		n, err := unix.Write(fd, data)
@@ -598,6 +700,9 @@ func (t *syscallTracer) processOpenat(req *sysRequest, fd int32, cntr domain.Con
 		return response, nil
 	}
 	if response, handled := t.tryProcVirtualOpen(req, fd, cntr, resolved, req.Data.Args[2], 0); handled {
+		return response, nil
+	}
+	if response, handled := t.tryProcPassthroughOpen(req, fd, cntr, resolved, req.Data.Args[2], 0); handled {
 		return response, nil
 	}
 	return t.createContinueResponse(req.ID), nil

@@ -2081,3 +2081,26 @@ FS 或 L0 新运行时验收。
   探针重新打开目录后 `20/20` 次读取成功。Pod UID 未变、容器重启次数
   仍为 `0`。临时 Pod 与测试二进制已清理，宿主 FS 恢复原 SHA256 并 Active，
   FD store 为 `0`，专用 CKM Server 仍 2/2 Ready。
+
+## 2026-11-30 proc/sys 透传资源 seccomp 快路径实测
+
+- 在专用 CKM `k3k-console-164315/ckm-sysrunc-fresh-1125` 的 L1 release 中
+  临时安装本地静态 FS 二进制，运行中 `/proc/<pid>/exe` SHA256 为
+  `535ef7d1c32c34f33266c744e5920df62e496eebf95b18153026b448fe1383ea`。
+  原 FS 二进制 SHA256 为
+  `951eab4f8d145ab39ad4e6925b84ba1a41cecae98232a02f8803721a4beb65ca`。
+- 新建 `default/sysrunc-proc-fastpath-1130`，配置 `sysrunc.io/fs=true`、
+  `runtimeClassName: sysrunc`。Pod UID 为
+  `91393b94-fb72-4548-bf8b-6950e2987cd3`，Ready、重启次数 0。
+  `/proc/sys` 确认为 `sysruncfs` FUSE 挂载。
+- 普通只读打开 `/proc/sys/user/max_user_namespaces`、
+  `/proc/sys/kernel/threads-max`、`/proc/sys/net/ipv4/conf/all/forwarding`
+  的 fd 均指向 `memfd:sysrunc-*`；`O_NONBLOCK` 打开同三条路径的 fd 仍指向
+  FUSE 路径。三条路径的两种读法分别得到相同的 `2147483647`、
+  `1539254`、`1`。虚拟 `/proc/sys/kernel/hostname` 普通只读 fd 仍是 memfd，
+  `O_NONBLOCK` 仍回退 FUSE。读取 `/proc/sys/user` 后 FS 日志记录
+  `getdents64 fast path served /proc/sys/user through seccomp notify`。
+- 测试 Pod 已删除。原 FS 二进制已恢复并重启，运行中哈希回到
+  `951eab4f8d145ab39ad4e6925b84ba1a41cecae98232a02f8803721a4beb65ca`，
+  FS socket 可用，专用 CKM Server 保持 2/2 Ready。仅验证源码构建的临时
+  二进制；本轮未发布镜像或 Helm Chart。

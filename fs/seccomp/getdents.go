@@ -91,6 +91,19 @@ func (t *syscallTracer) virtualDirectoryEntries(cntr domain.ContainerIface, pid 
 	return entries, nil
 }
 
+func (t *syscallTracer) directDirectory(path string) bool {
+	if virtualDirectories[path] {
+		return true
+	}
+	if !procPassthroughPath(path) || t.service.procHandlers == nil {
+		return false
+	}
+	service := t.service.procHandlers
+	node := service.IOService().NewIOnode(filepath.Base(path), path, os.ModeDir)
+	handler, ok := service.LookupHandler(node)
+	return ok && procPassthroughHandlerPath(handler, path)
+}
+
 func direntRecordLength(name string) int {
 	return (linuxDirent64Header + len(name) + 1 + 7) &^ 7
 }
@@ -175,7 +188,7 @@ func (t *syscallTracer) processGetdents64(req *sysRequest, notifyFD int32, cntr 
 	}
 	process := t.service.prs.ProcessCreate(req.Pid, 0, 0)
 	path, err := process.GetFd(targetFD)
-	if err != nil || !virtualDirectories[path] {
+	if err != nil || !t.directDirectory(path) {
 		return t.createContinueResponse(req.ID), nil
 	}
 	if procDirMasked(path, cntr.ProcMaskPaths()) {
