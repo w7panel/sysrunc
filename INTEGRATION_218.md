@@ -2144,3 +2144,31 @@ FS 或 L0 新运行时验收。
   `f9f50368fa86d5be86e1682ca8be58b2466ec3026d2477cb379a94e3f078f8ce`；
   已通过 ZPK 发布到应用 `w7panel-sysrunc`，远端制品版本 `1.0.4` 可查询。
   218 上一节验证的是同源码单独构建的 FS 二进制，本次未将发布制品部署到 218。
+
+## 2026-11-30 seccomp notify I/O 优化 A/B 实测
+
+- 在 218 专用 CKM 的 L1 创建 `default/sysrunc-io-bench-1130`，Pod UID
+  `d125eac0-749e-4401-8e81-d961edb7a6e0`，配置 `sysrunc.io/fs=true`、
+  `runtimeClassName=sysrunc`。同一 Pod、同一静态 C syscall 探针分别测试原 FS
+  （SHA256 `951eab4f8d145ab39ad4e6925b84ba1a41cecae98232a02f8803721a4beb65ca`）
+  和优化版 FS（SHA256 `c1c835608f9151ce77e7b7f284b1ee321c8bb71fb2924f25f0ebc3ffe4dbf5f5`，
+  与已发布 `v0.1.4` 镜像内二进制一致）。每组预热后测量 500 次 × 3 轮，
+  下表为三轮中位数。读到的值在两版之间相同。
+
+| 操作 | 原 FS | 优化版 FS | 结果 |
+| --- | ---: | ---: | --- |
+| `/proc/sys/user/max_user_namespaces`，每次 `openat`、读、关闭 | 17,584 µs/次 | 25,338 µs/次 | 慢 44.1% |
+| 同路径，每次 `openat2`、读、关闭 | 25,830 µs/次 | 25,239 µs/次 | 快 2.3% |
+| 同路径，`O_NONBLOCK` 每次打开、读、关闭（FUSE 对照） | 17,474 µs/次 | 16,527 µs/次 | 快 5.4% |
+| 同路径，打开一次后同一 fd 反复 `pread(offset=0)` | 8,423 µs/读 | 1.013 µs/读 | 快约 8,315 倍 |
+| `/proc/sys/kernel/threads-max`，打开一次后反复 `pread(offset=0)` | 120.393 µs/读 | 0.823 µs/读 | 快约 146 倍 |
+| `max_user_namespaces`，`O_NONBLOCK` 打开一次后反复 `pread`（FUSE 对照） | 8,506 µs/读 | 8,202 µs/读 | 快约 3.6% |
+
+- 普通只读打开后，原 FS 的 fd 指向 FUSE 路径，优化版 fd 指向
+  `memfd:sysrunc-*`；`O_NONBLOCK` 在两版均指向 FUSE 路径。重复读取的快路径
+  收益明显；一次性打开并读取并未普遍提速，其中 `openat` 回退 44.1%。
+  对照组的几百分点变化显示环境有测量漂移；这些数据是该 Pod 上的微基准，
+  不代表应用端到端吞吐。打开阶段仍有优化空间。
+- 测试结束后删除临时 Pod，恢复原 FS；运行中进程 SHA256 回到
+  `951eab4f8d145ab39ad4e6925b84ba1a41cecae98232a02f8803721a4beb65ca`，
+  两个 FS socket 可用，专用 CKM Server 2/2 Ready，原有 L1 工作负载正常。
