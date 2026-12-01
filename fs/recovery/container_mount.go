@@ -31,6 +31,23 @@ type containerMountPlan struct {
 	Readonly bool
 }
 
+const fuseDevicePath = "/dev/fuse"
+
+func openFuseDeviceMount() (*os.File, error) {
+	var stat unix.Stat_t
+	if err := unix.Stat(fuseDevicePath, &stat); err != nil {
+		return nil, fmt.Errorf("inspect host %s: %w", fuseDevicePath, err)
+	}
+	if stat.Mode&unix.S_IFMT != unix.S_IFCHR || unix.Major(uint64(stat.Rdev)) != 10 || unix.Minor(uint64(stat.Rdev)) != 229 {
+		return nil, fmt.Errorf("host %s is not the FUSE character device", fuseDevicePath)
+	}
+	fd, err := unix.OpenTree(unix.AT_FDCWD, fuseDevicePath, unix.OPEN_TREE_CLONE|unix.OPEN_TREE_CLOEXEC)
+	if err != nil {
+		return nil, fmt.Errorf("clone host %s mount: %w", fuseDevicePath, err)
+	}
+	return os.NewFile(uintptr(fd), fuseDevicePath), nil
+}
+
 // MountContainerFuse attaches the already registered FUSE tree to a paused
 // container. The helper joins only the container's mount namespace; the daemon
 // never changes its own namespace.
@@ -79,6 +96,13 @@ func MountContainerFuse(ctx context.Context, mountpoint, id string, pid int, rea
 		return err
 	}
 	files = append(files, os.NewFile(uintptr(pidfd), "container pidfd"))
+	if !readonly {
+		device, err := openFuseDeviceMount()
+		if err != nil {
+			return err
+		}
+		files = append(files, device)
+	}
 	var paths []string
 	for _, path := range containerFusePaths {
 		paths = append(paths, "/"+path)
@@ -143,6 +167,11 @@ func RunContainerMountHelper() error {
 	if err := unix.Setns(3, unix.CLONE_NEWNS); err != nil {
 		return fmt.Errorf("enter container mount namespace: %w", err)
 	}
+	if !plan.Readonly {
+		if err := prepareContainerFuseDevice(4, 6); err != nil {
+			return fmt.Errorf("prepare container FUSE device: %w", err)
+		}
+	}
 	for i, path := range plan.Paths {
 		if path != "/"+containerFusePaths[i] {
 			return fmt.Errorf("invalid FUSE mount destination %q", path)
@@ -163,13 +192,55 @@ func RunContainerMountHelper() error {
 						&unix.MountAttr{Attr_set: unix.MOUNT_ATTR_RDONLY})
 				}
 			} else {
-				err = unix.MoveMount(6+i, "", target, "", unix.MOVE_MOUNT_F_EMPTY_PATH|unix.MOVE_MOUNT_T_EMPTY_PATH)
+				err = unix.MoveMount(7+i, "", target, "", unix.MOVE_MOUNT_F_EMPTY_PATH|unix.MOVE_MOUNT_T_EMPTY_PATH)
 			}
 		}
 		_ = unix.Close(target)
 		if err != nil {
 			return fmt.Errorf("mount FUSE at %q: %w", path, err)
 		}
+	}
+	return nil
+}
+
+// prepareContainerFuseDevice is the pre-mount stage. It creates only the
+// missing mount target; an existing FUSE device supplied by OCI is preserved.
+func prepareContainerFuseDevice(rootfd, sourcefd int) error {
+	devfd, err := openRootPath(rootfd, "/dev")
+	if err != nil {
+		return fmt.Errorf("open container /dev: %w", err)
+	}
+	defer unix.Close(devfd)
+	var devstat unix.Stat_t
+	if err := unix.Fstat(devfd, &devstat); err != nil {
+		return err
+	}
+	if devstat.Mode&unix.S_IFMT != unix.S_IFDIR {
+		return fmt.Errorf("container /dev is not a directory")
+	}
+	fd, err := unix.Openat(devfd, "fuse", unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_WRONLY, 0o666)
+	if err == nil {
+		_ = unix.Close(fd)
+	} else if err != unix.EEXIST {
+		return fmt.Errorf("create container %s: %w", fuseDevicePath, err)
+	}
+	target, err := openRootPath(rootfd, fuseDevicePath)
+	if err != nil {
+		return fmt.Errorf("open container %s: %w", fuseDevicePath, err)
+	}
+	defer unix.Close(target)
+	var stat unix.Stat_t
+	if err := unix.Fstat(target, &stat); err != nil {
+		return err
+	}
+	if stat.Mode&unix.S_IFMT == unix.S_IFCHR && unix.Major(uint64(stat.Rdev)) == 10 && unix.Minor(uint64(stat.Rdev)) == 229 {
+		return nil
+	}
+	if stat.Mode&unix.S_IFMT != unix.S_IFREG {
+		return fmt.Errorf("container %s is not a regular file or FUSE device", fuseDevicePath)
+	}
+	if err := unix.MoveMount(sourcefd, "", target, "", unix.MOVE_MOUNT_F_EMPTY_PATH|unix.MOVE_MOUNT_T_EMPTY_PATH); err != nil {
+		return fmt.Errorf("mount container %s: %w", fuseDevicePath, err)
 	}
 	return nil
 }

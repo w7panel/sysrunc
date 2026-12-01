@@ -2308,3 +2308,35 @@ FS 或 L0 新运行时验收。
   运行中 FS `/proc/1315198/exe` 也为原哈希。临时传输文件、镜像挂载、
   BusyBox tar 兼容脚本均已清理；Server Pod 2/2 Ready，原 nginx 和
   rootfs 工作负载保持 Running。
+
+## 2026-12-01 FS 挂载前处理 `/dev/fuse` 的 218 测试
+
+- 专用 CKM 为 `k3k-console-164315/ckm-sysrunc-fresh-1125`，L0 kubeconfig
+  `/root/.kube/218.config`，Server Pod
+  `k3k-ckm-sysrunc-fresh-1125-server-7b6d8cdf4f-rjkd5`，外层
+  `runtimeClassName=sysrunc`、`hostUsers:false`、2/2 Ready。L1 CRI 的
+  `sysrunc` handler 指向 release
+  `0867271a9878ad19573b8a4789a34b274303ed39ac1344fe722af7d479f466a5`，
+  snapshotter 为 `sysrunc`。本轮没有升级 Helm release 或发布镜像；
+  测试 Pod 不使用 PVC，存储类不适用。
+- 源码静态二进制 `sysrunc` SHA256 为
+  `6bac42f3aa8276f97833428e3c2bc61759c3144494242f9ffb8a805dd71ba51b`，
+  `sysrunc-fs` 为
+  `d12cf29862f43d5aa2a71c142f6ca58a329b8bf33cf04738e4393ab2a0223029`。
+  临时替换后磁盘哈希一致，运行中 FS `/proc/1735111/exe` 也与新 FS 哈希一致。
+- 临时 Pod `default/sysrunc-fuse-premount-1201` UID
+  `ae09767e-c8e8-4d41-a85c-7a7a167f6dc2`，`sysrunc.io/fs=true`，
+  首次 Ready、重启 0 次。`check-status.sh` 确认 CRI sandbox
+  `17f0ec971415686ef6420cb89f45d0a68ea27b14622c6c9e52c07a73968c4810`
+  为 `SANDBOX_READY` 且 `runtimeHandler=sysrunc`。容器内 `/dev/fuse`
+  为 `10:229` 字符设备，`dd if=/dev/fuse of=/dev/null count=0` 成功打开；
+  mountinfo 显示 `/dev/fuse` 为 devtmpfs 挂载，`/proc/cpuinfo`、
+  `/proc/sys`、`/sys/devices/system/cpu/online` 为 `fuse sysruncfs`，
+  CPU、内存和 CPU online 内容均可读。没有失败的功能断言。
+- 删除具名临时 Pod 后，原二进制恢复为 SHA256
+  `0a6e6f659d0bf41ee61626216061e6cf84ee75c1a0976b5baabd380d4288b279`
+  与 `951eab4f8d145ab39ad4e6925b84ba1a41cecae98232a02f8803721a4beb65ca`。
+  运行中原 FS `/proc/1751596/exe` 与后一个哈希一致，FS socket 存在；
+  Server Pod 2/2 Ready，原 nginx 和 rootfs 工作负载仍 Running。
+  传输文件和 BusyBox tar 兼容脚本已清理。本轮验证的是源码二进制，
+  发布制品测试未运行。

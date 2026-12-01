@@ -56,3 +56,20 @@ func TestEnsureFuseDeviceRejectsMissingOrNonDevice(t *testing.T) {
 		t.Fatal("test requires /dev/null as a character device")
 	}
 }
+
+func TestAllowFuseDeviceLeavesMountToFS(t *testing.T) {
+	spec := &specs.Spec{}
+	allowFuseDevice(spec)
+	allowFuseDevice(spec)
+	if len(spec.Mounts) != 0 || len(spec.Linux.Devices) != 0 {
+		t.Fatalf("runc must leave FUSE mount and node creation to FS: %+v", spec)
+	}
+	if spec.Linux.Resources == nil || len(spec.Linux.Resources.Devices) != 1 {
+		t.Fatalf("expected one device cgroup allowance: %+v", spec.Linux.Resources)
+	}
+	rule := spec.Linux.Resources.Devices[0]
+	if !rule.Allow || rule.Type != "c" || rule.Major == nil || rule.Minor == nil ||
+		*rule.Major != fuseDeviceMajor || *rule.Minor != fuseDeviceMinor || rule.Access != "rwm" {
+		t.Fatalf("unexpected FUSE device cgroup rule: %+v", rule)
+	}
+}

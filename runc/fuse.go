@@ -15,8 +15,8 @@ const (
 	fuseDeviceMinor = int64(229)
 )
 
-// ensureFuseDevice adds host /dev/fuse to FS-enabled system containers. The
-// Kubernetes Pod does not need to declare a hostPath volume for this device.
+// ensureFuseDevice keeps the rootfs-only container path working when FS is
+// disabled. FS-enabled containers receive the device at FS's pre-mount stage.
 func ensureFuseDevice(spec *specs.Spec, source string) error {
 	if spec.Linux == nil {
 		spec.Linux = &specs.Linux{}
@@ -57,6 +57,16 @@ func ensureFuseDevice(spec *specs.Spec, source string) error {
 			FileMode: &mode,
 		})
 	}
+	allowFuseDevice(spec)
+	return nil
+}
+
+// allowFuseDevice configures the device cgroup before the container starts.
+// FS creates and mounts /dev/fuse after the container's rootfs is ready.
+func allowFuseDevice(spec *specs.Spec) {
+	if spec.Linux == nil {
+		spec.Linux = &specs.Linux{}
+	}
 	if spec.Linux.Resources == nil {
 		spec.Linux.Resources = &specs.LinuxResources{}
 	}
@@ -64,12 +74,11 @@ func ensureFuseDevice(spec *specs.Spec, source string) error {
 		if rule.Allow && rule.Type == "c" && rule.Major != nil && rule.Minor != nil &&
 			*rule.Major == fuseDeviceMajor && *rule.Minor == fuseDeviceMinor &&
 			strings.Contains(rule.Access, "r") && strings.Contains(rule.Access, "w") {
-			return nil
+			return
 		}
 	}
 	major, minor := fuseDeviceMajor, fuseDeviceMinor
 	spec.Linux.Resources.Devices = append(spec.Linux.Resources.Devices, specs.LinuxDeviceCgroup{
 		Allow: true, Type: "c", Major: &major, Minor: &minor, Access: "rwm",
 	})
-	return nil
 }
