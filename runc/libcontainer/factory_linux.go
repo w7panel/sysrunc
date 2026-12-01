@@ -14,12 +14,12 @@ import (
 	"github.com/moby/sys/mountinfo"
 	"golang.org/x/sys/unix"
 
+	"github.com/sirupsen/logrus"
 	"github.com/w7panel/sysrunc/runc/libcontainer/cgroups/manager"
 	"github.com/w7panel/sysrunc/runc/libcontainer/configs"
 	"github.com/w7panel/sysrunc/runc/libcontainer/configs/validate"
 	"github.com/w7panel/sysrunc/runc/libcontainer/intelrdt"
 	"github.com/w7panel/sysrunc/runc/libcontainer/utils"
-	"github.com/sirupsen/logrus"
 )
 
 const (
@@ -331,6 +331,7 @@ func (l *LinuxFactory) StartInitialization() (err error) {
 	if err != nil {
 		return err
 	}
+	deferredMountFds := os.Getenv("_LIBCONTAINER_DEFERRED_MOUNT_FDS")
 
 	// clear the current process's environment to clean any libcontainer
 	// specific env vars.
@@ -347,7 +348,7 @@ func (l *LinuxFactory) StartInitialization() (err error) {
 		}
 	}()
 
-	i, err := newContainerInit(it, pipe, consoleSocket, fifofd, logPipeFd, mountFds)
+	i, err := newContainerInit(it, pipe, consoleSocket, fifofd, logPipeFd, mountFds, deferredMountFds)
 	if err != nil {
 		return err
 	}

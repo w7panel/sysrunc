@@ -15,6 +15,13 @@ import (
 const EnabledAnnotation = "sysrunc.io/fs"
 const TickerAnnotation = "sysrunc.io/ticker"
 
+var virtualPaths = []string{
+	"proc/cpuinfo", "proc/diskstats", "proc/meminfo", "proc/stat",
+	"proc/slabinfo", "proc/sys", "proc/swaps", "proc/uptime", "proc/loadavg",
+	"sys/devices/system/cpu/online", "sys/devices/system/cpu/present",
+	"sys/kernel", "sys/devices/virtual", "sys/module/nf_conntrack/parameters",
+}
+
 func Enabled(annotations map[string]string) bool {
 	return annotations[EnabledAnnotation] == "true"
 }
@@ -39,13 +46,7 @@ func PreRegister(spec *specs.Spec, id string) (string, error) {
 }
 
 func AddMounts(spec *specs.Spec, sourceRoot string) {
-	paths := []string{
-		"proc/cpuinfo", "proc/diskstats", "proc/meminfo", "proc/stat",
-		"proc/slabinfo", "proc/sys", "proc/swaps", "proc/uptime", "proc/loadavg",
-		"sys/devices/system/cpu/online", "sys/devices/system/cpu/present",
-		"sys/kernel", "sys/devices/virtual", "sys/module/nf_conntrack/parameters",
-	}
-	for _, path := range paths {
+	for _, path := range virtualPaths {
 		dest := "/" + path
 		for i := 0; i < len(spec.Mounts); i++ {
 			if spec.Mounts[i].Destination == dest {
@@ -61,6 +62,20 @@ func AddMounts(spec *specs.Spec, sourceRoot string) {
 			spec.Linux.ReadonlyPaths = append(spec.Linux.ReadonlyPaths, dest)
 		}
 	}
+}
+
+// ManagedMountSource identifies only the bind sources inserted by AddMounts.
+// These must be opened after FS has mounted the per-container FUSE filesystem.
+func ManagedMountSource(id, source, destination string) bool {
+	if !filepath.IsAbs(source) || id == "" || filepath.Base(id) != id {
+		return false
+	}
+	for _, path := range virtualPaths {
+		if destination == "/"+path && strings.HasSuffix(filepath.Clean(source), "/"+filepath.Join(id, path)) {
+			return true
+		}
+	}
+	return false
 }
 
 func AddSeccompTraps(spec *specs.Spec) error {

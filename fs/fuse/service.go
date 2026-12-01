@@ -132,10 +132,14 @@ func (fss *FuseServerService) CreateFuseServer(serveCntr, stateCntr domain.Conta
 
 	cntrId := serveCntr.ID()
 
-	// Ensure a fuse-server does not exist for this serveCntr.
+	// A registration retry may arrive after the mount succeeded. Reuse that
+	// server only when it still serves the same shared container state.
 	fss.RLock()
-	if _, ok := fss.serversMap[cntrId]; ok {
+	if existing, ok := fss.serversMap[cntrId]; ok {
 		fss.RUnlock()
+		if existing.container == stateCntr {
+			return nil
+		}
 		logrus.Errorf("FuseServer to create is already present for container id %s",
 			cntrId)
 		return errors.New("FuseServer already present")

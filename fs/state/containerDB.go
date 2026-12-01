@@ -103,8 +103,6 @@ func (css *containerStateService) ContainerCreate(
 }
 
 func (css *containerStateService) ContainerPreRegister(id, netns string) error {
-	var stateCntr *container
-
 	logrus.Debugf("Container pre-registration started: id = %s",
 		formatter.ContainerID{id})
 
@@ -127,14 +125,10 @@ func (css *containerStateService) ContainerPreRegister(id, netns string) error {
 		service: css,
 	}
 
-	stateCntr = cntr
-
 	// Track sharing of the container's net-ns
-	cntrSameNetns := []*container{}
-
 	if netns != "" {
 		var err error
-		cntrSameNetns, err = css.trackNetns(cntr, netns)
+		_, err = css.trackNetns(cntr, netns)
 		if err != nil {
 			css.Unlock()
 			logrus.Errorf("Container pre-registration error: %s has invalid net-ns: %s",
@@ -144,50 +138,6 @@ func (css *containerStateService) ContainerPreRegister(id, netns string) error {
 	}
 
 	css.idTable[cntr.id] = cntr
-
-	// Create a dedicated fuse-server for each sys container.
-	//
-	// Each sys container has a dedicated fuse-server. However, for sys
-	// containers that share the same net-ns (e.g., for K8s + sysbox pods), the
-	// fuse-servers for each are passed the same container state object (the
-	// container struct associated with the first container in the net-ns).
-	//
-	// This means that all containers sharing the same net-ns will share the
-	// state for resources in the container's procfs and sysfs emulated by
-	// sysrunc-fs (e.g., in a K8s + Sysbox pod, all containers see the same
-	// /proc/uptime).
-	//
-	// Note that sharing a net-ns implies sharing a user-ns, because the net-ns
-	// is "owned" by it's associated user-ns (see user_namespaces (7)).
-	//
-	// Design detail: when multiple containers share sysrunc-fs emulation state,
-	// even if the first container is destroyed, a reference to its container
-	// state object will be held by the fuse servers associated with the other
-	// containers sharing the fuse state. Therefore those will continue to
-	// operate properly. Only when all containers sharing the same fuse state are
-	// destroyed will the container state object be garbage collected.
-
-	if len(cntrSameNetns) > 1 {
-		stateCntr = cntrSameNetns[0]
-		logrus.Debugf("Container %s will share sysrunc-fs state with %v",
-			formatter.ContainerID{id}, cntrSameNetns)
-	}
-
-	err := css.fss.CreateFuseServer(cntr, stateCntr)
-	if err != nil {
-		delete(css.idTable, cntr.id)
-		if cntr.netnsInode != 0 {
-			_ = css.untrackNetns(cntr)
-		}
-		css.Unlock()
-		logrus.Errorf("Container pre-registration error: unable to initialize fuseServer for container %s: %s",
-			formatter.ContainerID{id}, err)
-		return grpcStatus.Errorf(
-			grpcCodes.Internal,
-			"Initialization error for container-id %s",
-			id,
-		)
-	}
 
 	css.Unlock()
 
@@ -239,6 +189,18 @@ func (css *containerStateService) ContainerRegister(c domain.ContainerIface) err
 		logrus.Errorf("Container registration error: %s has invalid net-ns: %s",
 			formatter.ContainerID{cntr.id}, err)
 		return grpcStatus.Errorf(grpcCodes.NotFound, err.Error(), cntr.id)
+	}
+
+	// Mount only after receiving the final init PID. Registration is synchronous:
+	// runc must not release the init process to bind the source files until the
+	// FUSE server has mounted and completed initialization.
+	stateCntr := currCntr
+	if sameNetns := css.netnsTable[currCntr.netnsInode]; len(sameNetns) > 1 {
+		stateCntr = sameNetns[0]
+	}
+	if err := css.fss.CreateFuseServer(currCntr, stateCntr); err != nil {
+		css.Unlock()
+		return grpcStatus.Errorf(grpcCodes.Internal, "initialize FUSE for container %s: %v", cntr.id, err)
 	}
 
 	// Let the associated fuse-server know about the sys-container's registration

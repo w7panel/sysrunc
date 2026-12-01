@@ -2214,3 +2214,44 @@ FS 或 L0 新运行时验收。
   `951eab4f8d145ab39ad4e6925b84ba1a41cecae98232a02f8803721a4beb65ca`；
   两个 FS socket 可用，专用 CKM Server 2/2 Ready，原有 L1 工作负载正常。
   本轮仅测试源码构建的临时 FS 二进制，未发布新镜像或 Chart。
+
+## 2026-12-01 FUSE 挂载后置源码集成测试
+
+- 测试范围为专用 CKM `k3k-console-164315/ckm-sysrunc-fresh-1125`，L0
+  kubeconfig `/root/.kube/218.config`，Server Pod
+  `k3k-ckm-sysrunc-fresh-1125-server-7b6d8cdf4f-rjkd5`（UID
+  `5803d086-5643-45e3-b637-86a2a615c82d`，`hostUsers:false`，外层
+  RuntimeClass `sysrunc`）。L1 `default/w7panel-sysrunc` release 为 revision
+  57 `deployed`，原 installer 镜像为
+  `ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:218-20261127-a0112a3`。
+  本轮仅临时替换专用 release 中的 `sysrunc` 与 `sysrunc-fs` 二进制，未更改
+  Helm release、镜像或业务 CKM；无 PVC，存储类不适用。
+- 最终源码构建的静态 `sysrunc` SHA256 为
+  `fa611f391d4e35a0f9be2e9c89c98a9d7a1d3f2d4ca591f0a94fa483938f0fe1`，
+  `sysrunc-fs` 为
+  `4bb9ec05a8ef56072344ec3ad05e9f4879c034ea3bf93800bec6544951534e74`。
+  两者均与测试时专用 CKM 内的文件哈希一致，运行中 FS 进程 `/proc/29120/exe`
+  也与新 FS 哈希一致。
+- 首轮失败断言：FS Pod 的 sandbox 创建在绑定 `/proc/cpuinfo` 时因 FUSE
+  源路径不存在而失败。原因是无新 user namespace 的 L2 Pod 未启用源 FD
+  传递。修正后第二轮在发送 FD 时出现 `broken pipe`，原因是 init 清空环境
+  后才读取延迟 FD 列表。第三轮使用文件 FD 执行 bind 返回 `EINVAL`；最终
+  改为注册完成后克隆 FUSE 挂载、传递独立挂载 FD，并在 init 中执行
+  `move_mount`。以上失败均在后续同一断言重试中消失。
+- 最终测试 Pod `default/sysrunc-deferred-final-1201` UID
+  `0616673d-5c8a-42bc-9f04-9b9de602777b` 为 Ready、容器重启次数 0。
+  `check-status.sh` 确认 L1 `BinaryName` 指向专用 release、
+  `snapshotter=sysrunc`，CRI sandbox
+  `028242cb08b6686940bd464ee98344b06c7b3e2fdf5f40f6bc38896f7717a732`
+  为 `SANDBOX_READY`、`runtimeHandler=sysrunc`。容器内 `/proc/sys` 的
+  mountinfo 为 `fuse sysruncfs`；hostname、`/proc/cpuinfo`、`/proc/meminfo`
+  及 `/sys/devices/system/cpu/online` 均可读。FS 日志记录 sandbox 和工作容器
+  的预注册、正式注册；删除 Pod 后两者注销，挂载目录消失。
+- 测试后删除两个本轮临时 Pod，专用 release 的 `sysrunc`、`sysrunc-fs`
+  恢复为测试前 SHA256
+  `0a6e6f659d0bf41ee61626216061e6cf84ee75c1a0976b5baabd380d4288b279`
+  和 `951eab4f8d145ab39ad4e6925b84ba1a41cecae98232a02f8803721a4beb65ca`。
+  运行中原 FS `/proc/39925/exe` 哈希一致、socket 已监听；Server 2/2 Ready，
+  原有 L1 Pod 状态保持。传输用临时监听器已关闭、临时文件已清理。
+  `runc` 和 `fs` 的 `go test ./...` 在允许 mount/unshare 的环境中通过；
+  工作区 `git diff --check` 通过。本轮验证的是源码构建，未发布新制品。

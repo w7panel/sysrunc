@@ -99,3 +99,20 @@ func TestAddMountsUsesContainerDirectory(t *testing.T) {
 		t.Fatalf("cpuinfo mounts = %d, want 1", count)
 	}
 }
+
+func TestManagedMountSource(t *testing.T) {
+	for _, tc := range []struct {
+		source, destination string
+		want                bool
+	}{
+		{"/var/lib/sysruncfs/c1/proc/cpuinfo", "/proc/cpuinfo", true},
+		{"/var/lib/sysruncfs/c1/sys/kernel", "/sys/kernel", true},
+		{"/var/lib/sysruncfs/c2/proc/cpuinfo", "/proc/cpuinfo", false},
+		{"/var/lib/sysruncfs/c1/proc/cpuinfo", "/proc/meminfo", false},
+		{"/tmp/c1/proc/other", "/proc/other", false},
+	} {
+		if got := ManagedMountSource("c1", tc.source, tc.destination); got != tc.want {
+			t.Errorf("ManagedMountSource(%q, %q) = %v, want %v", tc.source, tc.destination, got, tc.want)
+		}
+	}
+}

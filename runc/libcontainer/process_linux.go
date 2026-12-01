@@ -312,6 +312,7 @@ type initProcess struct {
 	process         *Process
 	bootstrapData   io.Reader
 	sharePidns      bool
+	deferredMounts  []int
 }
 
 func (p *initProcess) pid() int {
@@ -458,6 +459,9 @@ func (p *initProcess) start() (retErr error) {
 			cfg.Hostname, uid, gid, size, cfg.ReadonlyPaths, cfg.MaskPaths,
 			annotations[sysruncfs.TickerAnnotation] == "true"); err != nil {
 			return fmt.Errorf("register with sysrunc-fs: %w", err)
+		}
+		if err := p.sendDeferredMountSources(); err != nil {
+			return fmt.Errorf("send sysrunc-fs mount sources: %w", err)
 		}
 	}
 
@@ -714,6 +718,31 @@ func (p *initProcess) sendConfig() error {
 	// here because there might be a problem in JSON decoder in some cases, see:
 	// https://github.com/docker/docker/issues/14203#issuecomment-174177790
 	return utils.WriteJSON(p.messageSockPair.parent, p.config)
+}
+
+// sendDeferredMountSources replaces nsexec's temporary fd slots only after FS
+// has mounted the per-container FUSE filesystem during registration.
+func (p *initProcess) sendDeferredMountSources() error {
+	for _, i := range p.deferredMounts {
+		source := p.config.Config.Mounts[i].Source
+		fd, err := unix.OpenTree(unix.AT_FDCWD, source, unix.OPEN_TREE_CLONE|unix.OPEN_TREE_CLOEXEC)
+		if err != nil {
+			return fmt.Errorf("clone FUSE mount %q: %w", source, err)
+		}
+		var stat unix.Statfs_t
+		err = unix.Fstatfs(fd, &stat)
+		if err == nil && stat.Type != unix.FUSE_SUPER_MAGIC {
+			err = fmt.Errorf("%q is not mounted on FUSE", source)
+		}
+		if err == nil {
+			err = utils.SendFd(p.messageSockPair.parent, source, uintptr(fd))
+		}
+		_ = unix.Close(fd)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (p *initProcess) createNetworkInterfaces() error {

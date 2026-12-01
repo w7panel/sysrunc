@@ -251,11 +251,6 @@ func Test_containerStateService_ContainerPreRegister(t *testing.T) {
 		mts:        f1.mts,
 	}
 
-	var c1 = &container{
-		id:      "c1",
-		service: css,
-	}
-
 	var c2 = &container{
 		id:      "c2",
 		service: css,
@@ -281,9 +276,6 @@ func Test_containerStateService_ContainerPreRegister(t *testing.T) {
 			args:    args{"c1", "c1"},
 			wantErr: false,
 			prepare: func() {
-
-				css.FuseServerService().(*mocks.FuseServerServiceIface).On(
-					"CreateFuseServer", c1, c1).Return(nil)
 			},
 		},
 		{
@@ -298,8 +290,6 @@ func Test_containerStateService_ContainerPreRegister(t *testing.T) {
 			prepare: func() {
 
 				f1.idTable[c2.id] = c2
-				css.FuseServerService().(*mocks.FuseServerServiceIface).On(
-					"CreateFuseServer", c2, c2).Return(nil)
 			},
 		},
 	}
@@ -392,6 +382,8 @@ func Test_containerStateService_ContainerRegister(t *testing.T) {
 					"NewMountInfoParser", c1, c1.initProc, true, true, true).Return(nil, nil)
 
 				css.FuseServerService().(*mocks.FuseServerServiceIface).On(
+					"CreateFuseServer", c1, c1).Return(nil)
+				css.FuseServerService().(*mocks.FuseServerServiceIface).On(
 					"FuseServerCntrRegComplete", c1).Return(nil)
 			},
 		},
@@ -424,8 +416,6 @@ func Test_containerStateService_ContainerRegister(t *testing.T) {
 				css.MountService().(*mocks.MountServiceIface).On(
 					"NewMountInfoParser", c3, c3.initProc, true, true, true).Return(nil, nil)
 
-				css.FuseServerService().(*mocks.FuseServerServiceIface).On(
-					"FuseServerCntrRegComplete", c3).Return(nil)
 			},
 		},
 	}
