@@ -2255,3 +2255,25 @@ FS 或 L0 新运行时验收。
   原有 L1 Pod 状态保持。传输用临时监听器已关闭、临时文件已清理。
   `runc` 和 `fs` 的 `go test ./...` 在允许 mount/unshare 的环境中通过；
   工作区 `git diff --check` 通过。本轮验证的是源码构建，未发布新制品。
+
+## 2026-12-01 memfs 源码集成测试
+
+- 在专用 CKM `k3k-console-164315/ckm-sysrunc-fresh-1125` 临时替换活动
+  release `0867271a9878ad19573b8a4789a34b274303ed39ac1344fe722af7d479f466a5`
+  的 `sysrunc` 与 `sysrunc-fs`。源码构建 SHA256 分别为
+  `c9d378f5ed43756b6d2ff46bfb12fe4b4d1515b43bd1128f51dafe6e6eddc8f1`、
+  `a8ae1a7960dbf74caf417dd7daa0244c2c33597506ed7d047ba8bf4af96fa029`；
+  安装文件和运行中 FS `/proc/<pid>/exe` 哈希已核对一致。
+- 临时 Pod `default/sysrunc-memfs-218-1201` 以 `sysrunc.io/fs=true`、
+  `runtimeClassName=sysrunc` 启动，首次即 Ready，重启次数 0；CRI sandbox
+  Ready 且 runtime 为 `sysrunc`。容器内 `/proc/sys` 的 mountinfo 为
+  `fuse sysruncfs`。同一路径 `/proc/sys/user/max_user_namespaces` 两次独立
+  打开得到 memfd，均读出 `2147483647`；`/proc/sys/kernel/ostype` 也指向
+  memfd 并读出 `Linux`。两条预热路径各重复打开读取 300 次，全部成功；
+  FS 管理进程 FD 数从观测时 44 降为 36，未随 600 次打开增长。
+- 删除测试 Pod 后，FS 日志确认 sandbox 和容器均已注销，管理进程 FD 数
+  降至 18。活动 release 的原 `sysrunc` 与 `sysrunc-fs` 已恢复为
+  `0a6e6f659d0bf41ee61626216061e6cf84ee75c1a0976b5baabd380d4288b279`
+  和 `951eab4f8d145ab39ad4e6925b84ba1a41cecae98232a02f8803721a4beb65ca`；
+  原 FS 重启后运行中哈希一致、socket 正常，Server Pod 2/2 Ready，
+  installer 1/1 Running，原 nginx 工作负载 1/1 Running。本轮未发布镜像或 Chart。

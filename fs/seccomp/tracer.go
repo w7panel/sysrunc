@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"path/filepath"
 	"sync"
 	"syscall"
@@ -31,6 +32,7 @@ import (
 	libseccomp "github.com/seccomp/libseccomp-golang"
 	"github.com/w7panel/sysrunc/fs/domain"
 	"github.com/w7panel/sysrunc/fs/handler/implementations"
+	"github.com/w7panel/sysrunc/fs/memfs"
 	unixIpc "github.com/w7panel/sysrunc/ipc/unix"
 	"github.com/w7panel/sysrunc/libs/formatter"
 	linuxUtils "github.com/w7panel/sysrunc/libs/linuxUtils"
@@ -107,7 +109,7 @@ type SyscallMonitorService struct {
 		ReadResource(context.Context, string, uint32, string) ([]byte, error)
 	}
 	procHandlers           domain.HandlerServiceIface
-	procCache              procSnapshotCache
+	memfs                  memfs.Store
 	fdStore                *fdStore
 	brokerStore            *brokerStore
 	inheritedListeners     []int
@@ -198,7 +200,20 @@ func (scs *SyscallMonitorService) PrepareProcSnapshots(id string) {
 	if scs.tracer == nil || scs.css == nil || scs.procHandlers == nil || scs.prs == nil {
 		return
 	}
-	scs.procCache.remove(id, false)
+	scs.memfs.Register(id)
+	// These host UTS values never depend on the container. Keep their sealed
+	// descriptors for the lifetime of this registration.
+	for path := range procHostUTSFiles {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		fd, err := makeReadOnlyProcFD("sysrunc-"+filepath.Base(path), data)
+		if err == nil {
+			scs.memfs.Put(id, path, fd, 0, nil)
+			unix.Close(fd)
+		}
+	}
 	// Registration can finish before the runtime mounts sysruncfs into the
 	// tracee's view. Warm in the background so registration stays nonblocking,
 	// then retry briefly until that mount becomes visible.
@@ -231,7 +246,7 @@ func (scs *SyscallMonitorService) prewarmProcSnapshots(id string) {
 					allReady = false
 					continue
 				}
-				stored := scs.procCache.putIf(id, path, fd, func() bool {
+				stored := scs.memfs.Put(id, path, fd, procSnapshotLifetime, func() bool {
 					return scs.css.ContainerLookupById(id) == cntr
 				})
 				unix.Close(fd)
@@ -257,11 +272,11 @@ func (scs *SyscallMonitorService) prewarmProcSnapshots(id string) {
 // DropProcSnapshots releases backing descriptors when a container exits, or
 // disables the shortcut after its mount view may have changed.
 func (scs *SyscallMonitorService) DropProcSnapshots(id string, disable bool) {
-	scs.procCache.remove(id, disable)
+	scs.memfs.Remove(id, disable)
 }
 
 func (scs *SyscallMonitorService) InvalidateProcSnapshotPath(path string) {
-	scs.procCache.invalidate(path)
+	scs.memfs.Invalidate(path)
 }
 
 func (scs *SyscallMonitorService) Setup(

@@ -262,6 +262,29 @@ func TestProcPassthroughPathBoundary(t *testing.T) {
 	}
 }
 
+func TestProcSysMountVisible(t *testing.T) {
+	const path = "/proc/sys/user/max_user_namespaces"
+	for _, tc := range []struct {
+		name string
+		view string
+		want bool
+	}{
+		{"registered mount", "1 0 0:1 / / rw - rootfs rootfs rw\n2 1 0:2 / /proc/sys rw - fuse.sysruncfs sysruncfs rw\n", true},
+		{"registered fuse mount", "2 1 0:2 / /proc/sys rw - fuse sysruncfs rw\n", true},
+		{"mount not installed", "1 0 0:1 / / rw - rootfs rootfs rw\n", false},
+		{"replacement filesystem", "2 1 0:2 / /proc/sys rw - tmpfs tmpfs rw\n", false},
+		{"file bind mount", "2 1 0:2 / /proc/sys rw - fuse.sysruncfs sysruncfs rw\n3 2 0:3 / /proc/sys/user/max_user_namespaces rw - tmpfs tmpfs rw\n", false},
+		{"directory bind mount", "2 1 0:2 / /proc/sys rw - fuse.sysruncfs sysruncfs rw\n3 2 0:3 / /proc/sys/user rw - tmpfs tmpfs rw\n", false},
+		{"unrelated bind mount", "2 1 0:2 / /proc/sys rw - fuse.sysruncfs sysruncfs rw\n3 2 0:3 / /proc/sys/kernel rw - tmpfs tmpfs rw\n", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := procSysMountVisible([]byte(tc.view), path); got != tc.want {
+				t.Fatalf("visible = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestProcPassthroughHandlerKeepsVirtualResources(t *testing.T) {
 	for _, tc := range []struct {
 		handler domain.HandlerIface

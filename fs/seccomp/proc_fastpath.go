@@ -14,6 +14,7 @@ import (
 
 	libseccomp "github.com/seccomp/libseccomp-golang"
 	"github.com/w7panel/sysrunc/fs/domain"
+	"github.com/w7panel/sysrunc/fs/memfs"
 	"golang.org/x/sys/unix"
 )
 
@@ -290,6 +291,15 @@ func (t *syscallTracer) tryProcHostUTSOpen(req *sysRequest, notifyFD int32, cntr
 	if !procHostUTSFiles[path] || !procPlainReadFlags(flags, resolve) || procPathMasked(path, cntr.ProcMaskPaths()) {
 		return nil, false
 	}
+	opener := openat2SyscallInfo{flags: flags, notifyFd: notifyFD, syscallCtx: syscallCtx{reqId: req.ID}}
+	if cachedFD, ok := t.service.memfs.Open(cntr.ID(), path); ok {
+		defer unix.Close(cachedFD)
+		newFD, err := opener.injectFd(cachedFD)
+		if err != nil {
+			return t.createContinueResponse(req.ID), true
+		}
+		return t.createSuccessResponseWithRetValue(req.ID, uint64(newFD)), true
+	}
 	var data []byte
 	var err error
 	if t.service.resourceReader != nil {
@@ -308,7 +318,7 @@ func (t *syscallTracer) tryProcHostUTSOpen(req *sysRequest, notifyFD int32, cntr
 		return nil, false
 	}
 	defer unix.Close(memfd)
-	opener := openat2SyscallInfo{flags: flags, notifyFd: notifyFD, syscallCtx: syscallCtx{reqId: req.ID}}
+	t.service.memfs.Put(cntr.ID(), path, memfd, 0, nil)
 	newFD, err := opener.injectFd(memfd)
 	if err != nil {
 		return t.createContinueResponse(req.ID), true
@@ -483,16 +493,31 @@ func (t *syscallTracer) tryProcPassthroughOpen(req *sysRequest, notifyFD int32, 
 	}
 	process := t.service.prs.ProcessCreate(req.Pid, 0, 0)
 	cacheable := domain.ProcessNsMatch(process, cntr.InitProc())
+	// A cached FD must not bypass a bind mount added since it was populated.
+	view, err := os.ReadFile(fmt.Sprintf("/proc/%d/mountinfo", req.Pid))
+	if err != nil || !procSysMountVisible(view, path) {
+		return nil, false
+	}
 	if cacheable {
-		if cachedFD, ok := t.service.procCache.open(cntr.ID(), path); ok {
-			defer unix.Close(cachedFD)
-			opener := openat2SyscallInfo{flags: flags, notifyFd: notifyFD, syscallCtx: syscallCtx{reqId: req.ID}}
-			newFD, err := opener.injectFd(cachedFD)
-			if err == nil {
-				return t.createSuccessResponseWithRetValue(req.ID, uint64(newFD)), true
+		fd, ok := t.service.memfs.OpenOrCreate(cntr.ID(), path, procSnapshotLifetime, func() (int, error) {
+			data, err := t.readProcPassthroughSnapshot(req.Pid, cntr, path)
+			if err != nil {
+				return -1, err
 			}
+			return makeReadOnlyProcFD("sysrunc-"+filepath.Base(path), data)
+		}, func() bool {
+			return t.service.css.ContainerLookupById(cntr.ID()) == cntr
+		})
+		if !ok {
+			return nil, false
+		}
+		defer unix.Close(fd)
+		opener := openat2SyscallInfo{flags: flags, notifyFd: notifyFD, syscallCtx: syscallCtx{reqId: req.ID}}
+		newFD, err := opener.injectFd(fd)
+		if err != nil {
 			return t.createContinueResponse(req.ID), true
 		}
+		return t.createSuccessResponseWithRetValue(req.ID, uint64(newFD)), true
 	}
 	data, err := t.readProcPassthroughSnapshot(req.Pid, cntr, path)
 	if err != nil {
@@ -503,11 +528,6 @@ func (t *syscallTracer) tryProcPassthroughOpen(req *sysRequest, notifyFD int32, 
 		return nil, false
 	}
 	defer unix.Close(memfd)
-	if cacheable {
-		t.service.procCache.putIf(cntr.ID(), path, memfd, func() bool {
-			return t.service.css.ContainerLookupById(cntr.ID()) == cntr
-		})
-	}
 	opener := openat2SyscallInfo{flags: flags, notifyFd: notifyFD, syscallCtx: syscallCtx{reqId: req.ID}}
 	newFD, err := opener.injectFd(memfd)
 	if err != nil {
@@ -527,18 +547,17 @@ func (t *syscallTracer) readProcPassthroughSnapshot(pid uint32, cntr domain.Cont
 	if !ok || !procPassthroughHandlerPath(handler, path) {
 		return nil, syscall.EINVAL
 	}
-	// Check the caller's mounted view before bypassing it. A bind mount,
-	// masked path, or non-FUSE file must retain the kernel's path resolution.
-	traceePath := fmt.Sprintf("/proc/%d/root%s", pid, path)
-	traceeMount := fmt.Sprintf("/proc/%d/root/proc/sys", pid)
-	var fsStat unix.Statfs_t
-	var fileStat unix.Stat_t
-	var mountStat unix.Stat_t
-	if unix.Statfs(traceePath, &fsStat) != nil || fsStat.Type != unix.FUSE_SUPER_MAGIC ||
-		unix.Stat(traceeMount, &mountStat) != nil ||
-		unix.Lstat(traceePath, &fileStat) != nil || fileStat.Dev != mountStat.Dev ||
-		fileStat.Mode&unix.S_IFMT != unix.S_IFREG ||
-		fileStat.Mode&0004 == 0 {
+	// The seccomp notification already supplies the path. Check only the
+	// tracee's mount topology: a bind mount covering this path must retain the
+	// kernel's lookup, without probing the FUSE inode on every open.
+	view, err := os.ReadFile(fmt.Sprintf("/proc/%d/mountinfo", pid))
+	if err != nil || !procSysMountVisible(view, path) {
+		return nil, syscall.EINVAL
+	}
+	// Passthrough sysctls are backed by host proc files. Check host metadata
+	// without making a second lookup through the tracee's FUSE mount.
+	var info unix.Stat_t
+	if unix.Lstat(path, &info) != nil || info.Mode&unix.S_IFMT != unix.S_IFREG || info.Mode&0004 == 0 {
 		return nil, syscall.EINVAL
 	}
 	process := t.service.prs.ProcessCreate(pid, 0, 0)
@@ -555,6 +574,44 @@ func (t *syscallTracer) readProcPassthroughSnapshot(pid uint32, cntr domain.Cont
 	}
 	data, err := readProcHandlerSnapshot(handler, node, readReq)
 	return data, err
+}
+
+func procSysMountVisible(mountinfo []byte, path string) bool {
+	if !procPassthroughPath(path) {
+		return false
+	}
+	found := false
+	for _, line := range strings.Split(string(mountinfo), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 5 {
+			continue
+		}
+		mountpoint := fields[4]
+		if strings.Contains(mountpoint, `\`) {
+			decoded, err := strconv.Unquote(`"` + mountpoint + `"`)
+			if err != nil {
+				return false
+			}
+			mountpoint = decoded
+		}
+		if mountpoint == "/proc/sys" {
+			// The mount table is kernel metadata, so this avoids a FUSE inode
+			// lookup while refusing to bypass a replacement filesystem.
+			found = false
+			for i := 5; i+2 < len(fields); i++ {
+				if fields[i] == "-" && (fields[i+1] == "fuse" || fields[i+1] == "fuse.sysruncfs") && fields[i+2] == "sysruncfs" {
+					found = true
+					break
+				}
+			}
+			continue
+		}
+		if strings.HasPrefix(mountpoint, "/proc/sys/") &&
+			(path == mountpoint || strings.HasPrefix(path, mountpoint+"/")) {
+			return false
+		}
+	}
+	return found
 }
 
 // These handlers delegate unknown files to the passthrough handler. The
@@ -597,50 +654,12 @@ func procPassthroughPath(path string) bool {
 	return true
 }
 
-func writeProcMemfd(fd int, data []byte) error {
-	for len(data) != 0 {
-		n, err := unix.Write(fd, data)
-		if err == unix.EINTR {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		if n == 0 {
-			return io.ErrShortWrite
-		}
-		data = data[n:]
-	}
-	return nil
-}
-
 func makeReadOnlyProcFD(name string, data []byte) (int, error) {
-	return makeReadOnlyProcFDWithMode(name, data, 0444)
+	return memfs.NewReadOnly(name, data, 0444)
 }
 
 func makeReadOnlyProcFDWithMode(name string, data []byte, mode os.FileMode) (int, error) {
-	fd, err := unix.MemfdCreate(name, unix.MFD_CLOEXEC|unix.MFD_ALLOW_SEALING)
-	if err != nil {
-		return -1, err
-	}
-	defer unix.Close(fd)
-	if err := writeProcMemfd(fd, data); err != nil {
-		return -1, err
-	}
-	if err := unix.Fchmod(fd, uint32(mode.Perm())); err != nil {
-		return -1, err
-	}
-	seals := unix.F_SEAL_WRITE | unix.F_SEAL_GROW | unix.F_SEAL_SHRINK | unix.F_SEAL_SEAL
-	if _, err := unix.FcntlInt(uintptr(fd), unix.F_ADD_SEALS, seals); err != nil {
-		return -1, err
-	}
-	// ADDFD duplicates the source fd's access mode. Reopen the sealed memfd
-	// read-only so the tracee cannot write even through its original fd.
-	readonly, err := unix.Open(fmt.Sprintf("/proc/self/fd/%d", fd), unix.O_RDONLY|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return -1, err
-	}
-	return readonly, nil
+	return memfs.NewReadOnly(name, data, mode)
 }
 
 // statx returns struct statx in caller memory; ADDFD cannot complete it.
