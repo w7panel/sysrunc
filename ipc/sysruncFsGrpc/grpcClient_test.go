@@ -15,7 +15,7 @@ func TestContainerMountRPC(t *testing.T) {
 	server := grpc.NewServer()
 	called := false
 	callbacks := CallbacksMap{ContainerMountMessage: func(_ interface{}, data *ContainerData) error {
-		called = data.Id == "c1" && data.InitPid == 123
+		called = data.Id == "c1" && data.InitPid == 123 && data.Sysctl["net.ipv4.ip_forward"] == "1"
 		return nil
 	}}
 	pb.RegisterSysruncStateChannelServer(server, &Server{Callbacks: callbacks})
@@ -29,7 +29,7 @@ func TestContainerMountRPC(t *testing.T) {
 	}
 	defer conn.Close()
 	if err := invokeStateChannel(context.Background(), conn, "ContainerMount",
-		&pb.ContainerData{Id: "c1", InitPid: 123}, &pb.Response{}); err != nil {
+		&pb.ContainerData{Id: "c1", InitPid: 123, Sysctl: map[string]string{"net.ipv4.ip_forward": "1"}}, &pb.Response{}); err != nil {
 		t.Fatal(err)
 	}
 	if !called {

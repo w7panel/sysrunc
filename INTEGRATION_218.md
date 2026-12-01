@@ -2340,3 +2340,28 @@ FS 或 L0 新运行时验收。
   Server Pod 2/2 Ready，原 nginx 和 rootfs 工作负载仍 Running。
   传输文件和 BusyBox tar 兼容脚本已清理。本轮验证的是源码二进制，
   发布制品测试未运行。
+
+## 2026-12-01 OCI sysctl 下放 FS 的 218 测试
+
+- 在专用 CKM `k3k-console-164315/ckm-sysrunc-fresh-1125` 测试，未修改其他 CKM。
+  源码构建的静态 `sysrunc` 与 `sysrunc-fs` SHA256 分别为
+  `2ce76d7adc5ef823b7cf34b46f133277630ab5bcc99f98b2810eb2f5acb989c8`、
+  `ab8cbfeca5a66409ed154b9627ac383cb22a17134dad93203ae796d3a90843c3`。
+  测试镜像 `ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:218-20261201-sysctl-fs`
+  已推送，digest 为 `sha256:3d8ab985843349e3883833c4f7691907e46c7a0dcd40104b5825b804ecf97c09`。
+- 临时更新 L1 installer 后，新 release 内两个二进制与上述哈希一致，运行中
+  FS `/proc/6517/exe` 也与新 FS 哈希一致。测试 Pod
+  `default/sysrunc-sysctl-fs-1201` 一次启动 Ready、重启 0 次，CRI sandbox
+  为 `SANDBOX_READY` 且 `runtimeHandler=sysrunc`；OCI 设置
+  `net.ipv4.ip_unprivileged_port_start=1024`，容器内读取为 `1024`，
+  `/proc/sys` 为 `fuse sysruncfs`。
+- 第二个测试 Pod `default/sysrunc-sysctl-fs-ipc-1201` 同时设置网络 sysctl
+  和 `kernel.shm_rmid_forced=1`，一次启动 Ready，容器内分别读出 `1024`、`1`。
+  `ipc`、`fs`、`runc` 的 `go test ./...` 通过。
+- 两个临时 Pod 已删除。L1 installer 已恢复测试前镜像
+  `218-20261127-a0112a3`，原 release 的 runc、FS 哈希恢复为
+  `0a6e6f659d0bf41ee61626216061e6cf84ee75c1a0976b5baabd380d4288b279`、
+  `951eab4f8d145ab39ad4e6925b84ba1a41cecae98232a02f8803721a4beb65ca`，
+  运行中 FS 也为后者。K3s 重启后，将变为 `Unknown` 的原 nginx 测试 Pod
+  按保存清单重建，两个 nginx 工作负载与 rootfs Pod 均 Ready，PVC 均 Bound，
+  `/root/rootfs-restart-probe-20261201` 标记保留，外层 Server Pod 2/2 Ready。

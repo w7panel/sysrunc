@@ -42,6 +42,7 @@ message ContainerData {
   reserved 15;
   bool Ticker                     = 16;
   bool RootReadonly               = 17;
+  map<string, string> Sysctl       = 18;
 }
 
 // Response message sent from sysrunc-fs to the runtime.

@@ -177,7 +177,7 @@ func ContainerMount(ctx interface{}, data *grpc.ContainerData) error {
 	}
 	mountCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	return recovery.MountContainerFuse(mountCtx, ips.fuseMp, data.Id, int(data.InitPid), data.RootReadonly)
+	return recovery.MountContainerFuse(mountCtx, ips.fuseMp, data.Id, int(data.InitPid), data.RootReadonly, data.Sysctl)
 }
 
 func ContainerUnregister(ctx interface{}, data *grpc.ContainerData) error {

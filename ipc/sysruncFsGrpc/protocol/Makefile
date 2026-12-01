@@ -16,7 +16,8 @@
 #
 # 2) Install protoc plugin for golang
 #
-# $ go get -u github.com/golang/protobuf/protoc-gen-go
+# $ go install google.golang.org/protobuf/cmd/protoc-gen-go@latest
+# $ go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@latest
 #
 # Make sure that PATH is properly set to cover $GOPATH/bin/:
 #
@@ -26,12 +27,12 @@
 .PHONY: clean
 
 RUNC_FS_SRC := sysruncFsProtobuf.proto
-RUNC_FS_PB := sysruncFsProtobuf.pb.go
+RUNC_FS_PB := sysruncFsProtobuf.pb.go sysruncFsProtobuf_grpc.pb.go
 
 .DEFAULT: $(RUNC_FS_PB)
 
 $(RUNC_FS_PB): $(RUNC_FS_SRC)
-	GOFLAGS='-buildvcs=false' protoc -I . -I /usr/local/include/ $(RUNC_FS_SRC) --go_out=plugins=grpc:.
+	protoc -I . -I /usr/include $(RUNC_FS_SRC) --go_out=. --go-grpc_out=.
 
 clean:
 	rm -f $(RUNC_FS_PB)

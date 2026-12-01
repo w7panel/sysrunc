@@ -50,6 +50,7 @@ type ContainerData struct {
 	ProcMaskPaths []string
 	Ticker        bool
 	RootReadonly  bool
+	Sysctl        map[string]string
 }
 
 func unixConnect(addr string, t time.Duration) (net.Conn, error) {
@@ -191,7 +192,7 @@ func SendContainerMount(data *ContainerData) error {
 	ctx, cancel := context.WithTimeout(context.Background(), grpcTimeout)
 	defer cancel()
 	return invokeStateChannel(ctx, conn, "ContainerMount",
-		&pb.ContainerData{Id: data.Id, InitPid: data.InitPid, RootReadonly: data.RootReadonly}, &pb.Response{})
+		&pb.ContainerData{Id: data.Id, InitPid: data.InitPid, RootReadonly: data.RootReadonly, Sysctl: data.Sysctl}, &pb.Response{})
 }
 
 // Unregisters container from sysrunc-fs.

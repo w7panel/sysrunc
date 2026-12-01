@@ -121,7 +121,9 @@ func (l *linuxStandardInit) Init() error {
 			return err
 		}
 	}
-	if _, annotations := utils.Annotations(l.config.Config.Labels); annotations["sysrunc.io/fs"] == "true" {
+	_, annotations := utils.Annotations(l.config.Config.Labels)
+	fsEnabled := annotations["sysrunc.io/fs"] == "true"
+	if fsEnabled {
 		if err := syncParentFSMount(l.pipe); err != nil {
 			return fmt.Errorf("mount sysrunc-fs resources: %w", err)
 		}
@@ -136,9 +138,11 @@ func (l *linuxStandardInit) Init() error {
 		return fmt.Errorf("unable to apply apparmor profile: %w", err)
 	}
 
-	for key, value := range l.config.Config.Sysctl {
-		if err := writeSystemProperty(key, value); err != nil {
-			return err
+	if !fsEnabled {
+		for key, value := range l.config.Config.Sysctl {
+			if err := writeSystemProperty(key, value); err != nil {
+				return err
+			}
 		}
 	}
 	for _, path := range l.config.Config.ReadonlyPaths {

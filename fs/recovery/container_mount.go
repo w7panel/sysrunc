@@ -29,6 +29,10 @@ var containerFusePaths = []string{
 type containerMountPlan struct {
 	Paths    []string
 	Readonly bool
+	Sysctl   map[string]string
+	NetNSFD  int
+	IPCNSFD  int
+	UTSNSFD  int
 }
 
 const fuseDevicePath = "/dev/fuse"
@@ -49,11 +53,15 @@ func openFuseDeviceMount() (*os.File, error) {
 }
 
 // MountContainerFuse attaches the already registered FUSE tree to a paused
-// container. The helper joins only the container's mount namespace; the daemon
-// never changes its own namespace.
-func MountContainerFuse(ctx context.Context, mountpoint, id string, pid int, readonly bool) error {
+// container. The helper joins the container's mount namespace and, when
+// applying sysctls, the namespaces that give those keys their values. The
+// daemon never changes its own namespace.
+func MountContainerFuse(ctx context.Context, mountpoint, id string, pid int, readonly bool, sysctl map[string]string) error {
 	if id == "" || id == "." || id == ".." || id != filepath.Base(id) || strings.ContainsAny(id, "/\x00") || pid <= 0 {
 		return fmt.Errorf("invalid container mount identity")
+	}
+	if readonly && len(sysctl) != 0 {
+		return fmt.Errorf("cannot apply sysctls while making FUSE mounts read-only")
 	}
 	openFile := func(path string, flags int) (*os.File, error) {
 		fd, err := unix.Open(path, flags|unix.O_CLOEXEC, 0)
@@ -121,13 +129,27 @@ func MountContainerFuse(ctx context.Context, mountpoint, id string, pid int, rea
 		}
 		files = append(files, os.NewFile(uintptr(fd), source))
 	}
+	plan := containerMountPlan{Paths: paths, Readonly: readonly, Sysctl: sysctl}
+	if len(sysctl) != 0 {
+		for _, item := range []struct {
+			name string
+			fd   *int
+		}{{"net", &plan.NetNSFD}, {"ipc", &plan.IPCNSFD}, {"uts", &plan.UTSNSFD}} {
+			ns, err := openFile(fmt.Sprintf("/proc/%d/ns/%s", pid, item.name), unix.O_RDONLY)
+			if err != nil {
+				return fmt.Errorf("open container %s namespace: %w", item.name, err)
+			}
+			*item.fd = 3 + len(files)
+			files = append(files, ns)
+		}
+	}
 	exe, err := os.Executable()
 	if err != nil {
 		return err
 	}
 	cmd := exec.CommandContext(ctx, exe, ContainerMountHelperArg)
 	cmd.ExtraFiles = files
-	data, err := json.Marshal(containerMountPlan{Paths: paths, Readonly: readonly})
+	data, err := json.Marshal(plan)
 	if err != nil {
 		return err
 	}
@@ -198,6 +220,50 @@ func RunContainerMountHelper() error {
 		_ = unix.Close(target)
 		if err != nil {
 			return fmt.Errorf("mount FUSE at %q: %w", path, err)
+		}
+	}
+	if len(plan.Sysctl) != 0 {
+		if err := applyContainerSysctls(4, plan); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func applyContainerSysctls(rootfd int, plan containerMountPlan) error {
+	for _, ns := range []struct {
+		fd   int
+		kind int
+	}{{plan.NetNSFD, unix.CLONE_NEWNET}, {plan.IPCNSFD, unix.CLONE_NEWIPC}, {plan.UTSNSFD, unix.CLONE_NEWUTS}} {
+		if ns.fd < 3 {
+			return fmt.Errorf("missing container sysctl namespace")
+		}
+		if err := unix.Setns(ns.fd, ns.kind); err != nil {
+			return fmt.Errorf("enter container sysctl namespace: %w", err)
+		}
+	}
+	for key, value := range plan.Sysctl {
+		path := "proc/sys/" + strings.ReplaceAll(key, ".", "/")
+		if key == "" || strings.ContainsRune(key, 0) || filepath.Clean(path) != path {
+			return fmt.Errorf("invalid sysctl key %q", key)
+		}
+		fd, err := unix.Openat2(rootfd, path, &unix.OpenHow{
+			Flags:   unix.O_WRONLY | unix.O_CLOEXEC,
+			Resolve: unix.RESOLVE_IN_ROOT | unix.RESOLVE_NO_MAGICLINKS,
+		})
+		if err != nil {
+			return fmt.Errorf("open sysctl %q: %w", key, err)
+		}
+		n, writeErr := unix.Write(fd, []byte(value))
+		closeErr := unix.Close(fd)
+		if writeErr != nil {
+			return fmt.Errorf("write sysctl %q: %w", key, writeErr)
+		}
+		if n != len(value) {
+			return fmt.Errorf("short write to sysctl %q", key)
+		}
+		if closeErr != nil {
+			return fmt.Errorf("close sysctl %q: %w", key, closeErr)
 		}
 	}
 	return nil

@@ -65,6 +65,7 @@ type Callback func(client interface{}, c *ContainerData) error
 type CallbacksMap = map[MessageType]Callback
 
 type Server struct {
+	pb.UnimplementedSysruncStateChannelServer
 	server    *grpc.Server
 	Ctx       interface{}
 	Callbacks CallbacksMap
@@ -156,7 +157,7 @@ func (s *Server) ContainerMount(
 	if !ok {
 		return &pb.Response{Success: false}, grpcStatus.Error(grpcCodes.Unimplemented, "container mount callback unavailable")
 	}
-	if err := cb(s.Ctx, &ContainerData{Id: data.Id, InitPid: data.InitPid, RootReadonly: data.RootReadonly}); err != nil {
+	if err := cb(s.Ctx, &ContainerData{Id: data.Id, InitPid: data.InitPid, RootReadonly: data.RootReadonly, Sysctl: data.Sysctl}); err != nil {
 		return &pb.Response{Success: false}, err
 	}
 	return &pb.Response{Success: true}, nil
