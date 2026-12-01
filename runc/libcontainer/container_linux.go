@@ -522,14 +522,11 @@ func (c *linuxContainer) commandTemplate(p *Process, childInitPipe *os.File, chi
 }
 
 // shouldSendMountSources says whether the child process must setup bind mounts with
-// the source pre-opened (O_PATH) in the host mount namespace.
+// the source pre-opened (O_PATH) in the host user namespace.
 // See https://github.com/w7panel/sysrunc/runc/issues/2484
 func (c *linuxContainer) shouldSendMountSources() bool {
-	// FS bind sources do not exist until registration after nsexec. This also
-	// applies to containers without a new user namespace.
-	_, annotations := utils.Annotations(c.config.Labels)
-	if !c.config.Namespaces.Contains(configs.NEWNS) ||
-		(!c.config.Namespaces.Contains(configs.NEWUSER) && !sysruncfs.Enabled(annotations)) {
+	if !c.config.Namespaces.Contains(configs.NEWUSER) ||
+		!c.config.Namespaces.Contains(configs.NEWNS) {
 		return false
 	}
 
@@ -550,20 +547,6 @@ func (c *linuxContainer) shouldSendMountSources() bool {
 	return false
 }
 
-func (c *linuxContainer) deferredMountSources() []int {
-	_, annotations := utils.Annotations(c.config.Labels)
-	if !sysruncfs.Enabled(annotations) || !c.shouldSendMountSources() {
-		return nil
-	}
-	var indices []int
-	for i, m := range c.config.Mounts {
-		if m.IsBind() && !m.IDMapped && sysruncfs.ManagedMountSource(c.id, m.Source, m.Destination) {
-			indices = append(indices, i)
-		}
-	}
-	return indices
-}
-
 func (c *linuxContainer) newInitProcess(p *Process, cmd *exec.Cmd, messageSockPair, logFilePair filePair) (*initProcess, error) {
 	cmd.Env = append(cmd.Env, "_LIBCONTAINER_INITTYPE="+string(initStandard))
 	nsMaps := make(map[configs.NamespaceType]string)
@@ -573,17 +556,6 @@ func (c *linuxContainer) newInitProcess(p *Process, cmd *exec.Cmd, messageSockPa
 		}
 	}
 	_, sharePidns := nsMaps[configs.NEWPID]
-	deferredMounts := c.deferredMountSources()
-	if len(deferredMounts) != 0 {
-		for _, i := range deferredMounts {
-			c.config.Mounts[i].Deferred = true
-		}
-		indices, err := json.Marshal(deferredMounts)
-		if err != nil {
-			return nil, err
-		}
-		cmd.Env = append(cmd.Env, "_LIBCONTAINER_DEFERRED_MOUNT_FDS="+string(indices))
-	}
 	data, err := c.bootstrapData(c.config.Namespaces.CloneFlags(), nsMaps, initStandard)
 	if err != nil {
 		return nil, err
@@ -629,7 +601,6 @@ func (c *linuxContainer) newInitProcess(p *Process, cmd *exec.Cmd, messageSockPa
 		process:         p,
 		bootstrapData:   data,
 		sharePidns:      sharePidns,
-		deferredMounts:  deferredMounts,
 	}
 	c.initProcess = init
 	return init, nil
@@ -2258,20 +2229,14 @@ func (c *linuxContainer) bootstrapData(cloneFlags uintptr, nsMaps map[configs.Na
 	// Bind mount source to open.
 	if it == initStandard && c.shouldSendMountSources() {
 		var mounts []byte
-		deferred := make(map[int]bool)
-		for _, i := range c.deferredMountSources() {
-			deferred[i] = true
-		}
-		for i, m := range c.config.Mounts {
+		for _, m := range c.config.Mounts {
 			if c.config.NestedSystemContainer && m.Device == "sysfs" {
 				mounts = append(mounts, []byte("sysfs:"+strconv.FormatUint(uint64(m.Flags), 10))...)
 			} else if m.IsBind() {
 				if strings.IndexByte(m.Source, 0) >= 0 {
 					return nil, fmt.Errorf("mount source string contains null byte: %q", m.Source)
 				}
-				if deferred[i] {
-					mounts = append(mounts, []byte("deferred:")...)
-				} else if m.IDMapped {
+				if m.IDMapped {
 					if m.IDMapRecursive {
 						mounts = append(mounts, []byte("ridmap:")...)
 					} else {

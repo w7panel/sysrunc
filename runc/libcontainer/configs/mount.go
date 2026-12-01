@@ -38,9 +38,6 @@ type Mount struct {
 	// own UID/GID mappings.
 	IDMapped       bool `json:"idmapped"`
 	IDMapRecursive bool `json:"idmap_recursive"`
-	// Deferred indicates that Source is a detached bind mount prepared after
-	// sysrunc-fs registration and passed to the init process by fd.
-	Deferred bool `json:"deferred,omitempty"`
 
 	// Extensions are additional flags that are specific to runc.
 	Extensions int `json:"extensions"`

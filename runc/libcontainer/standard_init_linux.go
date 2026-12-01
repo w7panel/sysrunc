@@ -17,6 +17,7 @@ import (
 	"github.com/w7panel/sysrunc/runc/libcontainer/keys"
 	"github.com/w7panel/sysrunc/runc/libcontainer/seccomp"
 	"github.com/w7panel/sysrunc/runc/libcontainer/system"
+	"github.com/w7panel/sysrunc/runc/libcontainer/utils"
 )
 
 type linuxStandardInit struct {
@@ -118,6 +119,11 @@ func (l *linuxStandardInit) Init() error {
 	if l.config.Config.Namespaces.Contains(configs.NEWNS) {
 		if err := finalizeRootfs(l.config.Config); err != nil {
 			return err
+		}
+	}
+	if _, annotations := utils.Annotations(l.config.Config.Labels); annotations["sysrunc.io/fs"] == "true" {
+		if err := syncParentFSMount(l.pipe); err != nil {
+			return fmt.Errorf("mount sysrunc-fs resources: %w", err)
 		}
 	}
 

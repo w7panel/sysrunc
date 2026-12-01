@@ -3,7 +3,6 @@ package sysruncfs
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -15,22 +14,11 @@ import (
 const EnabledAnnotation = "sysrunc.io/fs"
 const TickerAnnotation = "sysrunc.io/ticker"
 
-var virtualPaths = []string{
-	"proc/cpuinfo", "proc/diskstats", "proc/meminfo", "proc/stat",
-	"proc/slabinfo", "proc/sys", "proc/swaps", "proc/uptime", "proc/loadavg",
-	"sys/devices/system/cpu/online", "sys/devices/system/cpu/present",
-	"sys/kernel", "sys/devices/virtual", "sys/module/nf_conntrack/parameters",
-}
-
 func Enabled(annotations map[string]string) bool {
 	return annotations[EnabledAnnotation] == "true"
 }
 
-func PreRegister(spec *specs.Spec, id string) (string, error) {
-	mountpoint, err := sysruncFsGrpc.GetMountpoint()
-	if err != nil {
-		return "", fmt.Errorf("get sysrunc-fs mountpoint: %w", err)
-	}
+func PreRegister(spec *specs.Spec, id string) error {
 	data := &sysruncFsGrpc.ContainerData{Id: id}
 	if spec.Linux != nil {
 		for _, ns := range spec.Linux.Namespaces {
@@ -40,42 +28,13 @@ func PreRegister(spec *specs.Spec, id string) (string, error) {
 		}
 	}
 	if err := sysruncFsGrpc.SendContainerPreRegistration(data); err != nil {
-		return "", fmt.Errorf("pre-register sysrunc-fs container: %w", err)
+		return fmt.Errorf("pre-register sysrunc-fs container: %w", err)
 	}
-	return filepath.Join(mountpoint, id), nil
+	return nil
 }
 
-func AddMounts(spec *specs.Spec, sourceRoot string) {
-	for _, path := range virtualPaths {
-		dest := "/" + path
-		for i := 0; i < len(spec.Mounts); i++ {
-			if spec.Mounts[i].Destination == dest {
-				spec.Mounts = append(spec.Mounts[:i], spec.Mounts[i+1:]...)
-				i--
-			}
-		}
-		spec.Mounts = append(spec.Mounts, specs.Mount{
-			Destination: dest, Source: filepath.Join(sourceRoot, path),
-			Type: "bind", Options: []string{"rbind"},
-		})
-		if spec.Root != nil && spec.Root.Readonly && spec.Linux != nil {
-			spec.Linux.ReadonlyPaths = append(spec.Linux.ReadonlyPaths, dest)
-		}
-	}
-}
-
-// ManagedMountSource identifies only the bind sources inserted by AddMounts.
-// These must be opened after FS has mounted the per-container FUSE filesystem.
-func ManagedMountSource(id, source, destination string) bool {
-	if !filepath.IsAbs(source) || id == "" || filepath.Base(id) != id {
-		return false
-	}
-	for _, path := range virtualPaths {
-		if destination == "/"+path && strings.HasSuffix(filepath.Clean(source), "/"+filepath.Join(id, path)) {
-			return true
-		}
-	}
-	return false
+func Mount(id string, pid int, readonly bool) error {
+	return sysruncFsGrpc.SendContainerMount(&sysruncFsGrpc.ContainerData{Id: id, InitPid: int32(pid), RootReadonly: readonly})
 }
 
 func AddSeccompTraps(spec *specs.Spec) error {

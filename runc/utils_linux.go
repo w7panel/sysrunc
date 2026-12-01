@@ -409,8 +409,7 @@ func startContainer(context *cli.Context, action CtAct, criuOpts *libcontainer.C
 		if err := sysruncfs.AddSeccompTraps(spec); err != nil {
 			return -1, err
 		}
-		mountpoint, err := sysruncfs.PreRegister(spec, id)
-		if err != nil {
+		if err := sysruncfs.PreRegister(spec, id); err != nil {
 			return -1, err
 		}
 		registered = true
@@ -419,7 +418,6 @@ func startContainer(context *cli.Context, action CtAct, criuOpts *libcontainer.C
 				_ = sysruncfs.Unregister(id)
 			}
 		}()
-		sysruncfs.AddMounts(spec, mountpoint)
 	}
 	if err := prepareLiteSpec(spec, context.Args().First()); err != nil {
 		return -1, err

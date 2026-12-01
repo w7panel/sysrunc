@@ -331,7 +331,6 @@ func (l *LinuxFactory) StartInitialization() (err error) {
 	if err != nil {
 		return err
 	}
-	deferredMountFds := os.Getenv("_LIBCONTAINER_DEFERRED_MOUNT_FDS")
 
 	// clear the current process's environment to clean any libcontainer
 	// specific env vars.
@@ -348,7 +347,7 @@ func (l *LinuxFactory) StartInitialization() (err error) {
 		}
 	}()
 
-	i, err := newContainerInit(it, pipe, consoleSocket, fifofd, logPipeFd, mountFds, deferredMountFds)
+	i, err := newContainerInit(it, pipe, consoleSocket, fifofd, logPipeFd, mountFds)
 	if err != nil {
 		return err
 	}

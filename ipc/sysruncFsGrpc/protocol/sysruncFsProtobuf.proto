@@ -13,9 +13,9 @@ package protobuf;
 // Sysrunc FS registration service.
 service sysruncStateChannel {
 
-    rpc GetMountpoint(MountpointReq) returns (MountpointResp) {}
     rpc ContainerPreRegistration (ContainerData) returns (Response) {}
     rpc ContainerRegistration (ContainerData) returns (Response) {}
+    rpc ContainerMount (ContainerData) returns (Response) {}
     rpc ContainerUnregistration (ContainerData) returns (Response) {}
     rpc ContainerUpdate (ContainerData) returns (Response) {}
 }
@@ -41,16 +41,10 @@ message ContainerData {
   uint64 InitStartTime            = 14;
   reserved 15;
   bool Ticker                     = 16;
+  bool RootReadonly               = 17;
 }
 
 // Response message sent from sysrunc-fs to the runtime.
 message Response {
   bool Success = 1;
-}
-
-message MountpointReq {
-}
-
-message MountpointResp {
-  string Mountpoint = 1;
 }

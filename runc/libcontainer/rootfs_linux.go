@@ -1152,9 +1152,9 @@ func mountPropagate(m *configs.Mount, rootfs string, mountLabel string, mountFd 
 	}
 
 	if err := utils.WithProcfd(rootfs, m.Destination, func(procfd string) error {
-		if m.IDMapped || m.Deferred {
+		if m.IDMapped {
 			if mountFd == nil {
-				return fmt.Errorf("detached bind mount %q has no mount fd", m.Source)
+				return fmt.Errorf("idmapped bind mount %q has no detached mount fd", m.Source)
 			}
 			return unix.MoveMount(*mountFd, "", unix.AT_FDCWD, procfd,
 				unix.MOVE_MOUNT_F_EMPTY_PATH|unix.MOVE_MOUNT_T_SYMLINKS)

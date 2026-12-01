@@ -75,12 +75,7 @@ type initer interface {
 	Init() error
 }
 
-func newContainerInit(t initType, pipe *os.File, consoleSocket *os.File, fifoFd, logFd int, mountFds []int, deferredMountFds string) (initer, error) {
-	if t == initStandard {
-		if err := receiveDeferredMountSources(pipe, mountFds, deferredMountFds); err != nil {
-			return nil, err
-		}
-	}
+func newContainerInit(t initType, pipe *os.File, consoleSocket *os.File, fifoFd, logFd int, mountFds []int) (initer, error) {
 	var config *initConfig
 	if err := json.NewDecoder(pipe).Decode(&config); err != nil {
 		return nil, err
@@ -113,37 +108,6 @@ func newContainerInit(t initType, pipe *os.File, consoleSocket *os.File, fifoFd,
 		}, nil
 	}
 	return nil, fmt.Errorf("unknown init type %q", t)
-}
-
-func receiveDeferredMountSources(pipe *os.File, mountFds []int, encoded string) error {
-	if encoded == "" {
-		return nil
-	}
-	var indices []int
-	if err := json.Unmarshal([]byte(encoded), &indices); err != nil {
-		return fmt.Errorf("invalid deferred mount fd list: %w", err)
-	}
-	seen := make(map[int]bool, len(indices))
-	for _, i := range indices {
-		if i < 0 || i >= len(mountFds) || mountFds[i] < 0 || seen[i] {
-			return fmt.Errorf("invalid deferred mount index %d", i)
-		}
-		seen[i] = true
-	}
-	for _, i := range indices {
-		f, err := utils.RecvFd(pipe)
-		if err != nil {
-			return fmt.Errorf("receive deferred mount fd %d: %w", i, err)
-		}
-		fd, err := unix.Dup(int(f.Fd()))
-		_ = f.Close()
-		if err != nil {
-			return fmt.Errorf("duplicate deferred mount fd %d: %w", i, err)
-		}
-		_ = unix.Close(mountFds[i])
-		mountFds[i] = fd
-	}
-	return nil
 }
 
 // populateProcessEnvironment loads the provided environment variables into the
@@ -297,6 +261,13 @@ func syncParentReady(pipe io.ReadWriter) error {
 
 	// Wait for parent to give the all-clear.
 	return readSync(pipe, procRun)
+}
+
+func syncParentFSMount(pipe io.ReadWriter) error {
+	if err := writeSync(pipe, procFSMount); err != nil {
+		return err
+	}
+	return readSync(pipe, procFSMountDone)
 }
 
 // syncParentHooks sends to the given pipe a JSON payload which indicates that

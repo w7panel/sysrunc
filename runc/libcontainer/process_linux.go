@@ -312,7 +312,6 @@ type initProcess struct {
 	process         *Process
 	bootstrapData   io.Reader
 	sharePidns      bool
-	deferredMounts  []int
 }
 
 func (p *initProcess) pid() int {
@@ -460,9 +459,6 @@ func (p *initProcess) start() (retErr error) {
 			annotations[sysruncfs.TickerAnnotation] == "true"); err != nil {
 			return fmt.Errorf("register with sysrunc-fs: %w", err)
 		}
-		if err := p.sendDeferredMountSources(); err != nil {
-			return fmt.Errorf("send sysrunc-fs mount sources: %w", err)
-		}
 	}
 
 	// Save the standard descriptor names before the container process
@@ -495,6 +491,17 @@ func (p *initProcess) start() (retErr error) {
 
 	ierr := parseSync(p.messageSockPair.parent, func(sync *syncT) error {
 		switch sync.Type {
+		case procFSMount:
+			if !sysruncfs.Enabled(annotations) {
+				return errors.New("unexpected sysrunc-fs mount request")
+			}
+			if !p.config.Config.Namespaces.Contains(configs.NEWNS) {
+				return errors.New("sysrunc-fs requires a container mount namespace")
+			}
+			if err := sysruncfs.Mount(p.config.ContainerId, childPid, false); err != nil {
+				return fmt.Errorf("mount sysrunc-fs resources: %w", err)
+			}
+			return writeSync(p.messageSockPair.parent, procFSMountDone)
 		case procSeccomp:
 			if p.config.Config.Seccomp.ListenerPath == "" {
 				return errors.New("listenerPath is not set")
@@ -537,6 +544,13 @@ func (p *initProcess) start() (retErr error) {
 				return err
 			}
 		case procReady:
+			// The container applies sysctls before procReady. Make FS bind mounts
+			// read-only only after those writes have completed.
+			if sysruncfs.Enabled(annotations) && p.config.Config.Readonlyfs {
+				if err := sysruncfs.Mount(p.config.ContainerId, childPid, true); err != nil {
+					return fmt.Errorf("make sysrunc-fs mounts read-only: %w", err)
+				}
+			}
 			// set rlimits, this has to be done here because we lose permissions
 			// to raise the limits once we enter a user-namespace
 			if err := setupRlimits(p.config.Rlimits, p.pid()); err != nil {
@@ -718,31 +732,6 @@ func (p *initProcess) sendConfig() error {
 	// here because there might be a problem in JSON decoder in some cases, see:
 	// https://github.com/docker/docker/issues/14203#issuecomment-174177790
 	return utils.WriteJSON(p.messageSockPair.parent, p.config)
-}
-
-// sendDeferredMountSources replaces nsexec's temporary fd slots only after FS
-// has mounted the per-container FUSE filesystem during registration.
-func (p *initProcess) sendDeferredMountSources() error {
-	for _, i := range p.deferredMounts {
-		source := p.config.Config.Mounts[i].Source
-		fd, err := unix.OpenTree(unix.AT_FDCWD, source, unix.OPEN_TREE_CLONE|unix.OPEN_TREE_CLOEXEC)
-		if err != nil {
-			return fmt.Errorf("clone FUSE mount %q: %w", source, err)
-		}
-		var stat unix.Statfs_t
-		err = unix.Fstatfs(fd, &stat)
-		if err == nil && stat.Type != unix.FUSE_SUPER_MAGIC {
-			err = fmt.Errorf("%q is not mounted on FUSE", source)
-		}
-		if err == nil {
-			err = utils.SendFd(p.messageSockPair.parent, source, uintptr(fd))
-		}
-		_ = unix.Close(fd)
-		if err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func (p *initProcess) createNetworkInterfaces() error {

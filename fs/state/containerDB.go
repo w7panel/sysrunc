@@ -191,9 +191,9 @@ func (css *containerStateService) ContainerRegister(c domain.ContainerIface) err
 		return grpcStatus.Errorf(grpcCodes.NotFound, err.Error(), cntr.id)
 	}
 
-	// Mount only after receiving the final init PID. Registration is synchronous:
-	// runc must not release the init process to bind the source files until the
-	// FUSE server has mounted and completed initialization.
+	// Start FUSE only after receiving the final init PID. Registration is
+	// synchronous so FS can bind its virtual files when runc signals that the
+	// container rootfs is ready.
 	stateCntr := currCntr
 	if sameNetns := css.netnsTable[currCntr.netnsInode]; len(sameNetns) > 1 {
 		stateCntr = sameNetns[0]

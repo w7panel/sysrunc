@@ -216,6 +216,13 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) == 2 && os.Args[1] == recovery.ContainerMountHelperArg {
+		if err := recovery.RunContainerMountHelper(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 
 	app := cli.NewApp()
 	app.Name = "sysrunc-fs"

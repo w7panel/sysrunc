@@ -817,11 +817,7 @@ void send_mountsources(int sockfd, pid_t child, char *mountsources, size_t mount
 		bool idmapped = false;
 		bool recursive = false;
 		char *source = mountsources;
-		if (strncmp(source, "deferred:", 9) == 0) {
-			/* FS mounts after final-PID registration. Preserve the fd slot until
-			 * Go init receives the real source descriptor from its parent. */
-			fd = open("/dev/null", O_PATH | O_CLOEXEC);
-		} else if (strncmp(source, "sysfs:", 6) == 0) {
+		if (strncmp(source, "sysfs:", 6) == 0) {
 			char *end;
 			unsigned long flags = strtoul(source + 6, &end, 10);
 			unsigned int attrs = 0;
@@ -852,8 +848,7 @@ void send_mountsources(int sockfd, pid_t child, char *mountsources, size_t mount
 			idmapped = true;
 			source += 6;
 		}
-		if (strncmp(mountsources, "deferred:", 9) == 0 ||
-		    strncmp(mountsources, "sysfs:", 6) == 0) {
+		if (strncmp(mountsources, "sysfs:", 6) == 0) {
 			/* Already prepared as a detached mount above. */
 		} else if (idmapped) {
 			unsigned int tree_flags = OPEN_TREE_CLONE | OPEN_TREE_CLOEXEC;

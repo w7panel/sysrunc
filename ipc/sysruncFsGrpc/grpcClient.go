@@ -49,6 +49,7 @@ type ContainerData struct {
 	ProcRoPaths   []string
 	ProcMaskPaths []string
 	Ticker        bool
+	RootReadonly  bool
 }
 
 func unixConnect(addr string, t time.Duration) (net.Conn, error) {
@@ -180,6 +181,19 @@ func SendContainerRegistration(data *ContainerData) (err error) {
 	return nil
 }
 
+// Requests FS to attach its virtual files after the container rootfs is ready.
+func SendContainerMount(data *ContainerData) error {
+	conn, err := connect()
+	if err != nil {
+		return fmt.Errorf("failed to connect with sysrunc-fs: %v", err)
+	}
+	defer conn.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), grpcTimeout)
+	defer cancel()
+	return invokeStateChannel(ctx, conn, "ContainerMount",
+		&pb.ContainerData{Id: data.Id, InitPid: data.InitPid, RootReadonly: data.RootReadonly}, &pb.Response{})
+}
+
 // Unregisters container from sysrunc-fs.
 func SendContainerUnregistration(data *ContainerData) (err error) {
 	// Set up the sysrunc-fs pipeline.
@@ -233,26 +247,4 @@ func SendContainerUpdate(data *ContainerData) (err error) {
 	}
 
 	return nil
-}
-
-func GetMountpoint() (string, error) {
-	var mpResp *pb.MountpointResp
-
-	// Set up the sysrunc-fs pipeline.
-	conn, err := connect()
-	if err != nil {
-		return "", fmt.Errorf("failed to connect with sysrunc-fs: %v", err)
-	}
-	defer conn.Close()
-
-	ctx, cancel := context.WithTimeout(context.Background(), grpcTimeout)
-	defer cancel()
-
-	mpResp = &pb.MountpointResp{}
-	err = invokeStateChannel(ctx, conn, "GetMountpoint", &pb.MountpointReq{}, mpResp)
-	if err != nil {
-		return "", fmt.Errorf("failed to get sysrunc-fs mountpoint: %v", err)
-	}
-
-	return mpResp.GetMountpoint(), nil
 }

@@ -1,7 +1,6 @@
 package sysruncfs
 
 import (
-	"path/filepath"
 	"testing"
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
@@ -76,43 +75,5 @@ func TestAddSeccompTrapsKeepsDeniedStatxAndGetdents(t *testing.T) {
 	}
 	if seen["statx"] != specs.ActErrno || seen["getdents64"] != specs.ActErrno {
 		t.Fatalf("denied syscall actions changed: %v", seen)
-	}
-}
-
-func TestAddMountsUsesContainerDirectory(t *testing.T) {
-	root := filepath.Join(t.TempDir(), "container")
-	spec := &specs.Spec{Root: &specs.Root{Readonly: true}, Linux: &specs.Linux{}, Mounts: []specs.Mount{{Destination: "/proc/cpuinfo", Source: "old"}}}
-	AddMounts(spec, root)
-	count := 0
-	for _, mount := range spec.Mounts {
-		if mount.Destination == "/proc/cpuinfo" {
-			count++
-			if len(mount.Options) != 1 || mount.Options[0] != "rbind" {
-				t.Fatalf("file bind options = %v, want rbind without propagation", mount.Options)
-			}
-			if mount.Source != filepath.Join(root, "proc/cpuinfo") {
-				t.Fatalf("source = %q", mount.Source)
-			}
-		}
-	}
-	if count != 1 {
-		t.Fatalf("cpuinfo mounts = %d, want 1", count)
-	}
-}
-
-func TestManagedMountSource(t *testing.T) {
-	for _, tc := range []struct {
-		source, destination string
-		want                bool
-	}{
-		{"/var/lib/sysruncfs/c1/proc/cpuinfo", "/proc/cpuinfo", true},
-		{"/var/lib/sysruncfs/c1/sys/kernel", "/sys/kernel", true},
-		{"/var/lib/sysruncfs/c2/proc/cpuinfo", "/proc/cpuinfo", false},
-		{"/var/lib/sysruncfs/c1/proc/cpuinfo", "/proc/meminfo", false},
-		{"/tmp/c1/proc/other", "/proc/other", false},
-	} {
-		if got := ManagedMountSource("c1", tc.source, tc.destination); got != tc.want {
-			t.Errorf("ManagedMountSource(%q, %q) = %v, want %v", tc.source, tc.destination, got, tc.want)
-		}
 	}
 }

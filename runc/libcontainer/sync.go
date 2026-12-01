@@ -18,16 +18,25 @@ type syncType string
 // [  child  ] <-> [   parent   ]
 //
 // procHooks   --> [run hooks]
-//             <-- procResume
+//
+//	<-- procResume
+//
+// procFSMount --> [FS binds virtual files after rootfs setup]
+//
+//	<-- procFSMountDone
 //
 // procReady   --> [final setup]
-//             <-- procRun
+//
+//	<-- procRun
 //
 // procSeccomp --> [pick up seccomp fd with pidfd_getfd()]
-//             <-- procSeccompDone
+//
+//	<-- procSeccompDone
 const (
 	procError       syncType = "procError"
 	procReady       syncType = "procReady"
+	procFSMount     syncType = "procFSMount"
+	procFSMountDone syncType = "procFSMountDone"
 	procRun         syncType = "procRun"
 	procHooks       syncType = "procHooks"
 	procResume      syncType = "procResume"

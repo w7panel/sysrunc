@@ -2277,3 +2277,34 @@ FS 或 L0 新运行时验收。
   和 `951eab4f8d145ab39ad4e6925b84ba1a41cecae98232a02f8803721a4beb65ca`；
   原 FS 重启后运行中哈希一致、socket 正常，Server Pod 2/2 Ready，
   installer 1/1 Running，原 nginx 工作负载 1/1 Running。本轮未发布镜像或 Chart。
+
+## 2026-12-01 FUSE 挂载完全下放 FS 源码集成测试
+
+- 在专用 CKM `k3k-console-164315/ckm-sysrunc-fresh-1125` 临时替换活动
+  release `0867271a9878ad19573b8a4789a34b274303ed39ac1344fe722af7d479f466a5`
+  的 `sysrunc` 与 `sysrunc-fs`。最终源码静态二进制 SHA256 分别为
+  `764a46785b60e59d0e283f32ffe713f55fff46e13ca14bdcbf369fd0129c646e`
+  与 `89d8e090f7a3253ddbce87d7b5216e48f7df431a2b99da4fd9a022b4192130bc`；
+  传输后哈希一致，运行中 FS `/proc/1286379/exe` 为后一哈希。
+- 首轮测试 Pod 的 sandbox 创建失败，原因是 FS 在 runc 写 sysctl 前
+  将 `/proc/sys` 绑定挂载设为只读。改为先由 FS 挂载，再由 runc 写 sysctl，
+  最后由 FS 设置只读后，同名 Pod 复测 Ready。最终增加命名空间与 FUSE
+  目标检查后，再以最终二进制创建
+  `default/sysrunc-fsdelegation-final-1201`（UID
+  `41dac34c-6d4d-4d7f-83fc-5130c89db224`），首次启动 Ready、重启 0 次。
+  `check-status.sh` 确认 L1 CRI `BinaryName` 指向上述专用 release、
+  `snapshotter=sysrunc`，sandbox `3ba9d86fb77de52c343e62826306f3f155846d5e0b2076a9e8424e72edb410ff`
+  为 `SANDBOX_READY` 且 `runtimeHandler=sysrunc`。
+- 容器内 `/proc/sys`、`/proc/cpuinfo`、`/proc/meminfo` 和
+  `/sys/devices/system/cpu/online` 的 mountinfo 均显示 `fuse sysruncfs`；
+  hostname、cpuinfo 与 CPU online 均可读，`/proc/sys` 顶层挂载为只读，
+  nginx 页面可从 L1 节点访问。`runc`、`fs`、`ipc` 的 `go test ./...`
+  通过；本轮为源码二进制验证，未发布镜像或 Chart。
+- 删除具名测试 Pod 后，从活动 installer 镜像
+  `ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:218-20261127-a0112a3`
+  恢复两个原二进制；磁盘 SHA256 分别回到
+  `0a6e6f659d0bf41ee61626216061e6cf84ee75c1a0976b5baabd380d4288b279`
+  与 `951eab4f8d145ab39ad4e6925b84ba1a41cecae98232a02f8803721a4beb65ca`，
+  运行中 FS `/proc/1315198/exe` 也为原哈希。临时传输文件、镜像挂载、
+  BusyBox tar 兼容脚本均已清理；Server Pod 2/2 Ready，原 nginx 和
+  rootfs 工作负载保持 Running。

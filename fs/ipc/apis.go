@@ -17,9 +17,13 @@
 package ipc
 
 import (
+	"context"
+	"fmt"
 	"github.com/sirupsen/logrus"
+	"time"
 
 	"github.com/w7panel/sysrunc/fs/domain"
+	"github.com/w7panel/sysrunc/fs/recovery"
 	"github.com/w7panel/sysrunc/fs/worker"
 	grpc "github.com/w7panel/sysrunc/ipc/sysruncFsGrpc"
 	grpcCodes "google.golang.org/grpc/codes"
@@ -33,6 +37,7 @@ type ipcService struct {
 	ios           domain.IOServiceIface
 	workers       *worker.Supervisor
 	checkpoint    func() error
+	fuseMp        string
 	procSnapshots interface {
 		PrepareProcSnapshots(string)
 		DropProcSnapshots(string, bool)
@@ -73,6 +78,7 @@ func (ips *ipcService) Setup(
 	ips.css = css
 	ips.prs = prs
 	ips.ios = ios
+	ips.fuseMp = fuseMp
 
 	// Instantiate a grpcServer for inter-process communication.
 	ips.grpcServer = grpc.NewServer(
@@ -80,10 +86,10 @@ func (ips *ipcService) Setup(
 		&grpc.CallbacksMap{
 			grpc.ContainerPreRegisterMessage: ContainerPreRegister,
 			grpc.ContainerRegisterMessage:    ContainerRegister,
+			grpc.ContainerMountMessage:       ContainerMount,
 			grpc.ContainerUnregisterMessage:  ContainerUnregister,
 			grpc.ContainerUpdateMessage:      ContainerUpdate,
 		},
-		fuseMp,
 	)
 
 	logrus.Infof("Listening on %v", ips.grpcServer.GetAddr())
@@ -161,6 +167,17 @@ func ContainerRegister(ctx interface{}, data *grpc.ContainerData) error {
 	}
 
 	return nil
+}
+
+func ContainerMount(ctx interface{}, data *grpc.ContainerData) error {
+	ips := ctx.(*ipcService)
+	cntr := ips.css.ContainerLookupById(data.Id)
+	if cntr == nil || !cntr.IsRegistrationCompleted() || int32(cntr.InitPid()) != data.InitPid || data.InitPid <= 0 {
+		return fmt.Errorf("container %q is not registered for FUSE mounts", data.Id)
+	}
+	mountCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	return recovery.MountContainerFuse(mountCtx, ips.fuseMp, data.Id, int(data.InitPid), data.RootReadonly)
 }
 
 func ContainerUnregister(ctx interface{}, data *grpc.ContainerData) error {

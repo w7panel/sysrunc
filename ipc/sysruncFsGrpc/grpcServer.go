@@ -45,7 +45,7 @@ const (
 	ContainerRegisterMessage
 	ContainerUnregisterMessage
 	ContainerUpdateMessage
-	GetMountpointMessage
+	ContainerMountMessage
 	MaxSupportedMessage
 )
 
@@ -55,6 +55,7 @@ var messageTypeStrings = [...]string{
 	"ContainerRegister",
 	"ContainerUnregister",
 	"ContainerUpdate",
+	"ContainerMount",
 }
 
 type MessageType uint16
@@ -67,10 +68,9 @@ type Server struct {
 	server    *grpc.Server
 	Ctx       interface{}
 	Callbacks CallbacksMap
-	FuseMp    string
 }
 
-func NewServer(ctx interface{}, cb *CallbacksMap, fuseMp string) *Server {
+func NewServer(ctx interface{}, cb *CallbacksMap) *Server {
 
 	if cb == nil {
 		return nil
@@ -88,7 +88,6 @@ func NewServer(ctx interface{}, cb *CallbacksMap, fuseMp string) *Server {
 		server:    grpc.NewServer(),
 		Ctx:       ctx,
 		Callbacks: make(map[MessageType]Callback),
-		FuseMp:    fuseMp,
 	}
 
 	for ctype, cval := range *cb {
@@ -148,6 +147,21 @@ func (s *Server) ContainerRegistration(
 	return s.executeCallback(ContainerRegisterMessage, data)
 }
 
+func (s *Server) ContainerMount(
+	ctx context.Context, data *pb.ContainerData) (*pb.Response, error) {
+	if data == nil || data.Id == "" || data.InitPid <= 0 {
+		return &pb.Response{Success: false}, grpcStatus.Error(grpcCodes.InvalidArgument, "invalid container mount identity")
+	}
+	cb, ok := s.Callbacks[ContainerMountMessage]
+	if !ok {
+		return &pb.Response{Success: false}, grpcStatus.Error(grpcCodes.Unimplemented, "container mount callback unavailable")
+	}
+	if err := cb(s.Ctx, &ContainerData{Id: data.Id, InitPid: data.InitPid, RootReadonly: data.RootReadonly}); err != nil {
+		return &pb.Response{Success: false}, err
+	}
+	return &pb.Response{Success: true}, nil
+}
+
 func (s *Server) ContainerUnregistration(
 	ctx context.Context, data *pb.ContainerData) (*pb.Response, error) {
 
@@ -158,11 +172,6 @@ func (s *Server) ContainerUpdate(
 	ctx context.Context, data *pb.ContainerData) (*pb.Response, error) {
 
 	return s.executeCallback(ContainerUpdateMessage, data)
-}
-
-func (s *Server) GetMountpoint(
-	ctx context.Context, req *pb.MountpointReq) (*pb.MountpointResp, error) {
-	return &pb.MountpointResp{Mountpoint: s.FuseMp}, nil
 }
 
 func (s *Server) executeCallback(mtype MessageType,
