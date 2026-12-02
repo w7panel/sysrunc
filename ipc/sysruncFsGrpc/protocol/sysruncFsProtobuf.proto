@@ -43,6 +43,8 @@ message ContainerData {
   bool Ticker                     = 16;
   bool RootReadonly               = 17;
   map<string, string> Sysctl       = 18;
+  string SpecialMounts             = 19;
+  bool FuseEnabled                 = 20;
 }
 
 // Response message sent from sysrunc-fs to the runtime.

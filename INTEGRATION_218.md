@@ -2365,3 +2365,34 @@ FS 或 L0 新运行时验收。
   运行中 FS 也为后者。K3s 重启后，将变为 `Unknown` 的原 nginx 测试 Pod
   按保存清单重建，两个 nginx 工作负载与 rootfs Pod 均 Ready，PVC 均 Bound，
   `/root/rootfs-restart-probe-20261201` 标记保留，外层 Server Pod 2/2 Ready。
+
+## 2026-12-02 持久特殊目录下放 FS 的 218 测试
+
+- 只在专用 CKM `k3k-console-164315/ckm-sysrunc-fresh-1125` 的内层 installer
+  临时使用测试镜像
+  `ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:218-20261202-special-fs`，
+  digest `sha256:64d6f25fdfa728944ca93af74889cf0b4156af4e0a66f9d0c7472200573915c2`。
+  活动 release 的 `sysrunc` SHA256 为
+  `3ec3b436f59f0580145f65de6a17c15f7be3582ea0378f456431f496fc86e957`，
+  `sysrunc-fs` 为
+  `0ef830d6965a3a747868bb673e19934de01636cfc1e47d556234b2e482f23f8e`，
+  与本地构建相同。`ipc`、`fs`、`runc` 的 `go test ./...` 通过。
+- 新建独立 `local-path` PVC 和 `default/sysrunc-special-fs-1202` Pod，
+  `persistentSpecialMounts=true`，自定义 `/usr/share/nginx/html`。
+  Pod 2/2 Ready；首次启动曾因 rootfs sidecar 元数据尚未就绪重试 1 次。
+  新 PVC 上出现镜像自带的 `index.html` 和 `50x.html`。容器内 7 个内置目录
+  加自定义目录共 8 处挂载都显示 `idmapped`；抽查的
+  `/var/lib/kubelet`、`/var/lib/rancher/k3s` 与自定义目录同时显示
+  `shared`，来源为 PVC。
+- 分别在 `/usr/share/nginx/html` 和 `/root` 写入标记，删除并以原 PVC
+  重建测试 Pod 后，两处标记和 nginx 首页均保留。将 installer 恢复原镜像
+  `218-20261127-a0112a3` 引发 FS/K3s 重启后，两处标记仍可读，自定义
+  目录仍为 `idmapped shared` 挂载。测试 Pod 与独立 PVC 已删除。
+- 恢复后活动 release 为原哈希
+  `0867271a9878ad19573b8a4789a34b274303ed39ac1344fe722af7d479f466a5`，
+  原 `sysrunc`、`sysrunc-fs` SHA256 分别为
+  `0a6e6f659d0bf41ee61626216061e6cf84ee75c1a0976b5baabd380d4288b279`、
+  `951eab4f8d145ab39ad4e6925b84ba1a41cecae98232a02f8803721a4beb65ca`。
+  Server 2/2 Ready，FS socket 可用；原特殊目录与 rootfs Pod 均 2/2 Ready，
+  PVC 保持 Bound。原 `restartPolicy: Never` nginx Pod 因 K3s 重启变为
+  `Unknown`，已按原镜像和两个原 PVC 重建，恢复 1/1 Ready，数据标记保留。

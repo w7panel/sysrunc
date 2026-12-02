@@ -14,7 +14,7 @@ func TestRootfsAnnotation(t *testing.T) {
 	if !liteRootfsEnabled(spec) {
 		t.Fatal("rootfs annotation must enable runtime device setup")
 	}
-	if err := addLiteSpecialMounts(spec, "container"); err == nil || !strings.Contains(err.Error(), liteRootfsAnnotation) {
+	if err := addLiteSpecialMounts(spec); err == nil || !strings.Contains(err.Error(), liteRootfsAnnotation) {
 		t.Fatalf("invalid rootfs annotation: %v", err)
 	}
 	spec.Annotations[liteRootfsAnnotation] = "false"
@@ -58,7 +58,7 @@ func TestDisabledRootfsAnnotationDoesNotCreateSpecialMounts(t *testing.T) {
 		if liteRootfsEnabled(spec) {
 			t.Fatalf("annotation %q enabled rootfs", raw)
 		}
-		if err := addLiteSpecialMounts(spec, "container"); err != nil {
+		if err := addLiteSpecialMounts(spec); err != nil {
 			t.Fatalf("annotation %q: %v", raw, err)
 		}
 		if len(spec.Mounts) != 0 {
@@ -81,36 +81,22 @@ func TestLiteWritableCgroupOnlyChangesCgroupMount(t *testing.T) {
 	}
 }
 
-func TestLiteSpecialBindMountMapsUserNamespace(t *testing.T) {
-	linux := &specs.Linux{
-		UIDMappings: []specs.LinuxIDMapping{{ContainerID: 0, HostID: 33357824, Size: 65536}},
-		GIDMappings: []specs.LinuxIDMapping{{ContainerID: 0, HostID: 33357824, Size: 65536}},
-	}
-	mount, err := liteSpecialBindMount(linux, "/host/pvc/special", "/var/lib/rancher/k3s")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(mount.UIDMappings) != 1 || len(mount.GIDMappings) != 1 || mount.Options[1] != "rshared" || mount.Options[2] != "ridmap" {
-		t.Fatalf("special mount is not recursively idmapped: %#v", mount)
-	}
-	if _, err := liteSpecialBindMount(&specs.Linux{UIDMappings: linux.UIDMappings}, "/host/pvc/special", "/var/lib/rancher/k3s"); err == nil {
-		t.Fatal("expected incomplete UID/GID mappings to be rejected")
-	}
-	plain, err := liteSpecialBindMount(nil, "/host/pvc/special", "/var/lib/rancher/k3s")
-	if err != nil || len(plain.UIDMappings) != 0 || len(plain.Options) != 2 || plain.Options[1] != "rshared" {
-		t.Fatalf("plain special mount = %#v, %v", plain, err)
-	}
-}
-
-func TestReplaceLiteSpecialMountRemovesOriginalVolumeMount(t *testing.T) {
+func TestSpecialMountConfigurationDelegatedToFS(t *testing.T) {
 	spec := &specs.Spec{Mounts: []specs.Mount{
 		{Source: "/kubelet/volume", Destination: "/var/lib/kubelet", Type: "bind", Options: []string{"rbind", "rprivate"}},
 		{Source: "/other", Destination: "/other", Type: "bind"},
+	}, Root: &specs.Root{Path: t.TempDir()}, Annotations: map[string]string{
+		liteRootfsAnnotation: `[{"name":"app","volumeName":"rootfs","path":"containers/app","persistentSpecialMounts":true,"specialPath":["/srv/data"]}]`,
+		liteContainerName:    "app", liteSandboxUID: "pod-uid",
 	}}
-	replacement := specs.Mount{Source: "/pvc/special", Destination: "/var/lib/kubelet", Type: "bind", Options: []string{"rbind", "rshared"}}
-	replaceLiteSpecialMount(spec, replacement)
-	if len(spec.Mounts) != 2 || spec.Mounts[0].Destination != "/other" || spec.Mounts[1].Source != replacement.Source {
-		t.Fatalf("special mount did not replace original volume mount: %#v", spec.Mounts)
+	if err := addLiteSpecialMounts(spec); err != nil {
+		t.Fatal(err)
+	}
+	if len(spec.Mounts) != 1 || spec.Mounts[0].Destination != "/other" {
+		t.Fatalf("old special mount retained: %#v", spec.Mounts)
+	}
+	if spec.Annotations[liteSpecialAnnotation] == "" || spec.Annotations[liteNestedContainerAnnotation] != "true" {
+		t.Fatalf("missing FS handoff annotation: %#v", spec.Annotations)
 	}
 }
 

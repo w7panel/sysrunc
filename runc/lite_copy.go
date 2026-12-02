@@ -112,52 +112,6 @@ func liteImageDir(root, relative string) (string, error) {
 	return path, nil
 }
 
-func openLiteDirLock(path string) (*os.File, error) {
-	fd, err := unix.Open(path, unix.O_CREAT|unix.O_RDWR|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0600)
-	if err != nil {
-		return nil, err
-	}
-	if err := unix.Flock(fd, unix.LOCK_EX); err != nil {
-		unix.Close(fd)
-		return nil, err
-	}
-	return os.NewFile(uintptr(fd), path), nil
-}
-
-func seedLiteSpecial(imagePath, destination string, linux *specs.Linux) error {
-	info, err := os.Lstat(destination)
-	if err == nil {
-		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("persistent special destination %q is not a real directory", destination)
-		}
-		return nil
-	}
-	if !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	parent := filepath.Dir(destination)
-	if err := os.MkdirAll(parent, 0755); err != nil {
-		return err
-	}
-	stage, err := os.MkdirTemp(parent, "."+filepath.Base(destination)+".seed-")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(stage)
-	info, err = os.Lstat(imagePath)
-	if err == nil {
-		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("image special directory %q is not a real directory", imagePath)
-		}
-		if err := copyLiteDir(imagePath, stage, linux); err != nil {
-			return err
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	return os.Rename(stage, destination)
-}
-
 func copyLiteDir(source, destination string, linux *specs.Linux) error {
 	var uidMappings, gidMappings []specs.LinuxIDMapping
 	if linux != nil {

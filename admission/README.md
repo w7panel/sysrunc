@@ -105,12 +105,12 @@ When the matching rootfs entry has `persistentSpecialMounts: true`,
 /run/sysrunc/rootfs-pvc-handoff/<container-id-hash>.json
 ```
 
-`sysrunc` validates the handoff against the container ID, Pod UID, container
-name, volume name, and kubelet volume path, resolves the configured rw-layer
-directory, and bind-mounts special directories back onto the corresponding
-container paths. When a special directory is first created, the runtime seeds
-it once from the matching directory in the merged image rootfs before
-installing the bind mount. The handoff is removed with the container snapshot.
+`sysrunc` passes the container's special-directory configuration to
+`sysrunc-fs`. FS validates the root-only handoff against the container ID,
+Pod UID, container name, and volume name, then resolves the configured
+rw-layer directory. FS seeds each new special directory once from the merged
+image rootfs and installs a recursive idmapped bind mount in the container's
+mount namespace. The handoff is removed with the container snapshot.
 
 Without per-entry opt-in, that container still supports persistent rootfs
 `upper/work`; no special-directory mount is created. Another container or

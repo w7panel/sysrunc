@@ -33,8 +33,8 @@ func PreRegister(spec *specs.Spec, id string) error {
 	return nil
 }
 
-func Mount(id string, pid int, readonly bool, sysctl map[string]string) error {
-	return sysruncFsGrpc.SendContainerMount(&sysruncFsGrpc.ContainerData{Id: id, InitPid: int32(pid), RootReadonly: readonly, Sysctl: sysctl})
+func Mount(id string, pid int, readonly bool, sysctl map[string]string, special string, fuseEnabled bool) error {
+	return sysruncFsGrpc.SendContainerMount(&sysruncFsGrpc.ContainerData{Id: id, InitPid: int32(pid), RootReadonly: readonly, Sysctl: sysctl, SpecialMounts: special, FuseEnabled: fuseEnabled})
 }
 
 func AddSeccompTraps(spec *specs.Spec) error {

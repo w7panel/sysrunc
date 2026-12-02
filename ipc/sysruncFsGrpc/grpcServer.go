@@ -157,7 +157,7 @@ func (s *Server) ContainerMount(
 	if !ok {
 		return &pb.Response{Success: false}, grpcStatus.Error(grpcCodes.Unimplemented, "container mount callback unavailable")
 	}
-	if err := cb(s.Ctx, &ContainerData{Id: data.Id, InitPid: data.InitPid, RootReadonly: data.RootReadonly, Sysctl: data.Sysctl}); err != nil {
+	if err := cb(s.Ctx, &ContainerData{Id: data.Id, InitPid: data.InitPid, RootReadonly: data.RootReadonly, Sysctl: data.Sysctl, SpecialMounts: data.SpecialMounts, FuseEnabled: data.FuseEnabled}); err != nil {
 		return &pb.Response{Success: false}, err
 	}
 	return &pb.Response{Success: true}, nil

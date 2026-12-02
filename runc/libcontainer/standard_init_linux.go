@@ -123,7 +123,7 @@ func (l *linuxStandardInit) Init() error {
 	}
 	_, annotations := utils.Annotations(l.config.Config.Labels)
 	fsEnabled := annotations["sysrunc.io/fs"] == "true"
-	if fsEnabled {
+	if fsEnabled || annotations["sysrunc.io/persistent-special"] != "" {
 		if err := syncParentFSMount(l.pipe); err != nil {
 			return fmt.Errorf("mount sysrunc-fs resources: %w", err)
 		}

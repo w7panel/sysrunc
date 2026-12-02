@@ -492,13 +492,19 @@ func (p *initProcess) start() (retErr error) {
 	ierr := parseSync(p.messageSockPair.parent, func(sync *syncT) error {
 		switch sync.Type {
 		case procFSMount:
-			if !sysruncfs.Enabled(annotations) {
+			fuseEnabled := sysruncfs.Enabled(annotations)
+			special := annotations["sysrunc.io/persistent-special"]
+			if !fuseEnabled && special == "" {
 				return errors.New("unexpected sysrunc-fs mount request")
 			}
 			if !p.config.Config.Namespaces.Contains(configs.NEWNS) {
 				return errors.New("sysrunc-fs requires a container mount namespace")
 			}
-			if err := sysruncfs.Mount(p.config.ContainerId, childPid, false, p.config.Config.Sysctl); err != nil {
+			var sysctl map[string]string
+			if fuseEnabled {
+				sysctl = p.config.Config.Sysctl
+			}
+			if err := sysruncfs.Mount(p.config.ContainerId, childPid, false, sysctl, special, fuseEnabled); err != nil {
 				return fmt.Errorf("mount sysrunc-fs resources: %w", err)
 			}
 			return writeSync(p.messageSockPair.parent, procFSMountDone)
@@ -547,7 +553,7 @@ func (p *initProcess) start() (retErr error) {
 			// FS applied sysctls during its mount phase. Make its bind mounts
 			// read-only only after container setup has completed.
 			if sysruncfs.Enabled(annotations) && p.config.Config.Readonlyfs {
-				if err := sysruncfs.Mount(p.config.ContainerId, childPid, true, nil); err != nil {
+				if err := sysruncfs.Mount(p.config.ContainerId, childPid, true, nil, "", true); err != nil {
 					return fmt.Errorf("make sysrunc-fs mounts read-only: %w", err)
 				}
 			}

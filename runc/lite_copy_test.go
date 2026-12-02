@@ -75,34 +75,6 @@ func TestSeedLitePVCSerializesFirstWriters(t *testing.T) {
 	}
 }
 
-func TestSeedLiteSpecialPublishesOnlyCompleteCopy(t *testing.T) {
-	image, root, bin := t.TempDir(), t.TempDir(), t.TempDir()
-	if err := os.WriteFile(filepath.Join(image, "file"), []byte("image"), 0644); err != nil {
-		t.Fatal(err)
-	}
-	destination := filepath.Join(root, "special")
-	realPath := os.Getenv("PATH")
-	if err := os.WriteFile(filepath.Join(bin, "rsync"), []byte("#!/bin/sh\nexit 1\n"), 0755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin+string(filepath.ListSeparator)+realPath)
-	if err := seedLiteSpecial(image, destination, nil); err == nil {
-		t.Fatal("failed copy unexpectedly published")
-	}
-	if _, err := os.Stat(destination); !os.IsNotExist(err) {
-		t.Fatalf("partial special directory published: %v", err)
-	}
-	if err := os.Setenv("PATH", realPath); err != nil {
-		t.Fatal(err)
-	}
-	if err := seedLiteSpecial(image, destination, nil); err != nil {
-		t.Fatal(err)
-	}
-	if data, err := os.ReadFile(filepath.Join(destination, "file")); err != nil || string(data) != "image" {
-		t.Fatalf("special data = %q, %v", data, err)
-	}
-}
-
 func TestCopyLiteDirPreservesHardlinkAndXattr(t *testing.T) {
 	source, destination := t.TempDir(), t.TempDir()
 	file := filepath.Join(source, "file")

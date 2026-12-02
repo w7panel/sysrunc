@@ -51,6 +51,8 @@ type ContainerData struct {
 	Ticker        bool
 	RootReadonly  bool
 	Sysctl        map[string]string
+	SpecialMounts string
+	FuseEnabled   bool
 }
 
 func unixConnect(addr string, t time.Duration) (net.Conn, error) {
@@ -189,10 +191,14 @@ func SendContainerMount(data *ContainerData) error {
 		return fmt.Errorf("failed to connect with sysrunc-fs: %v", err)
 	}
 	defer conn.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), grpcTimeout)
+	timeout := grpcTimeout
+	if data.SpecialMounts != "" {
+		timeout = 5 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	return invokeStateChannel(ctx, conn, "ContainerMount",
-		&pb.ContainerData{Id: data.Id, InitPid: data.InitPid, RootReadonly: data.RootReadonly, Sysctl: data.Sysctl}, &pb.Response{})
+		&pb.ContainerData{Id: data.Id, InitPid: data.InitPid, RootReadonly: data.RootReadonly, Sysctl: data.Sysctl, SpecialMounts: data.SpecialMounts, FuseEnabled: data.FuseEnabled}, &pb.Response{})
 }
 
 // Unregisters container from sysrunc-fs.

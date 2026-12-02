@@ -1,8 +1,6 @@
 package main
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -19,7 +17,7 @@ const (
 	liteNestedContainerAnnotation = "sysrunc.io/nested-system-container"
 	liteContainerName             = "io.kubernetes.cri.container-name"
 	liteSandboxUID                = "io.kubernetes.cri.sandbox-uid"
-	liteHandoffDir                = "/run/sysrunc/rootfs-pvc-handoff"
+	liteSpecialAnnotation         = "sysrunc.io/persistent-special"
 	liteKubeletPodsDir            = "/var/lib/kubelet/pods"
 )
 
@@ -28,13 +26,22 @@ type liteRootfsEntry struct {
 	PersistentSpecialMounts bool     `json:"persistentSpecialMounts"`
 	SpecialPath             []string `json:"specialPath"`
 }
-type liteHandoff struct{ SnapshotKey, PodUID, ContainerName, VolumeName, PVCMountPath string }
+type liteSpecialConfig struct {
+	ContainerName string   `json:"containerName"`
+	VolumeName    string   `json:"volumeName"`
+	LayerPath     string   `json:"layerPath"`
+	ImageRoot     string   `json:"imageRoot"`
+	PodUID        string   `json:"podUID"`
+	Paths         []string `json:"paths"`
+}
 
-func prepareLiteSpec(spec *specs.Spec, id string) error {
+func prepareLiteSpec(spec *specs.Spec) error {
+	// This internal handoff is generated from the validated rootfs entry.
+	delete(spec.Annotations, liteSpecialAnnotation)
 	if err := initLiteVolumes(spec); err != nil {
 		return err
 	}
-	if err := addLiteSpecialMounts(spec, id); err != nil {
+	if err := addLiteSpecialMounts(spec); err != nil {
 		return err
 	}
 	if spec.Annotations[liteNestedContainerAnnotation] == "true" {
@@ -239,7 +246,7 @@ func detectLitePVCSourceAt(source, podUID, containerName, podsDir string) (strin
 	return "", false
 }
 
-func addLiteSpecialMounts(spec *specs.Spec, id string) error {
+func addLiteSpecialMounts(spec *specs.Spec) error {
 	raw, annotation := liteRootfsAnnotationValue(spec)
 	if !liteRootfsEnabled(spec) {
 		return nil
@@ -253,68 +260,41 @@ func addLiteSpecialMounts(spec *specs.Spec, id string) error {
 		if entry.Name != name || !entry.PersistentSpecialMounts {
 			continue
 		}
-		handoff, err := loadLiteHandoff(id)
-		if err != nil {
-			return err
-		}
-		if handoff.ContainerName != name || handoff.VolumeName != entry.VolumeName || handoff.SnapshotKey != id {
-			return fmt.Errorf("persistent special handoff does not match container")
-		}
 		if filepath.IsAbs(entry.Path) || entry.Path == ".." || strings.HasPrefix(entry.Path, "../") || strings.Contains("/"+entry.Path+"/", "/../") {
 			return fmt.Errorf("invalid persistent special layer path %q", entry.Path)
 		}
-		spec.Annotations[liteNestedContainerAnnotation] = "true"
-		liteWritableCgroup(spec)
-		root := filepath.Join(handoff.PVCMountPath, filepath.Clean(entry.Path), "special")
-		if _, err := liteImageDir(handoff.PVCMountPath, filepath.Join(entry.Path, "special")); err != nil {
-			return fmt.Errorf("validate persistent special root: %w", err)
+		if spec.Root == nil || spec.Root.Path == "" {
+			return fmt.Errorf("persistent special mounts require an image rootfs")
 		}
-		if err := os.MkdirAll(root, 0755); err != nil {
-			return err
-		}
-		lock, err := openLiteDirLock(filepath.Join(root, ".sysrunc-special.lock"))
+		imageRoot, err := filepath.Abs(spec.Root.Path)
 		if err != nil {
 			return err
 		}
+		spec.Annotations[liteNestedContainerAnnotation] = "true"
+		liteWritableCgroup(spec)
 		paths := []string{"/var/lib/docker", "/var/lib/kubelet", "/var/lib/k0s", "/var/lib/rancher/k3s", "/var/lib/rancher/rke2", "/var/lib/buildkit", "/var/lib/containerd/io.containerd.snapshotter.v1.overlayfs"}
 		paths = append(paths, entry.SpecialPath...)
 		for _, dest := range paths {
 			if !filepath.IsAbs(dest) || dest == "/" || strings.Contains("/"+strings.Trim(dest, "/")+"/", "/../") || strings.Contains("/"+strings.Trim(dest, "/")+"/", "/./") {
-				lock.Close()
 				return fmt.Errorf("invalid special mount path %q", dest)
 			}
-			relative := strings.TrimPrefix(filepath.Clean(dest), "/")
-			src := filepath.Join(root, relative)
-			if _, err := liteImageDir(root, filepath.Dir(relative)); err != nil {
-				lock.Close()
-				return fmt.Errorf("validate special mount source %s: %w", dest, err)
-			}
-			if err := os.MkdirAll(filepath.Dir(src), 0755); err != nil {
-				lock.Close()
-				return err
-			}
-			if _, err := liteImageDir(root, filepath.Dir(relative)); err != nil {
-				lock.Close()
-				return fmt.Errorf("validate special mount source %s: %w", dest, err)
-			}
-			imagePath, err := liteImageDir(spec.Root.Path, relative)
-			if err != nil {
-				lock.Close()
-				return err
-			}
-			if err := seedLiteSpecial(imagePath, src, spec.Linux); err != nil {
-				lock.Close()
-				return fmt.Errorf("initialize special mount %s: %w", dest, err)
-			}
-			mount, err := liteSpecialBindMount(spec.Linux, src, dest)
-			if err != nil {
-				lock.Close()
-				return err
-			}
-			replaceLiteSpecialMount(spec, mount)
 		}
-		if err := lock.Close(); err != nil {
+		config := liteSpecialConfig{ContainerName: name, VolumeName: entry.VolumeName, LayerPath: entry.Path, ImageRoot: imageRoot, PodUID: spec.Annotations[liteSandboxUID], Paths: paths}
+		encoded, err := json.Marshal(config)
+		if err != nil {
 			return err
+		}
+		spec.Annotations[liteSpecialAnnotation] = string(encoded)
+		// FS installs these bind mounts after OCI rootfs setup. Drop mounts at
+		// the same destinations so a stale private kubelet mount cannot remain.
+		for _, dest := range paths {
+			mounts := spec.Mounts[:0]
+			for _, mount := range spec.Mounts {
+				if filepath.Clean(mount.Destination) != filepath.Clean(dest) {
+					mounts = append(mounts, mount)
+				}
+			}
+			spec.Mounts = mounts
 		}
 	}
 	return nil
@@ -330,17 +310,6 @@ func liteRootfsEnabled(spec *specs.Spec) bool {
 	return raw != "" && raw != "false"
 }
 
-func replaceLiteSpecialMount(spec *specs.Spec, replacement specs.Mount) {
-	dest := filepath.Clean(replacement.Destination)
-	mounts := spec.Mounts[:0]
-	for _, mount := range spec.Mounts {
-		if filepath.Clean(mount.Destination) != dest {
-			mounts = append(mounts, mount)
-		}
-	}
-	spec.Mounts = append(mounts, replacement)
-}
-
 // liteWritableCgroup lets the cgroup manager delegate the nested hierarchy.
 func liteWritableCgroup(spec *specs.Spec) {
 	for i := range spec.Mounts {
@@ -354,39 +323,6 @@ func liteWritableCgroup(spec *specs.Spec) {
 			}
 		}
 	}
-}
-
-func liteSpecialBindMount(linux *specs.Linux, src, dest string) (specs.Mount, error) {
-	// Kubelet and CSI drivers bind submounts below these persistent paths.
-	// Propagate those mounts within the nested K3s mount namespace.
-	mount := specs.Mount{Source: src, Destination: dest, Type: "bind", Options: []string{"rbind", "rshared"}}
-	if linux == nil || (len(linux.UIDMappings) == 0 && len(linux.GIDMappings) == 0) {
-		return mount, nil
-	}
-	if len(linux.UIDMappings) == 0 || len(linux.GIDMappings) == 0 {
-		return mount, fmt.Errorf("persistent special mount %s requires both UID and GID mappings", dest)
-	}
-	// The PVC is owned by the host. Map the whole special tree into the
-	// K3s Server's user namespace so root can write it.
-	mount.Options = append(mount.Options, "ridmap")
-	mount.UIDMappings = append([]specs.LinuxIDMapping{}, linux.UIDMappings...)
-	mount.GIDMappings = append([]specs.LinuxIDMapping{}, linux.GIDMappings...)
-	return mount, nil
-}
-
-func loadLiteHandoff(id string) (liteHandoff, error) {
-	sum := sha256.Sum256([]byte(id))
-	path := filepath.Join(liteHandoffDir, hex.EncodeToString(sum[:])+".json")
-	f, err := os.Open(path)
-	if err != nil {
-		return liteHandoff{}, fmt.Errorf("open persistent special handoff: %w", err)
-	}
-	defer f.Close()
-	var h liteHandoff
-	if err := json.NewDecoder(f).Decode(&h); err != nil {
-		return h, err
-	}
-	return h, nil
 }
 
 func dirEmpty(path string) (bool, error) {

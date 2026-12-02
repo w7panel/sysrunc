@@ -2,8 +2,8 @@
 
 Sysrunc FS is the filesystem emulation service used by the Kubernetes-focused
 Sysrunc runtime. It runs without a manager daemon. The runtime registers
-containers directly with FS; the snapshotter and runtime handle persistent
-rootfs and special-directory mounts when the Pod opts in.
+containers directly with FS; the snapshotter prepares persistent rootfs
+storage and FS installs special-directory mounts when the Pod opts in.
 
 Sysrunc FS provides file-system emulation capabilities to offer a more complete
 and secure "virtual-host" abstraction to the processes running inside Sysrunc

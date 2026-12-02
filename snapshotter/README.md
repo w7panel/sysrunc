@@ -35,8 +35,8 @@ snapshotter remains the host default, for example `overlayfs`.
 Configure containerd so the `sysrunc` runtime uses this snapshotter. Forward
 `sysrunc.io/rootfs-rw-layer` into each container OCI spec. A matching entry
 with `persistentSpecialMounts: true` makes the snapshotter write a root-only
-PVC handoff under `/run/sysrunc/rootfs-pvc-handoff`; `sysrunc` consumes it to
-configure PVC-backed special directories without adding a PVC mount to the
+PVC handoff under `/run/sysrunc/rootfs-pvc-handoff`; `sysrunc-fs` consumes it to
+prepare and bind-mount PVC-backed special directories without adding a PVC mount to the
 application Pod. Empty or `false` annotations create no special mounts.
 
 ```toml

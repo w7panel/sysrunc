@@ -27,12 +27,15 @@ var containerFusePaths = []string{
 }
 
 type containerMountPlan struct {
-	Paths    []string
-	Readonly bool
-	Sysctl   map[string]string
-	NetNSFD  int
-	IPCNSFD  int
-	UTSNSFD  int
+	Paths          []string
+	FuseEnabled    bool
+	SpecialPaths   []string
+	SpecialStartFD int
+	Readonly       bool
+	Sysctl         map[string]string
+	NetNSFD        int
+	IPCNSFD        int
+	UTSNSFD        int
 }
 
 const fuseDevicePath = "/dev/fuse"
@@ -52,11 +55,11 @@ func openFuseDeviceMount() (*os.File, error) {
 	return os.NewFile(uintptr(fd), fuseDevicePath), nil
 }
 
-// MountContainerFuse attaches the already registered FUSE tree to a paused
-// container. The helper joins the container's mount namespace and, when
+// MountContainerResources attaches FUSE and persistent special-directory mounts to
+// a paused container. The helper joins the container's mount namespace and, when
 // applying sysctls, the namespaces that give those keys their values. The
 // daemon never changes its own namespace.
-func MountContainerFuse(ctx context.Context, mountpoint, id string, pid int, readonly bool, sysctl map[string]string) error {
+func MountContainerResources(ctx context.Context, mountpoint, id string, pid int, readonly bool, sysctl map[string]string, special string, fuseEnabled bool) error {
 	if id == "" || id == "." || id == ".." || id != filepath.Base(id) || strings.ContainsAny(id, "/\x00") || pid <= 0 {
 		return fmt.Errorf("invalid container mount identity")
 	}
@@ -104,7 +107,7 @@ func MountContainerFuse(ctx context.Context, mountpoint, id string, pid int, rea
 		return err
 	}
 	files = append(files, os.NewFile(uintptr(pidfd), "container pidfd"))
-	if !readonly {
+	if !readonly && fuseEnabled {
 		device, err := openFuseDeviceMount()
 		if err != nil {
 			return err
@@ -112,24 +115,40 @@ func MountContainerFuse(ctx context.Context, mountpoint, id string, pid int, rea
 		files = append(files, device)
 	}
 	var paths []string
-	for _, path := range containerFusePaths {
-		paths = append(paths, "/"+path)
-		if readonly {
-			continue
+	if fuseEnabled {
+		for _, path := range containerFusePaths {
+			paths = append(paths, "/"+path)
+			if readonly {
+				continue
+			}
+			source := filepath.Join(mountpoint, id, path)
+			fd, err := unix.OpenTree(unix.AT_FDCWD, source, unix.OPEN_TREE_CLONE|unix.OPEN_TREE_CLOEXEC)
+			if err != nil {
+				return fmt.Errorf("clone FUSE source %q: %w", source, err)
+			}
+			var stat unix.Statfs_t
+			if err := unix.Fstatfs(fd, &stat); err != nil || stat.Type != unix.FUSE_SUPER_MAGIC {
+				_ = unix.Close(fd)
+				return fmt.Errorf("source %q is not a FUSE mount: %v", source, err)
+			}
+			files = append(files, os.NewFile(uintptr(fd), source))
 		}
-		source := filepath.Join(mountpoint, id, path)
-		fd, err := unix.OpenTree(unix.AT_FDCWD, source, unix.OPEN_TREE_CLONE|unix.OPEN_TREE_CLOEXEC)
-		if err != nil {
-			return fmt.Errorf("clone FUSE source %q: %w", source, err)
-		}
-		var stat unix.Statfs_t
-		if err := unix.Fstatfs(fd, &stat); err != nil || stat.Type != unix.FUSE_SUPER_MAGIC {
-			_ = unix.Close(fd)
-			return fmt.Errorf("source %q is not a FUSE mount: %v", source, err)
-		}
-		files = append(files, os.NewFile(uintptr(fd), source))
 	}
-	plan := containerMountPlan{Paths: paths, Readonly: readonly, Sysctl: sysctl}
+	plan := containerMountPlan{Paths: paths, FuseEnabled: fuseEnabled, Readonly: readonly, Sysctl: sysctl}
+	if special != "" {
+		if readonly {
+			return fmt.Errorf("cannot install special mounts in readonly phase")
+		}
+		mounts, err := prepareSpecialMounts(id, pid, special)
+		if err != nil {
+			return err
+		}
+		plan.SpecialStartFD = 3 + len(files)
+		for _, mount := range mounts {
+			plan.SpecialPaths = append(plan.SpecialPaths, mount.Path)
+			files = append(files, mount.FD)
+		}
+	}
 	if len(sysctl) != 0 {
 		for _, item := range []struct {
 			name string
@@ -165,7 +184,7 @@ func MountContainerFuse(ctx context.Context, mountpoint, id string, pid int, rea
 	}
 	unlockReaper()
 	if err != nil {
-		return fmt.Errorf("mount container FUSE: %w: %s", err, diagnostics.String())
+		return fmt.Errorf("mount container resources: %w: %s", err, diagnostics.String())
 	}
 	return nil
 }
@@ -176,7 +195,7 @@ func RunContainerMountHelper() error {
 	if err := json.NewDecoder(os.Stdin).Decode(&plan); err != nil {
 		return err
 	}
-	if len(plan.Paths) != len(containerFusePaths) {
+	if (plan.FuseEnabled && len(plan.Paths) != len(containerFusePaths)) || (!plan.FuseEnabled && len(plan.Paths) != 0) {
 		return fmt.Errorf("invalid FUSE mount plan")
 	}
 	runtime.LockOSThread()
@@ -189,9 +208,33 @@ func RunContainerMountHelper() error {
 	if err := unix.Setns(3, unix.CLONE_NEWNS); err != nil {
 		return fmt.Errorf("enter container mount namespace: %w", err)
 	}
-	if !plan.Readonly {
+	if !plan.Readonly && plan.FuseEnabled {
 		if err := prepareContainerFuseDevice(4, 6); err != nil {
 			return fmt.Errorf("prepare container FUSE device: %w", err)
+		}
+	}
+	for i, path := range plan.SpecialPaths {
+		if !validSpecialPath(path) || plan.SpecialStartFD < 6 {
+			return fmt.Errorf("invalid special mount plan")
+		}
+		if err := processAlive(5); err != nil {
+			return err
+		}
+		target, err := ensureContainerDirectory(4, path)
+		if err != nil {
+			return fmt.Errorf("open special destination %q: %w", path, err)
+		}
+		err = unix.MoveMount(plan.SpecialStartFD+i, "", target, "", unix.MOVE_MOUNT_F_EMPTY_PATH|unix.MOVE_MOUNT_T_EMPTY_PATH)
+		unix.Close(target)
+		if err == nil {
+			target, err = openRootPath(4, path)
+			if err == nil {
+				err = unix.MountSetattr(target, "", unix.AT_EMPTY_PATH|unix.AT_RECURSIVE, &unix.MountAttr{Propagation: unix.MS_SHARED})
+				unix.Close(target)
+			}
+		}
+		if err != nil {
+			return fmt.Errorf("mount special path %q: %w", path, err)
 		}
 	}
 	for i, path := range plan.Paths {
@@ -228,6 +271,29 @@ func RunContainerMountHelper() error {
 		}
 	}
 	return nil
+}
+
+func ensureContainerDirectory(rootfd int, path string) (int, error) {
+	if !validSpecialPath(path) {
+		return -1, fmt.Errorf("invalid special destination %q", path)
+	}
+	fd, err := unix.Dup(rootfd)
+	if err != nil {
+		return -1, err
+	}
+	for _, component := range strings.Split(strings.TrimPrefix(path, "/"), "/") {
+		if err := unix.Mkdirat(fd, component, 0o755); err != nil && err != unix.EEXIST {
+			unix.Close(fd)
+			return -1, err
+		}
+		next, err := unix.Openat(fd, component, unix.O_PATH|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		unix.Close(fd)
+		if err != nil {
+			return -1, err
+		}
+		fd = next
+	}
+	return fd, nil
 }
 
 func applyContainerSysctls(rootfd int, plan containerMountPlan) error {

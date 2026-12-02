@@ -421,7 +421,7 @@ func startContainer(context *cli.Context, action CtAct, criuOpts *libcontainer.C
 			}
 		}()
 	}
-	if err := prepareLiteSpec(spec, context.Args().First()); err != nil {
+	if err := prepareLiteSpec(spec); err != nil {
 		return -1, err
 	}
 

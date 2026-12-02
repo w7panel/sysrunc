@@ -172,12 +172,15 @@ func ContainerRegister(ctx interface{}, data *grpc.ContainerData) error {
 func ContainerMount(ctx interface{}, data *grpc.ContainerData) error {
 	ips := ctx.(*ipcService)
 	cntr := ips.css.ContainerLookupById(data.Id)
-	if cntr == nil || !cntr.IsRegistrationCompleted() || int32(cntr.InitPid()) != data.InitPid || data.InitPid <= 0 {
+	if data.InitPid <= 0 ||
+		(cntr != nil && int32(cntr.InitPid()) != data.InitPid) ||
+		(data.FuseEnabled && (cntr == nil || !cntr.IsRegistrationCompleted())) ||
+		(!data.FuseEnabled && data.SpecialMounts == "") {
 		return fmt.Errorf("container %q is not registered for FUSE mounts", data.Id)
 	}
-	mountCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	mountCtx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	return recovery.MountContainerFuse(mountCtx, ips.fuseMp, data.Id, int(data.InitPid), data.RootReadonly, data.Sysctl)
+	return recovery.MountContainerResources(mountCtx, ips.fuseMp, data.Id, int(data.InitPid), data.RootReadonly, data.Sysctl, data.SpecialMounts, data.FuseEnabled)
 }
 
 func ContainerUnregister(ctx interface{}, data *grpc.ContainerData) error {
