@@ -46,9 +46,12 @@ func parseListenerIdentity(name string) (listenerIdentity, error) {
 			bits = 32
 		}
 		values[n], err = strconv.ParseUint(parts[n+2], 10, bits)
-		if err != nil || values[n] == 0 {
+		if err != nil || (n < 2 && values[n] == 0) {
 			return i, fmt.Errorf("invalid FDNAME process identity")
 		}
+	}
+	if (values[2] == 0) != (values[3] == 0) {
+		return i, fmt.Errorf("invalid FDNAME process identity")
 	}
 	i.initPID, i.initStart, i.pid, i.start = uint32(values[0]), values[1], uint32(values[2]), values[3]
 	return i, nil
@@ -115,11 +118,15 @@ func (t *syscallTracer) retainListener(pid uint32, container string, fd int) err
 	if err != nil {
 		return err
 	}
-	stat, err := system.Stat(int(pid))
-	if err != nil {
-		return err
+	var start uint64
+	if pid != 0 {
+		stat, err := system.Stat(int(pid))
+		if err != nil {
+			return err
+		}
+		start = stat.StartTime
 	}
-	name, err := (listenerIdentity{container, cntr.InitPid(), initStat.StartTime, pid, stat.StartTime}).name()
+	name, err := (listenerIdentity{container, cntr.InitPid(), initStat.StartTime, pid, start}).name()
 	if err != nil {
 		return err
 	}
@@ -157,17 +164,19 @@ func (scs *SyscallMonitorService) RestoreSessions() error {
 		}
 		// With unused-filter notifications the original process may have exited
 		// while descendants still use its filter. Do not discard their listener.
-		stat, err := system.Stat(int(identity.pid))
-		gone := errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ESRCH)
-		if err != nil && !gone {
-			return err
-		}
-		if gone || stat.StartTime != identity.start {
-			if !scs.tracer.seccompUnusedNotif {
-				return fmt.Errorf("seccomp tracee %d exited without unused-filter support", identity.pid)
+		if identity.pid != 0 {
+			stat, err := system.Stat(int(identity.pid))
+			gone := errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ESRCH)
+			if err != nil && !gone {
+				return err
 			}
-			// The original pid no longer identifies this filter's users.
-			identity.pid = 0
+			if gone || stat.StartTime != identity.start {
+				if !scs.tracer.seccompUnusedNotif {
+					return fmt.Errorf("seccomp tracee %d exited without unused-filter support", identity.pid)
+				}
+				// The original pid no longer identifies this filter's users.
+				identity.pid = 0
+			}
 		}
 		pidfd := scs.tracer.seccompSessionPidfd(int32(identity.pid), identity.container, int32(fd))
 		session := seccompSession{identity.pid, int32(fd), int32(pidfd), identity.container}

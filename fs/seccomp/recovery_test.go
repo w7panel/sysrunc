@@ -5,13 +5,32 @@ import (
 	"fmt"
 	"github.com/godbus/dbus/v5"
 	"net"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/w7panel/sysrunc/fs/domain"
+	libpidfd "github.com/w7panel/sysrunc/libs/pidfd"
 	"golang.org/x/sys/unix"
 )
+
+type execListenerContainer struct {
+	domain.ContainerIface
+	pid   uint32
+	pidfd libpidfd.PidFd
+}
+
+func (c execListenerContainer) InitPid() uint32           { return c.pid }
+func (c execListenerContainer) InitPidFd() libpidfd.PidFd { return c.pidfd }
+
+type execListenerCSS struct {
+	domain.ContainerStateServiceIface
+	container domain.ContainerIface
+}
+
+func (s execListenerCSS) ContainerLookupById(string) domain.ContainerIface { return s.container }
 
 func TestListenerIdentityRoundTrip(t *testing.T) {
 	want := listenerIdentity{"container:with/separators", 12, 34, 56, 78}
@@ -26,7 +45,16 @@ func TestListenerIdentityRoundTrip(t *testing.T) {
 	if err != nil || got != want {
 		t.Fatalf("identity: %#v, %v", got, err)
 	}
-	for _, name := range []string{"stored", "seccomp.YQ.0.1.2.3", "seccomp.YQ.1.2.bad.3", "seccomp.YQ.1.2.3.4\nFDSTORE=1"} {
+	unknown := listenerIdentity{"container", 12, 34, 0, 0}
+	unknownName, err := unknown.name()
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsedUnknown, err := parseListenerIdentity(unknownName)
+	if err != nil || parsedUnknown != unknown {
+		t.Fatalf("unknown exec identity: %#v, %v", parsedUnknown, err)
+	}
+	for _, name := range []string{"stored", "seccomp.YQ.0.1.2.3", "seccomp.YQ.1.2.bad.3", "seccomp.YQ.1.2.0.3", "seccomp.YQ.1.2.3.0", "seccomp.YQ.1.2.3.4\nFDSTORE=1"} {
 		if _, err := parseListenerIdentity(name); err == nil {
 			t.Fatalf("accepted invalid name %q", name)
 		}
@@ -187,6 +215,39 @@ func TestOwnerlessListenersRemainTrackedByContainer(t *testing.T) {
 	tracer.seccompSessionAdd(seccompSession{fd: 11, cntrId: "container"})
 	if len(tracer.seccompSessionCMap["container"]) != 2 || len(tracer.pidToContMap) != 0 {
 		t.Fatal("orphaned filter users lost container-level cleanup tracking")
+	}
+}
+
+func TestUnknownExecListenerUsesSeparateInitPidfd(t *testing.T) {
+	fd, err := unix.PidfdOpen(os.Getpid(), 0)
+	if err != nil {
+		t.Skipf("pidfd unavailable: %v", err)
+	}
+	defer unix.Close(fd)
+	css := execListenerCSS{container: execListenerContainer{pid: uint32(os.Getpid()), pidfd: libpidfd.PidFd(fd)}}
+	tracer := &syscallTracer{service: &SyscallMonitorService{css: css}}
+	got := tracer.seccompSessionPidfd(0, "container", 99)
+	if got == 0 || int(got) == fd {
+		t.Fatalf("unknown exec pidfd = %d, init pidfd = %d", got, fd)
+	}
+	unix.Close(int(got))
+	if _, err := unix.FcntlInt(uintptr(fd), unix.F_GETFD, 0); err != nil {
+		t.Fatalf("closing exec pidfd closed init pidfd: %v", err)
+	}
+}
+
+func TestUnknownExecListenerDoesNotCloseInitSessions(t *testing.T) {
+	css := execListenerCSS{container: execListenerContainer{pid: 123}}
+	tracer := &syscallTracer{
+		service:            &SyscallMonitorService{css: css, closeSeccompOnContExit: true},
+		seccompSessionCMap: make(map[string][]seccompSession),
+		pidToContMap:       make(map[uint32]string),
+	}
+	tracer.seccompSessionAdd(seccompSession{pid: 123, fd: 10, cntrId: "container"})
+	tracer.seccompSessionAdd(seccompSession{pid: 0, fd: 11, cntrId: "container"})
+	tracer.seccompSessionDelete(seccompSession{pid: 0, fd: 11, cntrId: "container"})
+	if len(tracer.seccompSessionCMap["container"]) != 2 {
+		t.Fatal("unknown exec listener closed init sessions")
 	}
 }
 

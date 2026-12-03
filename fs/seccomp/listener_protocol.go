@@ -49,16 +49,17 @@ func receiveListener(conn *net.UnixConn) (int32, string, int32, bool, error) {
 		CntrID string   `json:"cntrId"`
 		Fds    []string `json:"fds"`
 		State  struct {
-			ID string `json:"id"`
+			ID     string `json:"id"`
+			Status string `json:"status"`
 		} `json:"state"`
 	}
 	if err := json.Unmarshal(bytes.TrimRight(data[:n], "\x00"), &handoff); err != nil {
 		_ = unix.Close(fd)
 		return 0, "", -1, false, err
 	}
-	if handoff.Pid <= 0 {
+	if handoff.Pid < 0 || (handoff.Pid == 0 && (handoff.CntrID != "" || handoff.State.Status != "running")) {
 		_ = unix.Close(fd)
-		return 0, "", -1, false, fmt.Errorf("missing seccomp listener pid")
+		return 0, "", -1, false, fmt.Errorf("invalid seccomp listener pid")
 	}
 	if handoff.CntrID != "" && handoff.State.ID == "" {
 		return handoff.Pid, handoff.CntrID, int32(fd), true, nil

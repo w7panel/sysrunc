@@ -561,6 +561,20 @@ func (t *syscallTracer) seccompSessionPidfd(
 			}
 			pidfd = cntr.InitPidFd()
 
+		} else if pid == 0 {
+			// Some OCI runtimes report no PID for exec listeners. Keep the
+			// listener until the container init exits on older kernels. Own a
+			// duplicate: session deletion closes its pidfd.
+			cntr := t.service.css.ContainerLookupById(cntrID)
+			if cntr == nil {
+				return 0
+			}
+			dup, dupErr := unix.Dup(int(cntr.InitPidFd()))
+			if dupErr != nil {
+				logrus.Errorf("Cannot duplicate init pidfd for seccomp listener %d: %v", fd, dupErr)
+				return 0
+			}
+			pidfd = libpidfd.PidFd(dup)
 		} else {
 			pidfd, err = libpidfd.Open(int(pid), 0)
 			if err != nil {

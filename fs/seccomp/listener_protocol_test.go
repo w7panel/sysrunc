@@ -12,10 +12,12 @@ import (
 func TestReceiveListenerHandoffs(t *testing.T) {
 	for _, tc := range []struct {
 		name, payload, id string
+		pid               int32
 		legacy            bool
 	}{
-		{"sysrunc", `{"pid":123,"cntrId":"container-a"}`, "container-a", true},
-		{"oci", `{"ociVersion":"1.2.0","fds":["seccompFd"],"pid":123,"state":{"id":"container-b","status":"creating","pid":123}}`, "container-b", false},
+		{"sysrunc", `{"pid":123,"cntrId":"container-a"}`, "container-a", 123, true},
+		{"oci", `{"ociVersion":"1.2.0","fds":["seccompFd"],"pid":123,"state":{"id":"container-b","status":"creating","pid":123}}`, "container-b", 123, false},
+		{"crun-exec", `{"ociVersion":"1.0.2","fds":["seccompFd"],"pid":0,"state":{"id":"container-c","status":"running","pid":0}}`, "container-c", 0, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "listener.sock")
@@ -47,8 +49,8 @@ func TestReceiveListenerHandoffs(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer unix.Close(int(fd))
-			if pid != 123 || id != tc.id || legacy != tc.legacy {
-				t.Fatalf("handoff = (%d, %q, %t), want (123, %q, %t)", pid, id, legacy, tc.id, tc.legacy)
+			if pid != tc.pid || id != tc.id || legacy != tc.legacy {
+				t.Fatalf("handoff = (%d, %q, %t), want (%d, %q, %t)", pid, id, legacy, tc.pid, tc.id, tc.legacy)
 			}
 		})
 	}

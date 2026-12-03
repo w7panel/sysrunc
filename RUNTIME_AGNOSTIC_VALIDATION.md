@@ -54,6 +54,21 @@ register and mount in order, and the listener received the standard FD plus
 namespace (`unshare -m --propagation private`) so container mounts could not
 propagate to the host.
 
+Both unmodified runtimes also passed an isolated `run -d` followed by `exec`
+of the static application. runc sent a standard listener with the exec PID;
+crun sent a standard listener with `pid:0`, `state.status:"running"`, and an
+otherwise valid seccomp FD. FS now accepts that crun handoff as an unknown
+exec PID. Its retained FD identity uses the container init PID and start time,
+with `(0,0)` as the exec process identity. Recovery validates the init process
+and restores the listener without reading `/proc/0`. On kernels without
+unused-filter notifications, a duplicate of the init pidfd keeps the unknown
+exec listener alive until container exit. A unit test checks that closing this
+duplicate does not close the init pidfd, and another checks that an unknown
+exec session does not trigger cleanup of all init listeners. The real runtime
+exec runs used the temporary listener described below; they verify the wire
+messages and runtime execution, while the FS handling of `pid:0` is covered
+by focused tests.
+
 For this lifecycle test, a temporary fake FS gRPC server recorded the three
 requests and returned success without attaching FUSE mounts. A temporary
 listener answered every notification with `CONTINUE`. This proves that the
@@ -83,9 +98,10 @@ must be active before the application is allowed to proceed.
    readonly rootfs handling, and rootfs/PVC preparation. FS can perform
    operations after namespace creation, but these spec fields must be ready
    before the runtime consumes `config.json`.
-4. Validate `exec` separately. OCI lifecycle hooks do not cover every exec
-   process. Check whether each target runtime sends an exec process's seccomp
-   listener FD through the standard listener interface.
+4. Validate exec against the real FS daemon, including the crun `pid:0`
+   listener, after `/dev/fuse` is available. OCI lifecycle hooks do not cover
+   every exec process; the standard listener handoff covers the tested runc
+   and crun versions.
 5. Replace the runtime-specific unregister and creation-time callbacks with
    shim task events or PID/cgroup lifetime tracking. Preserve the current FS
    recovery identity checks.
