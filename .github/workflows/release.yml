@@ -1,0 +1,57 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.0'
+          cache: false
+
+      - name: Install build dependencies
+        run: sudo apt-get update && sudo apt-get install -y libseccomp-dev pkg-config
+
+      - name: Validate tag
+        shell: bash
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+            echo "Expected a tag like v0.1.5" >&2
+            exit 1
+          }
+
+      - name: Test
+        run: make test
+
+      - name: Build and package Linux amd64 binaries
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          make build VERSION="$version"
+          mkdir -p dist/release
+          tar -C dist/bin/generic -czf "dist/release/sysrunc-${GITHUB_REF_NAME}-linux-amd64.tar.gz" \
+            sysrunc sysrunc-fs sysrunc-admission sysrunc-snapshotter
+          cd dist/release
+          sha256sum ./*.tar.gz > SHA256SUMS
+
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/release/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/release/* \
+              --title "$GITHUB_REF_NAME" --generate-notes
+          fi

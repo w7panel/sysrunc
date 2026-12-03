@@ -7,6 +7,7 @@ CHART_VERSION := $(shell sed -n 's/^version:[[:space:]]*//p' $(CHART_DIR)/Chart.
 CHART_OUTPUT := dist/charts
 CHART_PACKAGE := $(CHART_OUTPUT)/$(CHART_NAME)-$(CHART_VERSION).tgz
 VERSION ?= $(CHART_VERSION)
+COMMIT := $(shell git rev-parse --short HEAD)
 IMAGE_REPO ?= ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc
 IMAGE_TAG ?= v$(VERSION)
 ALPINE_BASE_IMAGE ?= docker.cnb.cool/i0358/docker-images-chrom/alpine:3.20
@@ -19,10 +20,10 @@ ZPK_PROXY_URL ?= https://gh-proxy.org/$(ZPK_DOWNLOAD_URL)
 build:
 	mkdir -p $(BIN_DIR)
 	rm -f $(BIN_DIR)/sysbox-runc $(BIN_DIR)/sysbox-runc-lite
-	cd runc && go build -tags seccomp -ldflags '-linkmode external -extldflags -static' -o ../$(BIN_DIR)/sysrunc .
-	cd fs && go build -ldflags '-linkmode external -extldflags -static' -o ../$(BIN_DIR)/sysrunc-fs ./cmd/sysrunc-fs
-	cd admission && go build -o ../$(BIN_DIR)/sysrunc-admission ./cmd/sysrunc-admission
-	cd snapshotter && CGO_ENABLED=0 go build -o ../$(BIN_DIR)/sysrunc-snapshotter ./cmd/sysrunc-snapshotter
+	cd runc && go build -tags seccomp -ldflags '-linkmode external -extldflags -static -X main.version=$(VERSION) -X main.gitCommit=$(COMMIT)' -o ../$(BIN_DIR)/sysrunc .
+	cd fs && go build -ldflags '-linkmode external -extldflags -static -X main.version=$(VERSION) -X main.commitId=$(COMMIT)' -o ../$(BIN_DIR)/sysrunc-fs ./cmd/sysrunc-fs
+	cd admission && go build -ldflags '-X main.version=$(VERSION) -X main.revision=$(COMMIT)' -o ../$(BIN_DIR)/sysrunc-admission ./cmd/sysrunc-admission
+	cd snapshotter && CGO_ENABLED=0 go build -ldflags '-X github.com/w7panel/sysrunc/snapshotter/cmd/sysrunc-snapshotter/version.Version=$(VERSION) -X github.com/w7panel/sysrunc/snapshotter/cmd/sysrunc-snapshotter/version.Revision=$(COMMIT)' -o ../$(BIN_DIR)/sysrunc-snapshotter ./cmd/sysrunc-snapshotter
 
 test:
 	cd ipc && go test ./...

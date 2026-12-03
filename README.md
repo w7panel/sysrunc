@@ -7,6 +7,11 @@ The runtime starts from runc. A single `sysrunc` binary accepts
 Go modules are wired through the root `go.work` file. Use Go 1.25
 or newer and run `make build` to create the four binaries in `dist/bin/generic`.
 
+To publish a GitHub binary release, push a version tag such as `v0.1.5`.
+The release workflow runs `make test`, builds the four Linux amd64 binaries,
+and uploads a tarball and `SHA256SUMS` to the GitHub Release. The tag version
+is embedded in the binaries.
+
 The FS-enabled path is still under migration. Read [MIGRATION_STATUS.md](MIGRATION_STATUS.md)
 before using it for system containers or deploying it to a cluster.
 
