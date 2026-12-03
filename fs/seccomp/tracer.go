@@ -26,6 +26,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -324,19 +325,20 @@ type seccompSession struct {
 
 // Seccomp's syscall-monitor/tracer.
 type syscallTracer struct {
-	recoveryMu         sync.RWMutex
-	quiescing          bool
-	srv                *unixIpc.Server                   // unix server listening to seccomp-notifs
-	pollsrv            *unixIpc.PollServer               // unix pollserver for non-blocking i/o on seccomp-fd
-	syscalls           map[seccompArchSyscallPair]string // hashmap of supported syscalls, indexed by seccomp architecture and syscall id
-	memParser          memParser                         // memParser to utilize for tracee interactions
-	seccompSessionCMap map[string][]seccompSession       // tracks all seccomp sessions associated with a given container
-	pidToContMap       map[uint32]string                 // maps pid -> container id
-	seccompSessionMu   sync.RWMutex                      // seccomp session table lock
-	seccompUnusedNotif bool                              // seccomp-fd unused notification feature supported by kernel
-	seccompNotifPidTrk *seccompNotifPidTracker           // Ensures seccomp notifs for the same pid are processed sequentially (not in parallel).
-	seccompNotifSched  *notifScheduler
-	service            *SyscallMonitorService // backpointer to syscall-monitor service
+	recoveryMu            sync.RWMutex
+	quiescing             bool
+	srv                   *unixIpc.Server                   // unix server listening to seccomp-notifs
+	pollsrv               *unixIpc.PollServer               // unix pollserver for non-blocking i/o on seccomp-fd
+	syscalls              map[seccompArchSyscallPair]string // hashmap of supported syscalls, indexed by seccomp architecture and syscall id
+	memParser             memParser                         // memParser to utilize for tracee interactions
+	seccompSessionCMap    map[string][]seccompSession       // tracks all seccomp sessions associated with a given container
+	pidToContMap          map[uint32]string                 // maps pid -> container id
+	seccompSessionMu      sync.RWMutex                      // seccomp session table lock
+	seccompUnusedNotif    bool                              // seccomp-fd unused notification feature supported by kernel
+	seccompNotifPidTrk    *seccompNotifPidTracker           // Ensures seccomp notifs for the same pid are processed sequentially (not in parallel).
+	seccompNotifSched     *notifScheduler
+	notificationsReceived atomic.Uint64
+	service               *SyscallMonitorService // backpointer to syscall-monitor service
 }
 
 func getSupportedCompatibleSyscalls(nativeArchId libseccomp.ScmpArch) map[libseccomp.ScmpArch][]string {
@@ -569,7 +571,12 @@ func (t *syscallTracer) seccompSessionPidfd(
 			if cntr == nil {
 				return 0
 			}
-			dup, dupErr := unix.Dup(int(cntr.InitPidFd()))
+			initPidfd := cntr.InitPidFd()
+			if initPidfd <= 0 {
+				logrus.Errorf("Container %s has no init pidfd for seccomp listener %d", cntrID, fd)
+				return 0
+			}
+			dup, dupErr := unix.Dup(int(initPidfd))
 			if dupErr != nil {
 				logrus.Errorf("Cannot duplicate init pidfd for seccomp listener %d: %v", fd, dupErr)
 				return 0
@@ -653,6 +660,16 @@ func (t *syscallTracer) connHandler(c *net.UnixConn) {
 
 	// If needed, obtain pidfd associated to this seccomp-bfd session.
 	pidfd := t.seccompSessionPidfd(pid, cntrID, fd)
+	if !t.seccompUnusedNotif && pidfd <= 0 {
+		t.recoveryMu.RUnlock()
+		if t.service.retainsListeners() {
+			if err := t.service.removeRetainedListener(int(fd)); err != nil {
+				logrus.Errorf("Remove seccomp listener without pidfd: %v", err)
+			}
+		}
+		unix.Close(int(fd))
+		return
+	}
 
 	// Register the new seccomp-fd session.
 	session := seccompSession{uint32(pid), fd, int32(pidfd), cntrID}
@@ -745,6 +762,7 @@ func (t *syscallTracer) pollSession(session seccompSession) {
 		}
 
 		// Process the incoming syscall and obtain response for seccomp-tracee.
+		t.notificationsReceived.Add(1)
 		t.seccompNotifSched.Schedule(req, fd, cntrID, t.process)
 		t.recoveryMu.RUnlock()
 	}

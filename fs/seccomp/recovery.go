@@ -179,6 +179,9 @@ func (scs *SyscallMonitorService) RestoreSessions() error {
 			}
 		}
 		pidfd := scs.tracer.seccompSessionPidfd(int32(identity.pid), identity.container, int32(fd))
+		if !scs.tracer.seccompUnusedNotif && pidfd <= 0 {
+			return fmt.Errorf("cannot restore seccomp listener %d without pidfd", fd)
+		}
 		session := seccompSession{identity.pid, int32(fd), int32(pidfd), identity.container}
 		scs.tracer.seccompSessionAdd(session)
 		go scs.tracer.pollSession(session)

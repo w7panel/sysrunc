@@ -22,8 +22,10 @@ type execListenerContainer struct {
 	pidfd libpidfd.PidFd
 }
 
-func (c execListenerContainer) InitPid() uint32           { return c.pid }
-func (c execListenerContainer) InitPidFd() libpidfd.PidFd { return c.pidfd }
+func (c execListenerContainer) InitPid() uint32               { return c.pid }
+func (c execListenerContainer) InitPidFd() libpidfd.PidFd     { return c.pidfd }
+func (c execListenerContainer) IsRegistrationCompleted() bool { return true }
+func (c execListenerContainer) ProcMaskPaths() []string       { return nil }
 
 type execListenerCSS struct {
 	domain.ContainerStateServiceIface
@@ -219,6 +221,10 @@ func TestOwnerlessListenersRemainTrackedByContainer(t *testing.T) {
 }
 
 func TestUnknownExecListenerUsesSeparateInitPidfd(t *testing.T) {
+	missing := &syscallTracer{service: &SyscallMonitorService{css: execListenerCSS{container: execListenerContainer{pid: uint32(os.Getpid())}}}}
+	if got := missing.seccompSessionPidfd(0, "container", 99); got != 0 {
+		t.Fatalf("missing init pidfd produced %d", got)
+	}
 	fd, err := unix.PidfdOpen(os.Getpid(), 0)
 	if err != nil {
 		t.Skipf("pidfd unavailable: %v", err)

@@ -66,8 +66,33 @@ exec listener alive until container exit. A unit test checks that closing this
 duplicate does not close the init pidfd, and another checks that an unknown
 exec session does not trigger cleanup of all init listeners. The real runtime
 exec runs used the temporary listener described below; they verify the wire
-messages and runtime execution, while the FS handling of `pid:0` is covered
-by focused tests.
+messages and runtime execution. The FS handling of `pid:0` is also exercised
+by the tracer integration test below.
+
+The earlier temporary listener test was insufficient to prove FS processing.
+`TestOCIRuntimeSeccompListenerIntegration` now generates its own OCI bundle and
+static `/sleeper` and `/probe` executables, then starts the **actual FS
+`syscallTracer`**. Each unmodified runtime sends its init and exec listener
+FDs into FS. `/probe` opens a file under the container rootfs; the test checks
+that FS received a new seccomp notification during exec, responded so the
+program could read the file and print `fs-tracer-openat-ok`, and released both
+listener sessions after container deletion. runc and crun both passed with Go
+race detection enabled. The test is gated because it needs privileged OCI
+runtime execution in a private mount namespace:
+
+```sh
+cd fs
+SYSRUNC_OCI_INTEGRATION=1 \
+SYSRUNC_OCI_RUNTIMES='/usr/sbin/runc /path/to/crun' \
+unshare -m --propagation private go test -race -v ./seccomp \
+  -run TestOCIRuntimeSeccompListenerIntegration -count=1
+```
+
+This test covers the seccomp listener handoff and notification path with a minimal
+container-state substitute. It does not replace a full Sysrunc FS daemon or
+exercise its FUSE mounts. The host kernel lists FUSE, but opening a temporary
+`10:229` FUSE device node is denied even with escalated execution; `/dev/fuse`
+is absent here. The temporary device node was removed after the probe.
 
 For this lifecycle test, a temporary fake FS gRPC server recorded the three
 requests and returned success without attaching FUSE mounts. A temporary
@@ -98,10 +123,11 @@ must be active before the application is allowed to proceed.
    readonly rootfs handling, and rootfs/PVC preparation. FS can perform
    operations after namespace creation, but these spec fields must be ready
    before the runtime consumes `config.json`.
-4. Validate exec against the real FS daemon, including the crun `pid:0`
-   listener, after `/dev/fuse` is available. OCI lifecycle hooks do not cover
-   every exec process; the standard listener handoff covers the tested runc
-   and crun versions.
+4. Validate exec against the full FS daemon, including the crun `pid:0`
+   listener, after `/dev/fuse` is available. The actual FS tracer now passes
+   with both tested unmodified runtimes, but the test uses a minimal state
+   substitute because FUSE is unavailable. OCI lifecycle hooks do not cover
+   every exec process.
 5. Replace the runtime-specific unregister and creation-time callbacks with
    shim task events or PID/cgroup lifetime tracking. Preserve the current FS
    recovery identity checks.
