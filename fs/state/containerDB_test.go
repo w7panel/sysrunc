@@ -17,7 +17,9 @@
 package state
 
 import (
+	"errors"
 	"io/ioutil"
+	"os"
 	"reflect"
 	"sync"
 	"testing"
@@ -28,6 +30,8 @@ import (
 	"github.com/w7panel/sysrunc/fs/mocks"
 	"github.com/w7panel/sysrunc/fs/process"
 	"github.com/w7panel/sysrunc/fs/sysio"
+	libpidfd "github.com/w7panel/sysrunc/libs/pidfd"
+	"golang.org/x/sys/unix"
 )
 
 // Sysrunc-fs global services for all state's pkg unit-tests.
@@ -698,6 +702,74 @@ func Test_containerStateService_ContainerUnregister(t *testing.T) {
 					err, tt.wantErr)
 			}
 		})
+	}
+}
+
+func TestContainerUnregisterRejectsStaleIdentity(t *testing.T) {
+	old := &container{id: "reused"}
+	current := &container{id: "reused"}
+	css := &containerStateService{idTable: map[string]*container{"reused": current}}
+	if err := css.ContainerUnregister(old); err == nil {
+		t.Fatal("stale container identity was accepted")
+	}
+	if css.idTable["reused"] != current {
+		t.Fatal("stale unregister removed the current container")
+	}
+}
+
+func TestContainerUnregisterRetainsIdentityForTeardownRetry(t *testing.T) {
+	fd, err := unix.PidfdOpen(os.Getpid(), 0)
+	if err != nil {
+		t.Skipf("pidfd unavailable: %v", err)
+	}
+	cntr := &container{id: "retry", initPidFd: libpidfd.PidFd(fd), netnsInode: 42}
+	fuseService := &mocks.FuseServerServiceIface{}
+	fuseService.On("DestroyFuseServer", "retry").Return(errors.New("temporary failure")).Once()
+	fuseService.On("DestroyFuseServer", "retry").Return(nil).Once()
+	css := &containerStateService{
+		idTable:    map[string]*container{"retry": cntr},
+		netnsTable: map[domain.Inode][]*container{42: {cntr}},
+		fss:        fuseService,
+	}
+	if err := css.ContainerUnregister(cntr); err == nil {
+		t.Fatal("accepted failed FUSE teardown")
+	}
+	if css.idTable["retry"] != cntr || len(css.netnsTable[42]) != 1 {
+		t.Fatal("failed teardown lost container identity")
+	}
+	if _, err := unix.FcntlInt(uintptr(fd), unix.F_GETFD, 0); err != nil {
+		t.Fatalf("failed teardown closed init pidfd: %v", err)
+	}
+	if err := css.ContainerUnregister(cntr); err != nil {
+		t.Fatal(err)
+	}
+	if css.idTable["retry"] != nil || len(css.netnsTable[42]) != 0 {
+		t.Fatal("successful retry retained container identity")
+	}
+}
+
+func TestDuplicateInitPidFdPinsIdentityAcrossUnregister(t *testing.T) {
+	fd, err := unix.PidfdOpen(os.Getpid(), 0)
+	if err != nil {
+		t.Skipf("pidfd unavailable: %v", err)
+	}
+	cntr := &container{id: "pinned", initPidFd: libpidfd.PidFd(fd)}
+	fuseService := &mocks.FuseServerServiceIface{}
+	fuseService.On("DestroyFuseServer", "pinned").Return(nil).Once()
+	css := &containerStateService{idTable: map[string]*container{"pinned": cntr}, netnsTable: make(map[domain.Inode][]*container), fss: fuseService}
+	identity, duplicate, err := css.DuplicateInitPidFd("pinned")
+	if err != nil || identity != cntr || duplicate == fd {
+		t.Fatalf("duplicate = (%v, %d, %v)", identity, duplicate, err)
+	}
+	defer unix.Close(duplicate)
+	if err := css.ContainerUnregister(cntr); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := unix.FcntlInt(uintptr(duplicate), unix.F_GETFD, 0); err != nil {
+		t.Fatalf("unregister closed watcher pidfd: %v", err)
+	}
+	if _, _, err := css.DuplicateInitPidFd("pinned"); err == nil {
+		t.Fatal("duplicated pidfd after unregister")
 	}
 }
 

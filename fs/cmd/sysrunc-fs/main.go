@@ -566,6 +566,17 @@ func main() {
 			ioService,
 			ctx.GlobalString("mountpoint"),
 		)
+		if recoveryState != nil {
+			watcher := ipcService.(interface{ WatchContainerExit(string) error })
+			for _, restored := range recoveryState.restored {
+				if containerStateService.ContainerLookupById(restored.ID) == nil {
+					continue
+				}
+				if err := watcher.WatchContainerExit(restored.ID); err != nil {
+					return fmt.Errorf("watch restored container %s: %w", restored.ID, err)
+				}
+			}
+		}
 
 		// If requested, launch cpu/mem profiling collection.
 		profile, err := runProfiler(ctx)

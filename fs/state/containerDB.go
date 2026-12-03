@@ -263,8 +263,8 @@ func (css *containerStateService) ContainerUnregister(c domain.ContainerIface) e
 	css.Lock()
 
 	// Ensure that container's id is already present
-	_, ok := css.idTable[cntr.id]
-	if !ok {
+	current, ok := css.idTable[cntr.id]
+	if !ok || current != cntr {
 		css.Unlock()
 		logrus.Errorf("Container unregistration error: container %s not present",
 			cntr.id)
@@ -274,18 +274,6 @@ func (css *containerStateService) ContainerUnregister(c domain.ContainerIface) e
 			cntr.id,
 		)
 	}
-
-	// Close the container's initPidFd.
-	if cntr.initPidFd != 0 {
-		unix.Close(int(cntr.InitPidFd()))
-	}
-
-	// Remove the net-ns tracking info for the unregistered container.
-	//
-	// Note: we don't do error checking because this can fail if the netns is not
-	// yet tracked for the container (e.g., if a container is pre-registered and
-	// then unregistered because the container failed to start for some reason).
-	css.untrackNetns(cntr)
 
 	// Destroy the fuse server for the container
 	err := css.fss.DestroyFuseServer(cntr.id)
@@ -298,6 +286,13 @@ func (css *containerStateService) ContainerUnregister(c domain.ContainerIface) e
 			"Container %s unable to destroy associated fuse-server",
 			cntr.id,
 		)
+	}
+	// Ignore a missing netns entry when only pre-registration completed.
+	css.untrackNetns(cntr)
+	// Keep the pidfd available if FUSE teardown fails and unregistration
+	// needs to be retried.
+	if cntr.initPidFd != 0 {
+		unix.Close(int(cntr.InitPidFd()))
 	}
 
 	delete(css.idTable, cntr.id)
@@ -319,6 +314,22 @@ func (css *containerStateService) ContainerLookupById(id string) domain.Containe
 	}
 
 	return cntr
+}
+
+// DuplicateInitPidFd captures a registered container and its pidfd under the
+// same table lock used by unregistration. The caller owns the duplicate.
+func (css *containerStateService) DuplicateInitPidFd(id string) (domain.ContainerIface, int, error) {
+	css.RLock()
+	defer css.RUnlock()
+	cntr := css.idTable[id]
+	if cntr == nil || cntr.InitPidFd() <= 0 {
+		return nil, -1, fmt.Errorf("container %s has no init pidfd", id)
+	}
+	fd, err := unix.Dup(int(cntr.InitPidFd()))
+	if err != nil {
+		return nil, -1, fmt.Errorf("duplicate init pidfd for %s: %w", id, err)
+	}
+	return cntr, fd, nil
 }
 
 func (css *containerStateService) FuseServerService() domain.FuseServerServiceIface {

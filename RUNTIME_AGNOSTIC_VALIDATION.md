@@ -120,6 +120,17 @@ The first full-spec run used a listener that only held the FD. runc's later
 the `CONTINUE` responder allowed the application to start. A real FS listener
 must be active before the application is allowed to proceed.
 
+FS now starts a pidfd watcher after registration and for each restored live
+container. When init exits, FS unregisters the container, releases its worker
+and proc snapshots, and saves the recovery checkpoint without relying on a
+private runc delete callback. Explicit unregistration wakes and stops the
+watcher. The state store rejects a stale watcher if an ID has been reused and
+keeps the init pidfd and netns identity available when FUSE teardown fails so
+the watcher can retry. Unit tests use real pidfds for automatic cleanup,
+explicit cleanup, retry, checkpoint retry, and reused IDs; the FS module's
+full test suite and targeted race tests pass. This lifecycle path has not yet
+been exercised against a full FUSE daemon in this environment.
+
 ## Work remaining for the final goal
 
 1. Configure containerd/CRI to call `sysrunc-oci-runtime` as the runtime
@@ -130,8 +141,9 @@ must be active before the application is allowed to proceed.
    mounts. Verify the FUSE device, read-only mount phase, virtual proc/sys
    values, and intercepted mount, sysinfo and read paths.
 3. Move the other pre-runtime spec changes out of `runc/`: nested system
-   capability/AppArmor/proc rules, devices, cgroup settings, sysctl handoff,
-   readonly rootfs handling, and rootfs/PVC preparation. FS can perform
+   capability/AppArmor/proc rules, remaining device and cgroup settings,
+   sysctl handoff, and rootfs/PVC preparation. The FUSE device allowance and
+   read-only FS mount request are now in the adapter. FS can perform
    operations after namespace creation, but these spec fields must be ready
    before the runtime consumes `config.json`.
 4. Validate exec against the full FS daemon, including the crun `pid:0`
@@ -139,9 +151,10 @@ must be active before the application is allowed to proceed.
    with both tested unmodified runtimes, but the test uses a minimal state
    substitute because FUSE is unavailable. OCI lifecycle hooks do not cover
    every exec process.
-5. Replace the runtime-specific unregister and creation-time callbacks with
-   shim task events or PID/cgroup lifetime tracking. Preserve the current FS
-   recovery identity checks.
+5. Verify FS pidfd lifetime cleanup during real FUSE mounts and daemon
+   recovery, and replace the runtime-specific creation-time callback with
+   runtime-independent state or task events. Preserve the current FS recovery
+   identity checks.
 
 The prototype validates the cross-runtime **integration seam**. It is not yet
 a replacement for the current Sysrunc runtime in Kubernetes.

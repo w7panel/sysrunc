@@ -20,6 +20,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/sirupsen/logrus"
+	"sync"
 	"time"
 
 	"github.com/w7panel/sysrunc/fs/domain"
@@ -31,6 +32,8 @@ import (
 )
 
 type ipcService struct {
+	watchMu       sync.Mutex
+	watches       map[string]*containerExitWatch
 	grpcServer    *grpc.Server
 	css           domain.ContainerStateServiceIface
 	prs           domain.ProcessServiceIface
@@ -165,6 +168,11 @@ func ContainerRegister(ctx interface{}, data *grpc.ContainerData) error {
 	if err := ipcService.checkpointState(); err != nil {
 		return grpcStatus.Errorf(grpcCodes.Internal, "save FS recovery checkpoint: %v", err)
 	}
+	if data.InitPid > 0 {
+		if err := ipcService.WatchContainerExit(data.Id); err != nil {
+			return grpcStatus.Errorf(grpcCodes.Internal, "watch container %s exit: %v", data.Id, err)
+		}
+	}
 
 	return nil
 }
@@ -197,19 +205,24 @@ func ContainerUnregister(ctx interface{}, data *grpc.ContainerData) error {
 		)
 	}
 
+	return ipcService.unregisterContainer(cntr)
+}
+
+func (ipcService *ipcService) unregisterContainer(cntr domain.ContainerIface) error {
 	err := ipcService.css.ContainerUnregister(cntr)
 	if err != nil {
 		return err
 	}
 	if ipcService.workers != nil {
-		ipcService.workers.Unregister(data.Id)
+		ipcService.workers.Unregister(cntr.ID())
 	}
 	if ipcService.procSnapshots != nil {
-		ipcService.procSnapshots.DropProcSnapshots(data.Id, false)
+		ipcService.procSnapshots.DropProcSnapshots(cntr.ID(), false)
 	}
 	if err := ipcService.checkpointState(); err != nil {
 		return grpcStatus.Errorf(grpcCodes.Internal, "save FS recovery checkpoint: %v", err)
 	}
+	ipcService.stopWatching(cntr)
 
 	return nil
 }
