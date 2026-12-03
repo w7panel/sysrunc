@@ -580,7 +580,7 @@ func (t *syscallTracer) connHandler(c *net.UnixConn) {
 	defer c.Close()
 
 	// Obtain seccomp-notification's file-descriptor and associated context.
-	pid, cntrID, fd, err := unixIpc.RecvSeccompInitMsg(c)
+	pid, cntrID, fd, legacy, err := receiveListener(c)
 	if err != nil {
 		return
 	}
@@ -603,8 +603,12 @@ func (t *syscallTracer) connHandler(c *net.UnixConn) {
 		}
 	}
 
-	// Send Ack message back to sysrunc.
-	if err = unixIpc.SendSeccompInitAckMsg(c); err != nil {
+	// The custom Sysrunc protocol expects an acknowledgement; the OCI
+	// ContainerProcessState protocol only sends the listener descriptor.
+	if legacy {
+		err = unixIpc.SendSeccompInitAckMsg(c)
+	}
+	if err != nil {
 		t.recoveryMu.RUnlock()
 		if t.service.retainsListeners() {
 			if removeErr := t.service.removeRetainedListener(int(fd)); removeErr != nil {
