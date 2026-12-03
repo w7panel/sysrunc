@@ -1,12 +1,12 @@
 ---
 name: sysrunc-in-sysrunc-test
-description: Validate Sysrunc on a nested CKM K3s cluster, from L0 host through L1 runtime installation to L2 workload and PVC persistence.
+description: Validate Sysrunc on L0 with a systemd image and in a nested CKM K3s cluster, including L1 runtime installation and L2 workload persistence.
 ---
 
 # Sysrunc nested integration test
 
-Use this skill when testing or accepting Sysrunc in an L0 Kubernetes → L1 CKM
-K3s → L2 workload topology. Read [the acceptance matrix](references/acceptance-matrix.md)
+Use this skill when testing Sysrunc on L0 or accepting it in an L0 Kubernetes →
+L1 CKM K3s → L2 workload topology. Read [the acceptance matrix](references/acceptance-matrix.md)
 before changing the cluster. Record the image digest or binary hash, chart
 revision, CKM identity, storage class, Pod names, and failed assertions.
 
@@ -28,6 +28,9 @@ revision, CKM identity, storage class, Pod names, and failed assertions.
   and kubelet reports that the handler lacks user namespace support, mark FS,
   seccomp notify, and FS-dependent rootfs cases **failed**. Do not infer their
   success from the ordinary nginx case or from a live FS socket.
+- The Ubuntu systemd image is an **L0 workload test**. It does not run K3s.
+  Run it with the L0 `sysrunc` handler, `hostUsers: false`, and its own rootfs
+  PVC. An image `VOLUME /sys/fs/cgroup` must not hide cgroup2.
 
 ## Safe execution
 
@@ -57,3 +60,24 @@ until the cause is fixed and the same assertion is rerun. Keep the test PVCs
 and their markers for review; delete only named disposable resources when
 cleanup is requested, and require explicit storage cleanup authorization before
 deleting PVCs.
+
+## L0 systemd image test
+
+Apply [the dedicated fixture](fixtures/systemd-ubuntu-26.yaml) to L0 after
+choosing the intended namespace and storage class. Its Pod uses
+`oowy/systemd:ubuntu-26.04`, `/sbin/init`, and a dedicated rootfs PVC. The
+first app start may retry while the rootfs sidecar is being created; wait for
+the Pod to become Ready. Do not reuse a business PVC or a rootfs path already
+mounted by another Pod.
+
+```bash
+kubectl --kubeconfig "$L0_KUBECONFIG" apply -f skills/sysrunc-in-sysrunc-test/fixtures/systemd-ubuntu-26.yaml
+L0_KUBECONFIG=/path/to/host.config \
+  bash skills/sysrunc-in-sysrunc-test/scripts/check-systemd.sh
+```
+
+The checker requires systemd as PID 1, a writable cgroup2 `init.scope`, active
+`basic.target` and `multi-user.target`, Pod Ready, and no app-container restart
+or Pod replacement during the 30-second stability window. Set
+`SYSTEMD_NAMESPACE`, `SYSTEMD_POD`, and `SYSTEMD_CONTAINER` when checking a
+different named test Pod. Preserve its PVC and rootfs path for review.

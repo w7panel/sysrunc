@@ -311,10 +311,21 @@ func liteRootfsEnabled(spec *specs.Spec) bool {
 }
 
 // liteWritableCgroup lets the cgroup manager delegate the nested hierarchy.
+// Some systemd images declare VOLUME /sys/fs/cgroup. CRI turns that image
+// volume into an anonymous bind mount, which hides cgroup2 from PID 1.
 func liteWritableCgroup(spec *specs.Spec) {
 	for i := range spec.Mounts {
 		m := &spec.Mounts[i]
-		if m.Type != "cgroup" || filepath.Clean(m.Destination) != "/sys/fs/cgroup" {
+		if filepath.Clean(m.Destination) != "/sys/fs/cgroup" {
+			continue
+		}
+		if m.Type == "bind" && liteCRIAnonymousVolume(m.Source) {
+			*m = specs.Mount{
+				Destination: "/sys/fs/cgroup", Source: "cgroup", Type: "cgroup",
+				Options: []string{"nosuid", "noexec", "nodev", "relatime", "rw"},
+			}
+		}
+		if m.Type != "cgroup" {
 			continue
 		}
 		for j, option := range m.Options {
@@ -323,6 +334,15 @@ func liteWritableCgroup(spec *specs.Spec) {
 			}
 		}
 	}
+}
+
+func liteCRIAnonymousVolume(source string) bool {
+	parts := strings.Split(filepath.Clean(source), string(filepath.Separator))
+	n := len(parts)
+	return filepath.IsAbs(source) && n >= 5 &&
+		parts[n-5] == "io.containerd.grpc.v1.cri" &&
+		parts[n-4] == "containers" && parts[n-3] != "" &&
+		parts[n-2] == "volumes" && parts[n-1] != ""
 }
 
 func dirEmpty(path string) (bool, error) {

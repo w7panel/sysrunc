@@ -1,0 +1,33 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: sysrunc-systemd-ubuntu-26-rootfs
+  namespace: default
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 2Gi
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: sysrunc-systemd-ubuntu-26
+  namespace: default
+  annotations:
+    sysrunc.io/rootfs-rw-layer: '[{"name":"ubuntu","volumeName":"rootfs","path":"systemd-ubuntu-26/rootfs","persistentSpecialMounts":true}]'
+spec:
+  runtimeClassName: sysrunc
+  hostUsers: false
+  restartPolicy: Always
+  containers:
+    - name: ubuntu
+      image: oowy/systemd:ubuntu-26.04
+      imagePullPolicy: IfNotPresent
+      command: ["/sbin/init"]
+      tty: true
+  volumes:
+    - name: rootfs
+      persistentVolumeClaim:
+        claimName: sysrunc-systemd-ubuntu-26-rootfs

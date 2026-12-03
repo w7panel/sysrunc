@@ -692,6 +692,15 @@ func (p *initProcess) delegateLiteCgroup(pid int) error {
 	if err := os.Chown(path, *p.config.Config.Cgroups.OwnerUID, -1); err != nil {
 		return fmt.Errorf("delegate nested init cgroup: %w", err)
 	}
+	// Moving PID 1 here is not sufficient for systemd: it must be able to
+	// write cgroup.procs when it initializes its own init.scope. The kernel
+	// leaves these control files owned by the host even after the directory
+	// itself has been delegated to the container's user namespace.
+	for _, name := range []string{"cgroup.procs", "cgroup.threads", "cgroup.subtree_control"} {
+		if err := os.Chown(filepath.Join(path, name), *p.config.Config.Cgroups.OwnerUID, -1); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("delegate nested init cgroup %s: %w", name, err)
+		}
+	}
 	if err := os.WriteFile(filepath.Join(path, "cgroup.procs"), []byte(strconv.Itoa(pid)), 0o644); err != nil {
 		return fmt.Errorf("move nested init to delegated cgroup: %w", err)
 	}

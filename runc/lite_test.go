@@ -81,6 +81,28 @@ func TestLiteWritableCgroupOnlyChangesCgroupMount(t *testing.T) {
 	}
 }
 
+func TestLiteWritableCgroupReplacesCRIImageVolume(t *testing.T) {
+	volume := "/var/lib/rancher/k3s/agent/containerd/io.containerd.grpc.v1.cri/containers/abc/volumes/def"
+	spec := &specs.Spec{Mounts: []specs.Mount{
+		{Type: "bind", Source: volume, Destination: "/sys/fs/cgroup", Options: []string{"rbind", "rprivate", "rw"}, UIDMappings: []specs.LinuxIDMapping{{ContainerID: 0, HostID: 100000, Size: 65536}}},
+		{Type: "bind", Source: "/host/cgroup", Destination: "/sys/fs/cgroup", Options: []string{"ro"}},
+	}}
+	liteWritableCgroup(spec)
+	mount := spec.Mounts[0]
+	if mount.Type != "cgroup" || mount.Source != "cgroup" || len(mount.UIDMappings) != 0 || strings.Contains(strings.Join(mount.Options, ","), "ro") {
+		t.Fatalf("image volume still hides cgroup2: %#v", mount)
+	}
+	if spec.Mounts[1].Source != "/host/cgroup" || spec.Mounts[1].Options[0] != "ro" {
+		t.Fatalf("unrelated mount changed: %#v", spec.Mounts[1])
+	}
+
+	for _, source := range []string{"/host/cgroup", "/volumes/def", "/io.containerd.grpc.v1.cri/containers/abc/volumes"} {
+		if liteCRIAnonymousVolume(source) {
+			t.Fatalf("mistook %q for a CRI image volume", source)
+		}
+	}
+}
+
 func TestSpecialMountConfigurationDelegatedToFS(t *testing.T) {
 	spec := &specs.Spec{Mounts: []specs.Mount{
 		{Source: "/kubelet/volume", Destination: "/var/lib/kubelet", Type: "bind", Options: []string{"rbind", "rprivate"}},
