@@ -24,6 +24,10 @@ func main() {
 }
 
 func prepare(bundle, hook string) error {
+	return prepareWithFuse(bundle, hook, "/dev/fuse")
+}
+
+func prepareWithFuse(bundle, hook, fuseSource string) error {
 	if !filepath.IsAbs(bundle) || !filepath.IsAbs(hook) {
 		return fmt.Errorf("bundle and hook paths must be absolute")
 	}
@@ -36,8 +40,24 @@ func prepare(bundle, hook string) error {
 	if err := json.Unmarshal(data, &spec); err != nil {
 		return fmt.Errorf("decode OCI spec: %w", err)
 	}
-	if !oci.Enabled(&spec) {
+	fsEnabled := oci.Enabled(&spec)
+	rootfsEnabled := oci.RootfsEnabled(&spec)
+	if !fsEnabled && !rootfsEnabled && spec.Annotations["sysrunc.io/nested-system-container"] != "true" {
 		return nil
+	}
+	if rootfsEnabled && !fsEnabled {
+		if err := oci.PrepareRootfsDevice(&spec, fuseSource); err != nil {
+			return err
+		}
+	}
+	if rootfsEnabled || spec.Annotations["sysrunc.io/nested-system-container"] == "true" {
+		if err := oci.PrepareLiteSpec(&spec, bundle); err != nil {
+			return err
+		}
+	}
+	needsHook := fsEnabled || oci.SpecialMounts(&spec) != ""
+	if !needsHook {
+		return writeSpec(bundle, path, &spec)
 	}
 	if spec.Hooks == nil {
 		spec.Hooks = &specs.Hooks{}
@@ -45,21 +65,43 @@ func prepare(bundle, hook string) error {
 	installed := false
 	for _, existing := range spec.Hooks.Prestart {
 		if existing.Path == hook {
-			if spec.Linux != nil && spec.Linux.Seccomp != nil && spec.Linux.Seccomp.ListenerPath == oci.ListenerPath {
-				installed = true
-				break
+			if fsEnabled {
+				if spec.Linux == nil || spec.Linux.Seccomp == nil || spec.Linux.Seccomp.ListenerPath != oci.ListenerPath {
+					return fmt.Errorf("OCI hook already installed without FS listener")
+				}
+			} else if spec.Linux != nil && spec.Linux.Seccomp != nil && spec.Linux.Seccomp.ListenerPath == oci.ListenerPath {
+				return fmt.Errorf("rootfs-only OCI hook has an FS listener")
 			}
-			return fmt.Errorf("OCI hook already installed without FS listener")
+			installed = true
+			break
 		}
 	}
 	if !installed {
-		if err := oci.AddSeccompTraps(&spec); err != nil {
-			return err
+		if fsEnabled {
+			if err := oci.AddSeccompTraps(&spec); err != nil {
+				return err
+			}
 		}
 		spec.Hooks.Prestart = append(spec.Hooks.Prestart, specs.Hook{Path: hook, Args: []string{hook}})
 	}
-	oci.AllowFuseDevice(&spec)
-	encoded, err := json.MarshalIndent(&spec, "", "  ")
+	mountInstalled := false
+	for _, existing := range spec.Hooks.Poststart {
+		if existing.Path == hook && len(existing.Args) == 2 && existing.Args[1] == "--mount" {
+			mountInstalled = true
+			break
+		}
+	}
+	if !mountInstalled {
+		spec.Hooks.Poststart = append(spec.Hooks.Poststart, specs.Hook{Path: hook, Args: []string{hook, "--mount"}})
+	}
+	if fsEnabled {
+		oci.AllowFuseDevice(&spec)
+	}
+	return writeSpec(bundle, path, &spec)
+}
+
+func writeSpec(bundle, path string, spec *specs.Spec) error {
+	encoded, err := json.MarshalIndent(spec, "", "  ")
 	if err != nil {
 		return err
 	}

@@ -89,6 +89,8 @@ func TestOCIRuntimeSeccompListenerIntegration(t *testing.T) {
 		fsgrpc.ContainerMountMessage: func(_ interface{}, data *fsgrpc.ContainerData) error {
 			if data.RootReadonly {
 				record(data.Id, "mount-readonly")
+			} else if data.SpecialMounts != "" {
+				record(data.Id, "mount-special")
 			} else {
 				record(data.Id, "mount")
 			}
@@ -133,119 +135,146 @@ func TestOCIRuntimeSeccompListenerIntegration(t *testing.T) {
 	defer tracer.srv.Close()
 
 	for _, runtime := range runtimes {
-		t.Run(filepath.Base(runtime), func(t *testing.T) {
-			container.registered.Store(false)
-			bundle := t.TempDir()
-			cmd := exec.Command("runc", "spec", "-b", bundle)
-			if output, err := cmd.CombinedOutput(); err != nil {
-				t.Fatalf("generate OCI spec: %v: %s", err, output)
-			}
-			rootfs := filepath.Join(bundle, "rootfs")
-			for _, dir := range []string{"", "proc", "sys", "dev"} {
-				if err := os.MkdirAll(filepath.Join(rootfs, dir), 0755); err != nil {
+		for _, mode := range []string{"fs", "nested", "rootfs-only"} {
+			t.Run(filepath.Base(runtime)+"/"+mode, func(t *testing.T) {
+				if mode == "rootfs-only" {
+					if _, err := os.Stat("/dev/fuse"); err != nil {
+						t.Skipf("rootfs-only runtime needs host /dev/fuse: %v", err)
+					}
+				}
+				container.registered.Store(false)
+				bundle := t.TempDir()
+				cmd := exec.Command("runc", "spec", "-b", bundle)
+				if output, err := cmd.CombinedOutput(); err != nil {
+					t.Fatalf("generate OCI spec: %v: %s", err, output)
+				}
+				rootfs := filepath.Join(bundle, "rootfs")
+				for _, dir := range []string{"", "proc", "sys", "dev"} {
+					if err := os.MkdirAll(filepath.Join(rootfs, dir), 0755); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := os.WriteFile(filepath.Join(rootfs, "probe-input"), []byte("ok"), 0644); err != nil {
 					t.Fatal(err)
 				}
-			}
-			if err := os.WriteFile(filepath.Join(rootfs, "probe-input"), []byte("ok"), 0644); err != nil {
-				t.Fatal(err)
-			}
-			for name, source := range map[string]string{"sleeper": integrationSleeper, "probe": integrationProbe} {
-				cmd := exec.Command("cc", "-static", "-O2", "-x", "c", "-o", filepath.Join(rootfs, name), "-")
-				cmd.Stdin = strings.NewReader(source)
-				if output, err := cmd.CombinedOutput(); err != nil {
-					t.Fatalf("compile %s: %v: %s", name, err, output)
+				for name, source := range map[string]string{"sleeper": integrationSleeper, "probe": integrationProbe} {
+					cmd := exec.Command("cc", "-static", "-O2", "-x", "c", "-o", filepath.Join(rootfs, name), "-")
+					cmd.Stdin = strings.NewReader(source)
+					if output, err := cmd.CombinedOutput(); err != nil {
+						t.Fatalf("compile %s: %v: %s", name, err, output)
+					}
 				}
-			}
-			data, err := os.ReadFile(filepath.Join(bundle, "config.json"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			var spec specs.Spec
-			if err := json.Unmarshal(data, &spec); err != nil {
-				t.Fatal(err)
-			}
-			spec.Process.Args = []string{"/sleeper"}
-			spec.Process.Terminal = false
-			spec.Root.Readonly = true
-			spec.Hooks = nil
-			spec.Annotations = map[string]string{"sysrunc.io/fs": "true"}
-			spec.Linux.Seccomp = nil
-			data, err = json.Marshal(&spec)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(filepath.Join(bundle, "config.json"), data, 0600); err != nil {
-				t.Fatal(err)
-			}
-			root := filepath.Join(bundle, "state")
-			id := fmt.Sprintf("fs-proof-%d", time.Now().UnixNano())
-			command := func(args ...string) *exec.Cmd {
-				cmd := exec.Command(wrapper, append([]string{"--root", root}, args...)...)
-				cmd.Env = append(os.Environ(), "SYSRUNC_OCI_RUNTIME="+runtime, "SYSRUNC_OCI_PREP="+prep, "SYSRUNC_OCI_HOOK="+hook)
-				return cmd
-			}
-			defer command("delete", "--force", id).Run()
-			cmd = command("run", "-d", "-b", bundle, id)
-			log, err := os.Create(filepath.Join(bundle, "runtime.log"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			cmd.Stdout, cmd.Stderr = log, log
-			err = cmd.Run()
-			log.Close()
-			if err != nil {
-				output, _ := os.ReadFile(filepath.Join(bundle, "runtime.log"))
-				t.Fatalf("run: %v: %s", err, output)
-			}
-			eventsMu.Lock()
-			gotEvents := append([]string(nil), events[id]...)
-			eventsMu.Unlock()
-			if strings.Join(gotEvents, ",") != "pre-register,register,mount,mount-readonly" {
-				t.Fatalf("FS registration events: %v", gotEvents)
-			}
-			stateOutput, err := command("state", id).Output()
-			if err != nil {
-				t.Fatalf("state: %v", err)
-			}
-			var state specs.State
-			if err := json.Unmarshal(stateOutput, &state); err != nil || state.Pid <= 0 {
-				t.Fatalf("invalid OCI state %s: %v", stateOutput, err)
-			}
-			container.initPID.Store(uint32(state.Pid))
-			before := tracer.notificationsReceived.Load()
-			cmd = command("exec", id, "/probe")
-			output, err := cmd.CombinedOutput()
-			if err != nil || !bytes.Contains(output, []byte("fs-tracer-openat-ok")) {
-				t.Fatalf("exec: %v: %s", err, output)
-			}
-			if tracer.notificationsReceived.Load() <= before {
-				t.Fatal("exec produced no notification for FS tracer")
-			}
-			tracer.seccompSessionMu.RLock()
-			sessions := append([]seccompSession(nil), tracer.seccompSessionCMap[id]...)
-			tracer.seccompSessionMu.RUnlock()
-			if len(sessions) != 2 {
-				t.Fatalf("want init and exec listeners, got %+v", sessions)
-			}
-			if strings.Contains(runtime, "crun") && sessions[1].pid != 0 {
-				t.Fatalf("crun exec session should retain unknown PID, got %+v", sessions[1])
-			}
-			if output, err := command("delete", "--force", id).CombinedOutput(); err != nil {
-				t.Fatalf("delete: %v: %s", err, output)
-			}
-			deadline := time.Now().Add(2 * time.Second)
-			for {
+				data, err := os.ReadFile(filepath.Join(bundle, "config.json"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				var spec specs.Spec
+				if err := json.Unmarshal(data, &spec); err != nil {
+					t.Fatal(err)
+				}
+				spec.Process.Args = []string{"/sleeper"}
+				spec.Process.Terminal = false
+				spec.Root.Readonly = true
+				spec.Hooks = nil
+				spec.Annotations = map[string]string{}
+				if mode != "rootfs-only" {
+					spec.Annotations["sysrunc.io/fs"] = "true"
+				}
+				if mode != "fs" {
+					spec.Annotations["sysrunc.io/rootfs-rw-layer"] = `[{"name":"app","volumeName":"rootfs","path":"containers/app","persistentSpecialMounts":true}]`
+					spec.Annotations["io.kubernetes.cri.container-name"] = "app"
+					spec.Annotations["io.kubernetes.cri.sandbox-uid"] = "pod-uid"
+				}
+				spec.Linux.Seccomp = nil
+				data, err = json.Marshal(&spec)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(bundle, "config.json"), data, 0600); err != nil {
+					t.Fatal(err)
+				}
+				root := filepath.Join(bundle, "state")
+				id := fmt.Sprintf("fs-proof-%d", time.Now().UnixNano())
+				command := func(args ...string) *exec.Cmd {
+					cmd := exec.Command(wrapper, append([]string{"--root", root}, args...)...)
+					cmd.Env = append(os.Environ(), "SYSRUNC_OCI_RUNTIME="+runtime, "SYSRUNC_OCI_PREP="+prep, "SYSRUNC_OCI_HOOK="+hook)
+					return cmd
+				}
+				defer command("delete", "--force", id).Run()
+				cmd = command("run", "-d", "-b", bundle, id)
+				log, err := os.Create(filepath.Join(bundle, "runtime.log"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				cmd.Stdout, cmd.Stderr = log, log
+				err = cmd.Run()
+				log.Close()
+				if err != nil {
+					output, _ := os.ReadFile(filepath.Join(bundle, "runtime.log"))
+					t.Fatalf("run: %v: %s", err, output)
+				}
+				eventsMu.Lock()
+				gotEvents := append([]string(nil), events[id]...)
+				eventsMu.Unlock()
+				wantEvents := "pre-register,register,mount,mount-readonly"
+				if mode == "nested" {
+					wantEvents = "pre-register,register,mount-special,mount-readonly"
+				} else if mode == "rootfs-only" {
+					wantEvents = "mount-special"
+				}
+				if strings.Join(gotEvents, ",") != wantEvents {
+					t.Fatalf("FS registration events: %v", gotEvents)
+				}
+				stateOutput, err := command("state", id).Output()
+				if err != nil {
+					t.Fatalf("state: %v", err)
+				}
+				var state specs.State
+				if err := json.Unmarshal(stateOutput, &state); err != nil || state.Pid <= 0 {
+					t.Fatalf("invalid OCI state %s: %v", stateOutput, err)
+				}
+				container.initPID.Store(uint32(state.Pid))
+				before := tracer.notificationsReceived.Load()
+				cmd = command("exec", id, "/probe")
+				output, err := cmd.CombinedOutput()
+				if err != nil || !bytes.Contains(output, []byte("fs-tracer-openat-ok")) {
+					t.Fatalf("exec: %v: %s", err, output)
+				}
+				if mode != "rootfs-only" && tracer.notificationsReceived.Load() <= before {
+					t.Fatal("exec produced no notification for FS tracer")
+				}
 				tracer.seccompSessionMu.RLock()
-				remaining := len(tracer.seccompSessionCMap[id])
+				sessions := append([]seccompSession(nil), tracer.seccompSessionCMap[id]...)
 				tracer.seccompSessionMu.RUnlock()
-				if remaining == 0 {
-					break
+				if mode == "rootfs-only" {
+					if len(sessions) != 0 {
+						t.Fatalf("rootfs-only runtime unexpectedly registered seccomp listeners: %+v", sessions)
+					}
+				} else {
+					if len(sessions) != 2 {
+						t.Fatalf("want init and exec listeners, got %+v", sessions)
+					}
+					if strings.Contains(runtime, "crun") && sessions[1].pid != 0 {
+						t.Fatalf("crun exec session should retain unknown PID, got %+v", sessions[1])
+					}
 				}
-				if time.Now().After(deadline) {
-					t.Fatalf("%d seccomp listeners retained after container delete", remaining)
+				if output, err := command("delete", "--force", id).CombinedOutput(); err != nil {
+					t.Fatalf("delete: %v: %s", err, output)
 				}
-				time.Sleep(10 * time.Millisecond)
-			}
-		})
+				deadline := time.Now().Add(2 * time.Second)
+				for {
+					tracer.seccompSessionMu.RLock()
+					remaining := len(tracer.seccompSessionCMap[id])
+					tracer.seccompSessionMu.RUnlock()
+					if remaining == 0 {
+						break
+					}
+					if time.Now().After(deadline) {
+						t.Fatalf("%d seccomp listeners retained after container delete", remaining)
+					}
+					time.Sleep(10 * time.Millisecond)
+				}
+			})
+		}
 	}
 }

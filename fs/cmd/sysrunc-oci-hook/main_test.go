@@ -39,7 +39,7 @@ func TestHookIgnoresOrdinaryOCIContainer(t *testing.T) {
 	}
 }
 
-func TestHookRegistersAndMountsBeforeOCIProcessStarts(t *testing.T) {
+func TestHookRegistersThenMountsAfterOCIProcessStarts(t *testing.T) {
 	bundle := t.TempDir()
 	spec := specs.Spec{
 		Annotations: map[string]string{"sysrunc.io/fs": "true", "sysrunc.io/ticker": "true"},
@@ -93,7 +93,51 @@ func TestHookRegistersAndMountsBeforeOCIProcessStarts(t *testing.T) {
 	if err := runWithOps(bytes.NewReader(state), ops); err != nil {
 		t.Fatal(err)
 	}
+	if len(calls) != 2 || calls[0] != "pre-register" || calls[1] != "register" {
+		t.Fatalf("registration calls = %v", calls)
+	}
+	if err := runWithOps(bytes.NewReader(state), ops, "--mount"); err != nil {
+		t.Fatal(err)
+	}
 	if len(calls) != 3 || calls[0] != "pre-register" || calls[1] != "register" || calls[2] != "mount" {
 		t.Fatalf("calls = %v", calls)
+	}
+}
+
+func TestHookSendsRootfsOnlySpecialMountWithoutFSRegistration(t *testing.T) {
+	bundle := t.TempDir()
+	spec := specs.Spec{Annotations: map[string]string{"sysrunc.io/persistent-special": `{"containerName":"app"}`}}
+	data, err := json.Marshal(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bundle, "config.json"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	state, err := json.Marshal(specs.State{ID: "container", Pid: os.Getpid(), Bundle: bundle})
+	if err != nil {
+		t.Fatal(err)
+	}
+	called := false
+	unexpected := func(*specs.Spec, string) error { t.Fatal("rootfs-only container pre-registered with FS"); return nil }
+	if err := runWithOps(bytes.NewReader(state), fsOps{
+		preRegister: unexpected,
+		register: func(*specs.Spec, string, int, uint64) error {
+			t.Fatal("rootfs-only container registered with FS")
+			return nil
+		},
+		mount: func(got *specs.Spec, id string, pid int) error {
+			called = true
+			if id != "container" || pid != os.Getpid() || got.Annotations["sysrunc.io/persistent-special"] == "" {
+				t.Fatalf("wrong special mount request: id=%q pid=%d", id, pid)
+			}
+			return nil
+		},
+		unregister: func(string) error { t.Fatal("rootfs-only container unregistered from FS"); return nil },
+	}, "--mount"); err != nil {
+		t.Fatal(err)
+	}
+	if !called {
+		t.Fatal("rootfs-only special mount was skipped")
 	}
 }

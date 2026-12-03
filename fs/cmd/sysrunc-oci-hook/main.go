@@ -14,7 +14,7 @@ import (
 )
 
 func main() {
-	if err := run(os.Stdin); err != nil {
+	if err := run(os.Stdin, os.Args[1:]...); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
@@ -27,16 +27,16 @@ type fsOps struct {
 	unregister  func(string) error
 }
 
-func run(input io.Reader) error {
+func run(input io.Reader, args ...string) error {
 	return runWithOps(input, fsOps{
 		preRegister: oci.PreRegister,
 		register:    oci.Register,
 		mount:       oci.Mount,
 		unregister:  oci.Unregister,
-	})
+	}, args...)
 }
 
-func runWithOps(input io.Reader, ops fsOps) error {
+func runWithOps(input io.Reader, ops fsOps, args ...string) error {
 	var state specs.State
 	if err := json.NewDecoder(input).Decode(&state); err != nil {
 		return fmt.Errorf("read OCI state: %w", err)
@@ -52,30 +52,42 @@ func runWithOps(input io.Reader, ops fsOps) error {
 	if err := json.Unmarshal(data, &spec); err != nil {
 		return fmt.Errorf("decode OCI spec: %w", err)
 	}
-	if !oci.Enabled(&spec) {
+	fsEnabled := oci.Enabled(&spec)
+	if !fsEnabled && oci.SpecialMounts(&spec) == "" {
 		return nil
 	}
-	if spec.Linux == nil {
+	if fsEnabled && spec.Linux == nil {
 		return fmt.Errorf("FS container requires Linux spec")
 	}
-	if err := ops.preRegister(&spec, state.ID); err != nil {
-		return err
+	if len(args) == 1 && args[0] == "--mount" {
+		if err := ops.mount(&spec, state.ID, state.Pid); err != nil {
+			return fmt.Errorf("mount FS into OCI container: %w", err)
+		}
+		return nil
+	}
+	if len(args) != 0 {
+		return fmt.Errorf("unknown OCI hook arguments: %v", args)
+	}
+	if !fsEnabled {
+		return nil
 	}
 	registered := false
-	defer func() {
-		if !registered {
-			_ = ops.unregister(state.ID)
+	if fsEnabled {
+		if err := ops.preRegister(&spec, state.ID); err != nil {
+			return err
 		}
-	}()
-	startTime, err := oci.ProcessStartTime(state.Pid)
-	if err != nil {
-		return fmt.Errorf("read OCI init identity: %w", err)
-	}
-	if err := ops.register(&spec, state.ID, state.Pid, startTime); err != nil {
-		return fmt.Errorf("register OCI container with FS: %w", err)
-	}
-	if err := ops.mount(&spec, state.ID, state.Pid); err != nil {
-		return fmt.Errorf("mount FS into OCI container: %w", err)
+		defer func() {
+			if !registered {
+				_ = ops.unregister(state.ID)
+			}
+		}()
+		startTime, err := oci.ProcessStartTime(state.Pid)
+		if err != nil {
+			return fmt.Errorf("read OCI init identity: %w", err)
+		}
+		if err := ops.register(&spec, state.ID, state.Pid, startTime); err != nil {
+			return fmt.Errorf("register OCI container with FS: %w", err)
+		}
 	}
 	registered = true
 	return nil

@@ -144,12 +144,17 @@ func Register(spec *specs.Spec, id string, pid int, startTime uint64) error {
 }
 
 func Mount(spec *specs.Spec, id string, pid int) error {
-	data := &grpc.ContainerData{Id: id, InitPid: int32(pid), FuseEnabled: true}
+	fuseEnabled := Enabled(spec)
+	data := &grpc.ContainerData{Id: id, InitPid: int32(pid), FuseEnabled: fuseEnabled, SpecialMounts: SpecialMounts(spec)}
+	if !fuseEnabled && data.SpecialMounts == "" {
+		return nil
+	}
 	if err := grpc.SendContainerMount(data); err != nil {
 		return err
 	}
-	if spec.Root != nil && spec.Root.Readonly {
+	if fuseEnabled && spec.Root != nil && spec.Root.Readonly {
 		data.RootReadonly = true
+		data.SpecialMounts = ""
 		return grpc.SendContainerMount(data)
 	}
 	return nil

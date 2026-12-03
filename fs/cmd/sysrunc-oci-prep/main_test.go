@@ -56,6 +56,9 @@ func TestPrepareFSBundle(t *testing.T) {
 	if len(spec.Hooks.Prestart) != 2 || spec.Hooks.Prestart[0].Path != "/existing" || spec.Hooks.Prestart[1].Path != hook {
 		t.Fatalf("hooks = %+v", spec.Hooks.Prestart)
 	}
+	if len(spec.Hooks.Poststart) != 1 || spec.Hooks.Poststart[0].Path != hook || len(spec.Hooks.Poststart[0].Args) != 2 || spec.Hooks.Poststart[0].Args[1] != "--mount" {
+		t.Fatalf("poststart hooks = %+v", spec.Hooks.Poststart)
+	}
 	if spec.Linux.Seccomp == nil || spec.Linux.Seccomp.ListenerPath != "/run/sysrunc/sysfs-seccomp.sock" {
 		t.Fatalf("seccomp = %+v", spec.Linux.Seccomp)
 	}
@@ -70,5 +73,56 @@ func TestPrepareFSBundle(t *testing.T) {
 	}
 	if fuseRules != 1 {
 		t.Fatalf("FUSE device rules = %d, want one", fuseRules)
+	}
+}
+
+func TestPrepareRootfsOnlyBundle(t *testing.T) {
+	bundle := t.TempDir()
+	if err := os.Mkdir(filepath.Join(bundle, "rootfs"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	hook := "/opt/bin/sysrunc-oci-hook"
+	spec := specs.Spec{
+		Root: &specs.Root{Path: "rootfs"}, Process: &specs.Process{}, Linux: &specs.Linux{},
+		Annotations: map[string]string{
+			"sysrunc.io/rootfs-rw-layer":       `[{"name":"app","volumeName":"rootfs","path":"containers/app","persistentSpecialMounts":true}]`,
+			"io.kubernetes.cri.container-name": "app", "io.kubernetes.cri.sandbox-uid": "pod-uid",
+		},
+	}
+	data, err := json.Marshal(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(bundle, "config.json")
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		// /dev/null is only a character-device fixture for this spec test.
+		if err := prepareWithFuse(bundle, hook, "/dev/null"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	data, err = os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &spec); err != nil {
+		t.Fatal(err)
+	}
+	if spec.Linux.Seccomp != nil || len(spec.Hooks.Prestart) != 1 || spec.Hooks.Prestart[0].Path != hook || len(spec.Hooks.Poststart) != 1 || spec.Hooks.Poststart[0].Path != hook || len(spec.Hooks.Poststart[0].Args) != 2 || spec.Hooks.Poststart[0].Args[1] != "--mount" || spec.Annotations["sysrunc.io/persistent-special"] == "" {
+		t.Fatalf("rootfs-only OCI spec = %+v", spec)
+	}
+	var fuseMounts, kmsgMounts int
+	for _, mount := range spec.Mounts {
+		if mount.Destination == "/dev/fuse" && mount.Source == "/dev/null" {
+			fuseMounts++
+		}
+		if mount.Destination == "/dev/kmsg" && mount.Source == "/dev/null" {
+			kmsgMounts++
+		}
+	}
+	if fuseMounts != 1 || kmsgMounts != 1 {
+		t.Fatalf("FUSE/kmsg mounts = %d/%d", fuseMounts, kmsgMounts)
 	}
 }
