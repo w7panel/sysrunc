@@ -7,6 +7,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
 	grpc "github.com/w7panel/sysrunc/ipc/sysruncFsGrpc"
@@ -119,7 +120,7 @@ func Register(spec *specs.Spec, id string, pid int, startTime uint64) error {
 	data := &grpc.ContainerData{
 		Id: id, InitPid: int32(pid), InitStartTime: startTime, Hostname: spec.Hostname,
 		UidFirst: int32(uid), UidSize: int32(size), GidFirst: int32(gid), GidSize: int32(size),
-		Ticker: spec.Annotations[TickerAnnotation] == "true",
+		Ticker: spec.Annotations[TickerAnnotation] == "true", Ctime: time.Now().UTC(),
 	}
 	for _, path := range spec.Linux.ReadonlyPaths {
 		if strings.HasPrefix(path, "/proc") {

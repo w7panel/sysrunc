@@ -1,9 +1,29 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 )
+
+func TestSelectedRuntimePath(t *testing.T) {
+	self := filepath.Join(t.TempDir(), "sysrunc-oci-runtime")
+	t.Setenv("SYSRUNC_OCI_RUNTIME", "")
+	if err := os.WriteFile(self+".runtime", []byte("/usr/sbin/runc\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := selectedRuntimePath(self); err != nil || got != "/usr/sbin/runc" {
+		t.Fatalf("configured runtime = %q, %v", got, err)
+	}
+	t.Setenv("SYSRUNC_OCI_RUNTIME", "/opt/bin/crun")
+	if got, err := selectedRuntimePath(self); err != nil || got != "/opt/bin/crun" {
+		t.Fatalf("environment runtime = %q, %v", got, err)
+	}
+	t.Setenv("SYSRUNC_OCI_RUNTIME", "relative/runc")
+	if _, err := selectedRuntimePath(self); err == nil {
+		t.Fatal("relative runtime path was accepted")
+	}
+}
 
 func TestBundleForRuntimeCreate(t *testing.T) {
 	for _, tc := range []struct {

@@ -6,7 +6,8 @@ Branch: `experiment/runtime-agnostic-fs`
 
 The target is to use Sysrunc FS with multiple upstream OCI runtimes without
 changing runc source. `fs/cmd/sysrunc-oci-runtime` prepares a bundle and
-delegates to the binary named by `SYSRUNC_OCI_RUNTIME`. The prep tool changes
+delegates to the binary named by `SYSRUNC_OCI_RUNTIME` or the adjacent
+`sysrunc-oci-runtime.runtime` file. The prep tool changes
 the OCI spec before the runtime reads it: FUSE device permission, seccomp
 notification, rootfs/PVC preparation, nested security settings, and hooks.
 The hook registers the container with FS in `prestart`. For OCI `create`, the
@@ -18,6 +19,16 @@ Foreground `run` still uses a `poststart` mount hook. Both tools share
 FS accepts the standard OCI seccomp listener handoff, including crun's exec
 listener with `pid:0`. A pidfd watcher unregisters containers on exit without
 the private runc deletion callback.
+
+`make build-oci-adapter` builds the three static FS-owned adapter binaries
+without building the modified `runc/` runtime. The normal `make build` also
+packages them. The production installer still selects its existing `sysrunc`
+binary; choosing the OCI adapter as the CRI BinaryName remains to be wired
+and validated.
+
+The real FUSE regression selects runc through `SYSRUNC_OCI_RUNTIME` and crun
+through the wrapper's adjacent `.runtime` file. Both selection methods pass
+the same full daemon scenarios.
 
 ## Real FUSE result, 2026-12-03
 
@@ -57,6 +68,8 @@ The same test also uses a real FS handoff for persistent special directories.
 Both runtimes passed rootfs-only and combined FS+rootfs cases with a read-only
 rootfs: FS mounted `/var/lib/docker` from a temporary PVC, the app read an
 image file copied into it, then wrote a file that the host found in the PVC.
+The test deleted each container, recreated it with a new ID and the same PVC,
+and verified the new app read the persisted file before writing.
 The first version failed because other built-in special mount targets did not
 exist in the read-only image. The FS OCI prep now creates each target before
 the runtime consumes the spec, rejecting image symlinks along the path.
@@ -67,6 +80,11 @@ and the daemon logged a network `setns` permission error. Adding an OCI
 network namespace to the fixture made `/proc/sys/kernel/threads-max` work on
 both runtimes. A caller that shares the host network namespace with a new
 user namespace still needs a supported policy or an explicit error.
+
+The real probe also exposed a missing creation timestamp: without it, FS
+could not produce a valid virtual `/proc/uptime`. The OCI hook now supplies
+the registration time to FS. The probe immediately reads `/proc/uptime` and
+requires a finite value under 60 seconds in both runtimes.
 
 ## Other validation
 
@@ -82,8 +100,9 @@ repeated preparation, special directory configuration, nested security
 settings, cgroup preparation, and kmsg. Relative OCI `root.path` is resolved
 from the bundle. Rootfs only mode does not register FS or install a seccomp
 listener; it still requests special mounts through FS. The full daemon test
-now proves temporary PVC handoff and special mount I/O with both runtimes; it
-does not prove Kubernetes volume lifecycle or PVC retention across recreation.
+now proves temporary PVC handoff, special mount I/O, and retention across
+container recreation with both runtimes. It does not prove Kubernetes volume
+lifecycle or the production snapshotter handoff.
 
 Run focused tests from `fs/`:
 
@@ -118,9 +137,9 @@ unshare -m --propagation private go test -race -v ./seccomp \
    detached `run` paths already gate `start` on FS mounting.
 2. Verify virtual sysctl writes and other mount, sysinfo, and read
    interception paths; define behavior for host network namespace sharing.
-3. Validate Kubernetes PVC lifecycle, retention across container recreation,
-   and failure recovery. The temporary PVC handoff and special mount I/O now
-   pass with both runtimes.
+3. Validate Kubernetes PVC lifecycle, the production snapshotter handoff, and
+   failure recovery. Temporary PVC handoff, special mount I/O, and recreation
+   retention now pass with both runtimes.
 4. Wire the wrapper into containerd/CRI and the production installer; verify
    Kubernetes lifecycle and creation time behavior without private runc
    callbacks.

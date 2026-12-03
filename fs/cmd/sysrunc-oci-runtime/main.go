@@ -23,11 +23,11 @@ func main() {
 }
 
 func run(args []string) error {
-	runtimePath := os.Getenv("SYSRUNC_OCI_RUNTIME")
-	if !filepath.IsAbs(runtimePath) {
-		return fmt.Errorf("SYSRUNC_OCI_RUNTIME must be an absolute path")
-	}
 	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	runtimePath, err := selectedRuntimePath(self)
 	if err != nil {
 		return err
 	}
@@ -79,6 +79,21 @@ func run(args []string) error {
 		}
 	}
 	return syscall.Exec(runtimePath, append([]string{runtimePath}, args...), os.Environ())
+}
+
+func selectedRuntimePath(self string) (string, error) {
+	runtimePath := os.Getenv("SYSRUNC_OCI_RUNTIME")
+	if runtimePath == "" {
+		data, err := os.ReadFile(self + ".runtime")
+		if err != nil {
+			return "", fmt.Errorf("read upstream OCI runtime selection: %w", err)
+		}
+		runtimePath = strings.TrimSpace(string(data))
+	}
+	if !filepath.IsAbs(runtimePath) || strings.ContainsAny(runtimePath, "\r\n") {
+		return "", fmt.Errorf("upstream OCI runtime must be one absolute path")
+	}
+	return runtimePath, nil
 }
 
 func commandIndex(args []string, command string) int {
