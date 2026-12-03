@@ -584,6 +584,24 @@ func (t *syscallTracer) connHandler(c *net.UnixConn) {
 	if err != nil {
 		return
 	}
+	// An OCI runtime sends the listener before its prestart hook. Let the
+	// hook register the container before the listener is retained and polled.
+	// The custom handoff already arrives after registration.
+	if !legacy {
+		deadline := time.Now().Add(45 * time.Second)
+		for {
+			cntr := t.service.css.ContainerLookupById(cntrID)
+			if cntr != nil && cntr.IsRegistrationCompleted() {
+				break
+			}
+			if time.Now().After(deadline) {
+				logrus.Errorf("Timed out waiting for OCI container %s registration", cntrID)
+				_ = unix.Close(int(fd))
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
 
 	t.recoveryMu.RLock()
 	if t.quiescing {
