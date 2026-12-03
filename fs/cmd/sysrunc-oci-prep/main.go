@@ -16,8 +16,9 @@ import (
 func main() {
 	bundle := flag.String("bundle", "", "OCI bundle directory")
 	hook := flag.String("hook", "", "absolute path to sysrunc-oci-hook")
+	poststartMount := flag.Bool("poststart-mount", true, "install the fallback OCI poststart mount hook")
 	flag.Parse()
-	if err := prepare(*bundle, *hook); err != nil {
+	if err := prepareWithMountMode(*bundle, *hook, *poststartMount); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
@@ -28,6 +29,14 @@ func prepare(bundle, hook string) error {
 }
 
 func prepareWithFuse(bundle, hook, fuseSource string) error {
+	return prepareWithFuseAndMountMode(bundle, hook, fuseSource, true)
+}
+
+func prepareWithMountMode(bundle, hook string, poststartMount bool) error {
+	return prepareWithFuseAndMountMode(bundle, hook, "/dev/fuse", poststartMount)
+}
+
+func prepareWithFuseAndMountMode(bundle, hook, fuseSource string, poststartMount bool) error {
 	if !filepath.IsAbs(bundle) || !filepath.IsAbs(hook) {
 		return fmt.Errorf("bundle and hook paths must be absolute")
 	}
@@ -91,8 +100,11 @@ func prepareWithFuse(bundle, hook, fuseSource string) error {
 			break
 		}
 	}
-	if !mountInstalled {
+	if !mountInstalled && poststartMount {
 		spec.Hooks.Poststart = append(spec.Hooks.Poststart, specs.Hook{Path: hook, Args: []string{hook, "--mount"}})
+	}
+	if mountInstalled && !poststartMount {
+		return fmt.Errorf("bundle already has a poststart FS mount hook")
 	}
 	if fsEnabled {
 		oci.AllowFuseDevice(&spec)

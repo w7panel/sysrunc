@@ -3,12 +3,16 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	specs "github.com/opencontainers/runtime-spec/specs-go"
+	"github.com/w7panel/sysrunc/fs/oci"
 )
 
 func main() {
@@ -34,6 +38,7 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
+	createAt := commandIndex(args, "create")
 	if prepare {
 		prep := os.Getenv("SYSRUNC_OCI_PREP")
 		if prep == "" {
@@ -43,13 +48,88 @@ func run(args []string) error {
 		if hook == "" {
 			hook = filepath.Join(filepath.Dir(self), "sysrunc-oci-hook")
 		}
-		cmd := exec.Command(prep, "--bundle", bundle, "--hook", hook)
+		prepArgs := []string{"--bundle", bundle, "--hook", hook}
+		if createAt >= 0 {
+			prepArgs = append(prepArgs, "--poststart-mount=false")
+		}
+		cmd := exec.Command(prep, prepArgs...)
 		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 		if err := cmd.Run(); err != nil {
 			return fmt.Errorf("prepare OCI bundle: %w", err)
 		}
 	}
+	if createAt >= 0 {
+		spec, err := readBundleSpec(bundle)
+		if err != nil {
+			return err
+		}
+		if oci.Enabled(spec) || oci.SpecialMounts(spec) != "" {
+			return createAndMount(runtimePath, args, createAt, spec)
+		}
+	}
 	return syscall.Exec(runtimePath, append([]string{runtimePath}, args...), os.Environ())
+}
+
+func commandIndex(args []string, command string) int {
+	for i, arg := range args {
+		if arg == command {
+			return i
+		}
+		if arg == "run" || arg == "exec" || arg == "start" || arg == "delete" || arg == "state" {
+			return -1
+		}
+	}
+	return -1
+}
+
+// OCI create returns while the init process is paused. Mounting here gates a
+// subsequent start without depending on poststart hook scheduling.
+func readBundleSpec(bundle string) (*specs.Spec, error) {
+	specData, err := os.ReadFile(filepath.Join(bundle, "config.json"))
+	if err != nil {
+		return nil, err
+	}
+	var spec specs.Spec
+	if err := json.Unmarshal(specData, &spec); err != nil {
+		return nil, err
+	}
+	return &spec, nil
+}
+
+func createAndMount(runtimePath string, args []string, createAt int, spec *specs.Spec) error {
+	if createAt+1 >= len(args) {
+		return fmt.Errorf("missing container ID for OCI create")
+	}
+	id := args[len(args)-1]
+	if id == "" || strings.HasPrefix(id, "-") {
+		return fmt.Errorf("missing container ID for OCI create")
+	}
+	cmd := exec.Command(runtimePath, args...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		return err
+	}
+	created := true
+	defer func() {
+		if created {
+			deleteArgs := append(append([]string(nil), args[:createAt]...), "delete", "--force", id)
+			_ = exec.Command(runtimePath, deleteArgs...).Run()
+		}
+	}()
+	stateArgs := append(append([]string(nil), args[:createAt]...), "state", id)
+	stateData, err := exec.Command(runtimePath, stateArgs...).Output()
+	if err != nil {
+		return fmt.Errorf("read created OCI state: %w", err)
+	}
+	var state specs.State
+	if err := json.Unmarshal(stateData, &state); err != nil || state.Pid <= 0 || state.ID != id {
+		return fmt.Errorf("invalid created OCI state %q: %v", stateData, err)
+	}
+	if err := oci.Mount(spec, id, state.Pid); err != nil {
+		return fmt.Errorf("mount FS before OCI start: %w", err)
+	}
+	created = false
+	return nil
 }
 
 func bundleFor(args []string) (string, bool, error) {

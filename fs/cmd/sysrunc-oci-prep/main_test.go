@@ -126,3 +126,30 @@ func TestPrepareRootfsOnlyBundle(t *testing.T) {
 		t.Fatalf("FUSE/kmsg mounts = %d/%d", fuseMounts, kmsgMounts)
 	}
 }
+
+func TestPrepareCreateBundleMountsBeforeStart(t *testing.T) {
+	bundle := t.TempDir()
+	hook := "/opt/bin/sysrunc-oci-hook"
+	spec := specs.Spec{Annotations: map[string]string{"sysrunc.io/fs": "true"}, Linux: &specs.Linux{}}
+	data, err := json.Marshal(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(bundle, "config.json")
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := prepareWithFuseAndMountMode(bundle, hook, "/dev/null", false); err != nil {
+		t.Fatal(err)
+	}
+	data, err = os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &spec); err != nil {
+		t.Fatal(err)
+	}
+	if len(spec.Hooks.Prestart) != 1 || len(spec.Hooks.Poststart) != 0 {
+		t.Fatalf("create hooks = %+v", spec.Hooks)
+	}
+}
