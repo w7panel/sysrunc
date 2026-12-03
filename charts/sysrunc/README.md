@@ -5,15 +5,13 @@ installer and admission backend.
 
 ## Publish
 
-Set `ZPK_IDC_PASSWORD`, then run `make full` from the repository root. The
-command validates host and nested renders, packages the `name` and `version`
-from `Chart.yaml`, builds and pushes
-`ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:v<version>`, and attaches
-the Helm package to the `w7panel-sysrunc` application at `zpk.idc.w7.com`.
-The package is written to `dist/charts/`. If `zpk` is absent, Make downloads
-the Linux amd64 CLI to `dist/tools/zpk` from the same release URL used in
-`w7panel-ckm/.cnb.yml`. To publish a new version, update `Chart.yaml` first;
-`VERSION` must match that version.
+Push a matching `v<version>` Git tag to publish the installer image to GHCR
+and attach the chart package to the GitHub Release. The package is written to
+`dist/charts/`. To publish a new version, update `Chart.yaml` first; its
+`version` and `appVersion` must match the Git tag.
+
+`make full` remains available for the separate ZPK and CCR publishing flow.
+It requires `ZPK_IDC_PASSWORD` and publishes the chart to `zpk.idc.w7.com`.
 
 Use the Helm release name `w7panel-sysrunc` in both the outer cluster and
 each CKM inner cluster. The installer DaemonSet is named
@@ -76,10 +74,12 @@ installer tag is empty, the chart defaults it to `v{{ .Chart.AppVersion }}`.
 
 | Value | Default | Description |
 | --- | --- | --- |
-| `installer.image.repository` | `ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc` | Installer image repository. |
+| `installer.image.repository` | `ghcr.io/w7panel/sysrunc` | Installer image repository. |
 | `installer.image.tag` | `""` | Installer image tag; defaults to `v{{ .Chart.AppVersion }}`. |
 
-Images are pulled directly from the public CCR repository by default.
+Images are pulled directly from the public GHCR repository by default. On a
+cluster that cannot reach GHCR, set `installer.image.repository` and
+`installer.image.tag` to an accessible mirror containing the same build.
 
 ### Installer
 

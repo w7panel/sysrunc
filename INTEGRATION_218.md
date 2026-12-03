@@ -2396,3 +2396,39 @@ FS 或 L0 新运行时验收。
   Server 2/2 Ready，FS socket 可用；原特殊目录与 rootfs Pod 均 2/2 Ready，
   PVC 保持 Bound。原 `restartPolicy: Never` nginx Pod 因 K3s 重启变为
   `Unknown`，已按原镜像和两个原 PVC 重建，恢复 1/1 Ready，数据标记保留。
+
+## 2026-12-03 v0.1.7 完整镜像与 Chart 的 218 测试
+
+- GitHub `v0.1.7` Release 的 Chart 包为 `sysrunc-0.1.7.tgz`，公开 GHCR
+  installer 镜像为 `ghcr.io/w7panel/sysrunc:v0.1.7`。专用 CKM
+  `k3k-console-164315/ckm-sysrunc-fresh-1125` 初次升级到 Chart revision
+  58 后，内层节点拉取 GHCR 镜像超过 9 分钟仍停在 `Pulling`，本机 Docker
+  拉取相同镜像层也反复重试。测试改用同一 Git 提交 `d9c5532` 的源码，按完整
+  `deploy/Dockerfile.sysrunc-k3s` 本地构建并推送到可访问的 CCR，测试 tag
+  `it-218-20261203-v017`，digest
+  `sha256:52a3233ea96eb4ae15b5a415b7251744aa63caf12fe3aac0f8fa03f0c77f0c2f`。
+  将镜像导入专用 CKM containerd，Chart revision 60 使用该镜像及
+  `IfNotPresent` 拉取策略。此轮验证的是同源完整镜像及发布的 Chart，
+  **没有证明 218 可直接拉取 GHCR 发布镜像**。
+- installer 与 admission 均 1/1 Running。内层活动 release 为
+  `598da39d06ff0a858135c561e6504ca8d4dba5cc4a379a1ee458c8d5b05cee63`；
+  安装后的 `sysrunc` SHA256 为
+  `bde4979428232cf33793edfefab4900a5714b4a79dee21bdadf31e5eaa846667`，
+  `sysrunc-fs` 为
+  `0bbb6087be7552baa83f45ec9d94f06cecb300c307b87d17b454aeb6d46c2bdd`，
+  与本地构建相同；运行中 FS `/proc/8414/exe` 哈希一致，socket 存在。
+- `default/sysrunc-v017-fs-1203` 首次启动 1/1 Ready、重启 0 次；CRI
+  sandbox 为 `sysrunc/SANDBOX_READY`。容器内网络和 IPC sysctl 分别为
+  `1024`、`1`，`/dev/fuse` 是 `10:229` 字符设备且可打开；`/proc/sys`、
+  `/proc/cpuinfo`、`/proc/meminfo`、`/sys/devices/system/cpu/online` 均
+  由 `sysruncfs` 挂载，`/proc/sys` 最终只读。
+- 独立 `local-path` PVC 的 `default/sysrunc-v017-rootfs-1203` 为 2/2
+  Ready。`/var/lib/kubelet`、`/var/lib/rancher/k3s` 和自定义
+  `/usr/share/nginx/html` 均为 PVC 来源的 `idmapped shared` 挂载；镜像原有
+  nginx 页面存在。在 `/root` 与自定义目录写入标记后删除并重建 Pod，
+  两处标记均保留。首次启动因 rootfs sidecar 元数据等待重试 1 次，随后
+  Ready；本轮临时 Pod 与 PVC 已清理。
+- K3s 升级重启后，原 `restartPolicy: Never` 的
+  `sysrunc-fresh-nginx-1125` 变成 `Unknown`，已按原两个 PVC 重建为
+  1/1 Running。最终专用 CKM Server 2/2 Ready、内层 installer 1/1、
+  admission 1/1；原 rootfs 与特殊目录测试 Pod 均 Running。
