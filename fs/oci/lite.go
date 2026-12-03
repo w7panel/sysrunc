@@ -10,6 +10,7 @@ import (
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
 	"github.com/w7panel/sysrunc/libs/capability"
+	"golang.org/x/sys/unix"
 )
 
 const (
@@ -283,6 +284,9 @@ func addLiteSpecialMounts(spec *specs.Spec, bundle string) error {
 			if !filepath.IsAbs(dest) || dest == "/" || strings.Contains("/"+strings.Trim(dest, "/")+"/", "/../") || strings.Contains("/"+strings.Trim(dest, "/")+"/", "/./") {
 				return fmt.Errorf("invalid special mount path %q", dest)
 			}
+			if err := ensureLiteMountTarget(imageRoot, dest); err != nil {
+				return fmt.Errorf("prepare special mount target %q: %w", dest, err)
+			}
 		}
 		config := liteSpecialConfig{ContainerName: name, VolumeName: entry.VolumeName, LayerPath: entry.Path, ImageRoot: imageRoot, PodUID: spec.Annotations[liteSandboxUID], Paths: paths}
 		encoded, err := json.Marshal(config)
@@ -301,6 +305,35 @@ func addLiteSpecialMounts(spec *specs.Spec, bundle string) error {
 			}
 			spec.Mounts = mounts
 		}
+	}
+	return nil
+}
+
+// Read-only OCI roots cannot receive new directories after the runtime sets
+// them up. Create the special mount targets beforehand without following
+// symlinks in the image, so FS can attach the PVC mounts after create.
+func ensureLiteMountTarget(root, destination string) error {
+	if !filepath.IsAbs(destination) || destination == "/" || filepath.Clean(destination) != destination {
+		return fmt.Errorf("invalid special destination %q", destination)
+	}
+	fd, err := unix.Open(root, unix.O_PATH|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = unix.Close(fd) }()
+	for _, name := range strings.Split(strings.TrimPrefix(destination, "/"), "/") {
+		if name == "" || name == "." || name == ".." {
+			return fmt.Errorf("invalid special destination component %q", name)
+		}
+		if err := unix.Mkdirat(fd, name, 0755); err != nil && err != unix.EEXIST {
+			return err
+		}
+		next, err := unix.Openat(fd, name, unix.O_PATH|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		if err != nil {
+			return err
+		}
+		unix.Close(fd)
+		fd = next
 	}
 	return nil
 }

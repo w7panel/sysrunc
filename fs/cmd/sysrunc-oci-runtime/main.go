@@ -39,6 +39,8 @@ func run(args []string) error {
 		return err
 	}
 	createAt := commandIndex(args, "create")
+	runAt := commandIndex(args, "run")
+	detachedRun := runAt >= 0 && hasDetachFlag(args[runAt+1:])
 	if prepare {
 		prep := os.Getenv("SYSRUNC_OCI_PREP")
 		if prep == "" {
@@ -49,7 +51,7 @@ func run(args []string) error {
 			hook = filepath.Join(filepath.Dir(self), "sysrunc-oci-hook")
 		}
 		prepArgs := []string{"--bundle", bundle, "--hook", hook}
-		if createAt >= 0 {
+		if createAt >= 0 || detachedRun {
 			prepArgs = append(prepArgs, "--poststart-mount=false")
 		}
 		cmd := exec.Command(prep, prepArgs...)
@@ -67,11 +69,23 @@ func run(args []string) error {
 			return createAndMount(runtimePath, args, createAt, spec)
 		}
 	}
+	if detachedRun {
+		spec, err := readBundleSpec(bundle)
+		if err != nil {
+			return err
+		}
+		if oci.Enabled(spec) || oci.SpecialMounts(spec) != "" {
+			return detachedCreateMountStart(runtimePath, args, runAt, spec)
+		}
+	}
 	return syscall.Exec(runtimePath, append([]string{runtimePath}, args...), os.Environ())
 }
 
 func commandIndex(args []string, command string) int {
 	for i, arg := range args {
+		if arg == "run" && command == "run" {
+			return i
+		}
 		if arg == command {
 			return i
 		}
@@ -80,6 +94,39 @@ func commandIndex(args []string, command string) int {
 		}
 	}
 	return -1
+}
+
+func hasDetachFlag(args []string) bool {
+	for _, arg := range args {
+		if arg == "-d" || arg == "--detach" {
+			return true
+		}
+	}
+	return false
+}
+
+func detachedCreateMountStart(runtimePath string, args []string, runAt int, spec *specs.Spec) error {
+	createArgs := append([]string(nil), args...)
+	createArgs[runAt] = "create"
+	filtered := createArgs[:runAt+1]
+	for _, arg := range createArgs[runAt+1:] {
+		if arg != "-d" && arg != "--detach" {
+			filtered = append(filtered, arg)
+		}
+	}
+	if err := createAndMount(runtimePath, filtered, runAt, spec); err != nil {
+		return err
+	}
+	id := filtered[len(filtered)-1]
+	startArgs := append(append([]string(nil), args[:runAt]...), "start", id)
+	cmd := exec.Command(runtimePath, startArgs...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		deleteArgs := append(append([]string(nil), args[:runAt]...), "delete", "--force", id)
+		_ = exec.Command(runtimePath, deleteArgs...).Run()
+		return fmt.Errorf("start OCI container after FS mount: %w", err)
+	}
+	return nil
 }
 
 // OCI create returns while the init process is paused. Mounting here gates a

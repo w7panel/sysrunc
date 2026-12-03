@@ -11,7 +11,8 @@ the OCI spec before the runtime reads it: FUSE device permission, seccomp
 notification, rootfs/PVC preparation, nested security settings, and hooks.
 The hook registers the container with FS in `prestart`. For OCI `create`, the
 wrapper requests FS mounts before returning, so a later `start` sees them.
-For OCI `run`, a `poststart` hook requests the mounts. Both tools share
+For detached OCI `run`, the wrapper executes `create → mount → start`.
+Foreground `run` still uses a `poststart` mount hook. Both tools share
 `fs/oci`; neither imports `runc/`.
 
 FS accepts the standard OCI seccomp listener handoff, including crun's exec
@@ -22,9 +23,10 @@ the private runc deletion callback.
 
 Escalated execution on this host exposes a working `/dev/fuse`. The full
 `sysrunc-fs` daemon ran in a private mount namespace. An OCI bundle with a
-static sleeper and probe ran through the wrapper with each unmodified runtime:
+static probe ran through the wrapper with each unmodified runtime:
 Debian runc 1.1.15+ds1 (`/usr/sbin/runc`) and an extracted Debian crun 1.21
-package. Each probe ran with `exec` inside the container.
+package. The probe reads FUSE files immediately at startup and again through
+`exec` inside the container.
 
 | Runtime | FUSE in container | Virtual file reads | Readonly rootfs |
 | --- | --- | --- | --- |
@@ -38,17 +40,26 @@ unavailable came from an artificial device node and was wrong.
 
 The first real probe exposed a timing bug: mounting from `prestart` attached
 FUSE before the runtime finished rootfs setup, so no FUSE mount appeared in
-the container. Moving the mount RPC to `poststart` made the mounts and three
-file reads work on both runtimes. The wrapper now handles `create` itself:
+the container. The wrapper now handles `create` itself:
 it waits for the upstream runtime's paused init, asks FS to mount, and only
 then returns. A separate `create → start → exec` proof with both runtimes
 found a read-only FUSE `/proc/cpuinfo` mount in the paused init's mountinfo
 **before** `start`, then read the four virtual files successfully after
 `start`. This removes the mount race for the CRI style `create` path.
 
-**A startup race remains for `run`:** OCI `poststart` does not guarantee that
-the application waits for the mount. The tested `run` application slept
-before the probe ran. `run` needs a gated path before production use.
+The automated real FUSE test now covers `create` and detached `run` with both
+upstream runtimes, for ordinary FS containers and containers with nested
+system security settings. Detached `run` gates startup through `create →
+mount → start`; the app reads virtual files immediately and succeeds.
+Foreground `run` still has a `poststart` race and needs a gated implementation.
+
+The same test also uses a real FS handoff for persistent special directories.
+Both runtimes passed rootfs-only and combined FS+rootfs cases with a read-only
+rootfs: FS mounted `/var/lib/docker` from a temporary PVC, the app read an
+image file copied into it, then wrote a file that the host found in the PVC.
+The first version failed because other built-in special mount targets did not
+exist in the read-only image. The FS OCI prep now creates each target before
+the runtime consumes the spec, rejecting image symlinks along the path.
 
 The initial fixture shared the host network namespace while creating a new
 user namespace. In that configuration, `/proc/sys/kernel/*` returned `ENOENT`
@@ -70,13 +81,25 @@ The `fs/oci` tests exercise PVC seeding in a temporary CSI shaped directory,
 repeated preparation, special directory configuration, nested security
 settings, cgroup preparation, and kmsg. Relative OCI `root.path` is resolved
 from the bundle. Rootfs only mode does not register FS or install a seccomp
-listener; it still requests special mounts through FS. These tests do not yet
-prove a real Kubernetes PVC handoff with nested containers.
+listener; it still requests special mounts through FS. The full daemon test
+now proves temporary PVC handoff and special mount I/O with both runtimes; it
+does not prove Kubernetes volume lifecycle or PVC retention across recreation.
 
 Run focused tests from `fs/`:
 
 ```sh
 go test ./oci ./seccomp ./cmd/sysrunc-oci-prep ./cmd/sysrunc-oci-hook ./cmd/sysrunc-oci-runtime -count=1
+```
+
+Run the **full daemon and real FUSE** regression test from `fs/` as root in a
+private mount namespace. It mounts a private tmpfs over `/run/sysrunc` for
+its sockets and requires a working `/dev/fuse`:
+
+```sh
+SYSRUNC_OCI_FUSE_INTEGRATION=1 \
+SYSRUNC_OCI_RUNTIMES='/usr/sbin/runc /path/to/crun' \
+unshare -m --propagation private go test -v ./seccomp \
+  -run '^TestOCIRealFuseIntegration$' -count=1
 ```
 
 Run the opt in listener test in a private mount namespace after stopping the
@@ -91,13 +114,13 @@ unshare -m --propagation private go test -race -v ./seccomp \
 
 ## Work remaining for the final goal
 
-1. Remove the `poststart` race for OCI `run`, then test an application that
-   reads virtual files immediately at startup. The `create` path already
-   gates `start` on FS mounting.
+1. Remove the `poststart` race for foreground OCI `run`. The `create` and
+   detached `run` paths already gate `start` on FS mounting.
 2. Verify virtual sysctl writes and other mount, sysinfo, and read
    interception paths; define behavior for host network namespace sharing.
-3. Validate real rootfs/PVC handoff and persistent special mounts with both
-   runtimes, including nested containers and failure recovery.
+3. Validate Kubernetes PVC lifecycle, retention across container recreation,
+   and failure recovery. The temporary PVC handoff and special mount I/O now
+   pass with both runtimes.
 4. Wire the wrapper into containerd/CRI and the production installer; verify
    Kubernetes lifecycle and creation time behavior without private runc
    callbacks.

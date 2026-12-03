@@ -56,6 +56,12 @@ func TestPrepareLiteSpecSeedsPVCAndHandsSpecialMountsToFS(t *testing.T) {
 	if special.ImageRoot != rootfs || special.PodUID != "pod-uid" || len(special.Paths) < 8 || spec.Annotations[liteNestedContainerAnnotation] != "true" {
 		t.Fatalf("special FS handoff = %+v", special)
 	}
+	for _, path := range special.Paths {
+		info, err := os.Lstat(filepath.Join(rootfs, strings.TrimPrefix(path, "/")))
+		if err != nil || !info.IsDir() {
+			t.Fatalf("special target %q was not prepared in rootfs: %v", path, err)
+		}
+	}
 	for _, mount := range spec.Mounts {
 		if mount.Destination == "/var/lib/kubelet" {
 			t.Fatal("old kubelet mount would shadow persistent layer")
@@ -85,5 +91,15 @@ func TestPrepareLiteSpecSeedsPVCAndHandsSpecialMountsToFS(t *testing.T) {
 	data, err = os.ReadFile(filepath.Join(pvc, "nested", "image.txt"))
 	if err != nil || string(data) != "persistent" {
 		t.Fatalf("repeated preparation overwrote PVC data: %q, %v", data, err)
+	}
+}
+
+func TestEnsureLiteMountTargetRejectsSymlink(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Symlink(t.TempDir(), filepath.Join(root, "var")); err != nil {
+		t.Fatal(err)
+	}
+	if err := ensureLiteMountTarget(root, "/var/lib/docker"); err == nil {
+		t.Fatal("special target followed a symlink in the image")
 	}
 }
