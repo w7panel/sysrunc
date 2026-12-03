@@ -7,13 +7,13 @@ The runtime starts from runc. A single `sysrunc` binary accepts
 Go modules are wired through the root `go.work` file. Use Go 1.25
 or newer and run `make build` to create the four binaries in `dist/bin/generic`.
 
-To publish a GitHub binary release, push a version tag such as `v0.1.5`.
-The release workflow tests the IPC, admission, snapshotter, and FS modules plus
-runtime unit packages, builds the four Linux amd64 binaries,
-and uploads a tarball and `SHA256SUMS` to the GitHub Release. The tag version
-is embedded in the binaries.
-Use the workflow's manual dispatch with a version to verify the build and
-download its artifacts without publishing a Release.
+To publish a release, push a version tag matching the Helm chart version, such as
+`v0.1.7`. The workflow tests the Go modules, builds the complete installer image
+for Linux amd64 from `deploy/Dockerfile.sysrunc-k3s`, and pushes it to
+`ghcr.io/w7panel/sysrunc:<tag>`. It also packages the Helm chart and attaches
+only that chart package to the GitHub Release. The tag version is embedded in
+the binaries. Manual workflow dispatch validates the image build and uploads
+the chart as a workflow artifact without publishing a release or image.
 
 The FS-enabled path is still under migration. Read [MIGRATION_STATUS.md](MIGRATION_STATUS.md)
 before using it for system containers or deploying it to a cluster.

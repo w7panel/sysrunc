@@ -7,12 +7,13 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Version to build (for example, v0.1.6)
+        description: Version to build (for example, v0.1.7)
         required: true
         type: string
 
 permissions:
   contents: write
+  packages: write
 
 jobs:
   release:
@@ -34,9 +35,12 @@ jobs:
         shell: bash
         run: |
           [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
-            echo "Expected a tag like v0.1.5" >&2
+            echo "Expected a tag like v0.1.7" >&2
             exit 1
           }
+          version="${RELEASE_TAG#v}"
+          test "$(sed -n 's/^version: *//p' charts/sysrunc/Chart.yaml)" = "$version"
+          test "$(sed -n 's/^appVersion: *"\{0,1\}\([^" ]*\).*/\1/p' charts/sysrunc/Chart.yaml)" = "$version"
 
       - name: Test
         shell: bash
@@ -47,23 +51,49 @@ jobs:
           (cd fs && go test ./...)
           (cd runc && go test ./libcontainer/specconv ./libcontainer/sysruncfs)
 
-      - name: Build and package Linux amd64 binaries
+      - name: Build Linux amd64 binaries for the installer image
         shell: bash
         run: |
           version="${RELEASE_TAG#v}"
           make build VERSION="$version"
-          mkdir -p dist/release
-          tar -C dist/bin/generic -czf "dist/release/sysrunc-${RELEASE_TAG}-linux-amd64.tar.gz" \
-            sysrunc sysrunc-fs sysrunc-admission sysrunc-snapshotter
-          cd dist/release
-          sha256sum ./*.tar.gz > SHA256SUMS
 
-      - name: Upload manual build artifacts
+      - uses: azure/setup-helm@v4.2.0
+        with:
+          version: v3.17.3
+
+      - name: Validate and package Helm chart
+        run: make package-chart
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        if: github.ref_type == 'tag'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and publish installer image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile.sysrunc-k3s
+          platforms: linux/amd64
+          push: ${{ github.ref_type == 'tag' }}
+          tags: ghcr.io/${{ github.repository }}:${{ env.RELEASE_TAG }}
+          build-args: |
+            sys_arch=amd64
+            sysrunc_version=${{ env.RELEASE_TAG }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Upload manual chart artifact
         if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
-          name: sysrunc-${{ env.RELEASE_TAG }}-linux-amd64
-          path: dist/release/*
+          name: sysrunc-${{ env.RELEASE_TAG }}-chart
+          path: dist/charts/*.tgz
 
       - name: Publish GitHub Release
         if: github.ref_type == 'tag'
@@ -71,9 +101,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" dist/release/* --clobber
-          else
-            gh release create "$RELEASE_TAG" dist/release/* \
-              --title "$RELEASE_TAG" --generate-notes
-          fi
+          gh release create "$RELEASE_TAG" dist/charts/*.tgz \
+            --title "$RELEASE_TAG" --generate-notes
