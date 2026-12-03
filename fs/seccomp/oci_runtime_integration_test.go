@@ -4,23 +4,31 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
+	"github.com/w7panel/sysrunc/fs/process"
+	fsgrpc "github.com/w7panel/sysrunc/ipc/sysruncFsGrpc"
+	pb "github.com/w7panel/sysrunc/ipc/sysruncFsGrpc/protocol"
+	"google.golang.org/grpc"
 )
 
 type integrationContainer struct {
 	execListenerContainer
-	initPID atomic.Uint32
+	initPID    atomic.Uint32
+	registered atomic.Bool
 }
 
-func (c *integrationContainer) InitPid() uint32 { return c.initPID.Load() }
+func (c *integrationContainer) InitPid() uint32               { return c.initPID.Load() }
+func (c *integrationContainer) IsRegistrationCompleted() bool { return c.registered.Load() }
 
 const integrationSleeper = `#include <unistd.h>
 int main(void) { sleep(120); return 0; }
@@ -52,12 +60,64 @@ func TestOCIRuntimeSeccompListenerIntegration(t *testing.T) {
 	if _, err := os.Stat(seccompTracerSockAddr); err == nil {
 		t.Fatal("seccomp listener socket already exists")
 	}
+	if _, err := os.Stat("/run/sysrunc/sysfs.sock"); err == nil {
+		t.Fatal("FS registration socket already exists")
+	}
 	defer os.Remove(seccompTracerSockAddr)
+	defer os.Remove("/run/sysrunc/sysfs.sock")
 	defer os.Remove(filepath.Dir(seccompTracerSockAddr))
 
 	container := &integrationContainer{}
+	var eventsMu sync.Mutex
+	events := make(map[string][]string)
+	record := func(id, event string) {
+		eventsMu.Lock()
+		events[id] = append(events[id], event)
+		eventsMu.Unlock()
+	}
+	callbacks := fsgrpc.CallbacksMap{
+		fsgrpc.ContainerPreRegisterMessage: func(_ interface{}, data *fsgrpc.ContainerData) error {
+			record(data.Id, "pre-register")
+			return nil
+		},
+		fsgrpc.ContainerRegisterMessage: func(_ interface{}, data *fsgrpc.ContainerData) error {
+			container.initPID.Store(uint32(data.InitPid))
+			container.registered.Store(true)
+			record(data.Id, "register")
+			return nil
+		},
+		fsgrpc.ContainerMountMessage: func(_ interface{}, data *fsgrpc.ContainerData) error {
+			record(data.Id, "mount")
+			return nil
+		},
+	}
+	bridge := fsgrpc.NewServer(nil, &callbacks)
+	if bridge == nil {
+		t.Fatal("cannot initialize FS registration server")
+	}
+	listener, err := net.Listen("unix", "/run/sysrunc/sysfs.sock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rpcServer := grpc.NewServer()
+	pb.RegisterSysruncStateChannelServer(rpcServer, bridge)
+	go rpcServer.Serve(listener)
+	defer rpcServer.Stop()
+	defer listener.Close()
+
+	toolsDir := t.TempDir()
+	for _, name := range []string{"sysrunc-oci-runtime", "sysrunc-oci-prep", "sysrunc-oci-hook"} {
+		cmd := exec.Command("go", "build", "-o", filepath.Join(toolsDir, name), "../cmd/"+name)
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("build %s: %v: %s", name, err, output)
+		}
+	}
+	wrapper := filepath.Join(toolsDir, "sysrunc-oci-runtime")
+	prep := filepath.Join(toolsDir, "sysrunc-oci-prep")
+	hook := filepath.Join(toolsDir, "sysrunc-oci-hook")
+
 	css := execListenerCSS{container: container}
-	service := &SyscallMonitorService{css: css, closeSeccompOnContExit: true}
+	service := &SyscallMonitorService{css: css, prs: process.NewProcessService(), closeSeccompOnContExit: true}
 	tracer := newSyscallTracer(service)
 	if tracer == nil {
 		t.Fatal("cannot initialize FS tracer")
@@ -70,6 +130,7 @@ func TestOCIRuntimeSeccompListenerIntegration(t *testing.T) {
 
 	for _, runtime := range runtimes {
 		t.Run(filepath.Base(runtime), func(t *testing.T) {
+			container.registered.Store(false)
 			bundle := t.TempDir()
 			cmd := exec.Command("runc", "spec", "-b", bundle)
 			if output, err := cmd.CombinedOutput(); err != nil {
@@ -102,11 +163,8 @@ func TestOCIRuntimeSeccompListenerIntegration(t *testing.T) {
 			spec.Process.Args = []string{"/sleeper"}
 			spec.Process.Terminal = false
 			spec.Hooks = nil
-			spec.Linux.Seccomp = &specs.LinuxSeccomp{
-				DefaultAction: specs.ActAllow,
-				ListenerPath:  seccompTracerSockAddr,
-				Syscalls:      []specs.LinuxSyscall{{Names: []string{"openat"}, Action: specs.ActNotify}},
-			}
+			spec.Annotations = map[string]string{"sysrunc.io/fs": "true"}
+			spec.Linux.Seccomp = nil
 			data, err = json.Marshal(&spec)
 			if err != nil {
 				t.Fatal(err)
@@ -117,7 +175,8 @@ func TestOCIRuntimeSeccompListenerIntegration(t *testing.T) {
 			root := filepath.Join(bundle, "state")
 			id := fmt.Sprintf("fs-proof-%d", time.Now().UnixNano())
 			command := func(args ...string) *exec.Cmd {
-				cmd := exec.Command(runtime, append([]string{"--root", root}, args...)...)
+				cmd := exec.Command(wrapper, append([]string{"--root", root}, args...)...)
+				cmd.Env = append(os.Environ(), "SYSRUNC_OCI_RUNTIME="+runtime, "SYSRUNC_OCI_PREP="+prep, "SYSRUNC_OCI_HOOK="+hook)
 				return cmd
 			}
 			defer command("delete", "--force", id).Run()
@@ -132,6 +191,12 @@ func TestOCIRuntimeSeccompListenerIntegration(t *testing.T) {
 			if err != nil {
 				output, _ := os.ReadFile(filepath.Join(bundle, "runtime.log"))
 				t.Fatalf("run: %v: %s", err, output)
+			}
+			eventsMu.Lock()
+			gotEvents := append([]string(nil), events[id]...)
+			eventsMu.Unlock()
+			if strings.Join(gotEvents, ",") != "pre-register,register,mount" {
+				t.Fatalf("FS registration events: %v", gotEvents)
 			}
 			stateOutput, err := command("state", id).Output()
 			if err != nil {

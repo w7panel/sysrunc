@@ -71,14 +71,19 @@ by the tracer integration test below.
 
 The earlier temporary listener test was insufficient to prove FS processing.
 `TestOCIRuntimeSeccompListenerIntegration` now generates its own OCI bundle and
-static `/sleeper` and `/probe` executables, then starts the **actual FS
-`syscallTracer`**. Each unmodified runtime sends its init and exec listener
-FDs into FS. `/probe` opens a file under the container rootfs; the test checks
-that FS received a new seccomp notification during exec, responded so the
-program could read the file and print `fs-tracer-openat-ok`, and released both
-listener sessions after container deletion. runc and crun both passed with Go
-race detection enabled. The test is gated because it needs privileged OCI
-runtime execution in a private mount namespace:
+static `/sleeper` and `/probe` executables. It builds the wrapper, prep and hook
+binaries, starts the **actual FS `syscallTracer`** and `ProcessService`, and
+serves the FS registration RPCs with a small callback server. The wrapper
+prepares the bundle, each unmodified runtime invokes the OCI hook, and FS
+records `pre-register → register → mount` before the application runs. The
+mount callback returns success without mounting FUSE. Each runtime sends its
+init and exec listener FDs into FS. `/probe` opens a file under the container
+rootfs; the test checks that FS received a new seccomp notification during
+exec, responded so the program could read the file and print
+`fs-tracer-openat-ok`, and released both listener sessions after container
+deletion. runc and crun both passed with Go race detection enabled. The test
+is gated because it needs privileged OCI runtime execution in a private mount
+namespace:
 
 ```sh
 cd fs
@@ -88,8 +93,9 @@ unshare -m --propagation private go test -race -v ./seccomp \
   -run TestOCIRuntimeSeccompListenerIntegration -count=1
 ```
 
-This test covers the seccomp listener handoff and notification path with a minimal
-container-state substitute. It does not replace a full Sysrunc FS daemon or
+This test covers the wrapper, hook, registration RPC, seccomp handoff, and
+notification path with a minimal container-state substitute. It does not run
+the full Sysrunc FS daemon or
 exercise its FUSE mounts. The host kernel lists FUSE, but opening a temporary
 `10:229` FUSE device node is denied even with escalated execution; `/dev/fuse`
 is absent here. The temporary device node was removed after the probe.
