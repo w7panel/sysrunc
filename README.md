@@ -12,6 +12,8 @@ The release workflow tests the IPC, admission, snapshotter, and FS modules plus
 runtime unit packages, builds the four Linux amd64 binaries,
 and uploads a tarball and `SHA256SUMS` to the GitHub Release. The tag version
 is embedded in the binaries.
+Use the workflow's manual dispatch with a version to verify the build and
+download its artifacts without publishing a Release.
 
 The FS-enabled path is still under migration. Read [MIGRATION_STATUS.md](MIGRATION_STATUS.md)
 before using it for system containers or deploying it to a cluster.

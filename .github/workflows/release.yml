@@ -4,6 +4,12 @@ on:
   push:
     tags:
       - 'v[0-9]*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to build (for example, v0.1.6)
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -11,6 +17,8 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-24.04
+    env:
+      RELEASE_TAG: ${{ inputs.version || github.ref_name }}
     steps:
       - uses: actions/checkout@v4
 
@@ -25,7 +33,7 @@ jobs:
       - name: Validate tag
         shell: bash
         run: |
-          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
             echo "Expected a tag like v0.1.5" >&2
             exit 1
           }
@@ -37,27 +45,35 @@ jobs:
           (cd admission && go test ./...)
           (cd snapshotter && go test ./...)
           (cd fs && go test ./...)
-          (cd runc && go test . ./libcontainer/specconv ./libcontainer/sysruncfs)
+          (cd runc && go test ./libcontainer/specconv ./libcontainer/sysruncfs)
 
       - name: Build and package Linux amd64 binaries
         shell: bash
         run: |
-          version="${GITHUB_REF_NAME#v}"
+          version="${RELEASE_TAG#v}"
           make build VERSION="$version"
           mkdir -p dist/release
-          tar -C dist/bin/generic -czf "dist/release/sysrunc-${GITHUB_REF_NAME}-linux-amd64.tar.gz" \
+          tar -C dist/bin/generic -czf "dist/release/sysrunc-${RELEASE_TAG}-linux-amd64.tar.gz" \
             sysrunc sysrunc-fs sysrunc-admission sysrunc-snapshotter
           cd dist/release
           sha256sum ./*.tar.gz > SHA256SUMS
 
+      - name: Upload manual build artifacts
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: sysrunc-${{ env.RELEASE_TAG }}-linux-amd64
+          path: dist/release/*
+
       - name: Publish GitHub Release
+        if: github.ref_type == 'tag'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" dist/release/* --clobber
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" dist/release/* --clobber
           else
-            gh release create "$GITHUB_REF_NAME" dist/release/* \
-              --title "$GITHUB_REF_NAME" --generate-notes
+            gh release create "$RELEASE_TAG" dist/release/* \
+              --title "$RELEASE_TAG" --generate-notes
           fi
