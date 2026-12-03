@@ -31,7 +31,13 @@ jobs:
           }
 
       - name: Test
-        run: make test
+        shell: bash
+        run: |
+          (cd ipc && go test ./...)
+          (cd admission && go test ./...)
+          (cd snapshotter && go test ./...)
+          (cd fs && go test ./...)
+          (cd runc && go test . ./libcontainer/specconv ./libcontainer/sysruncfs)
 
       - name: Build and package Linux amd64 binaries
         shell: bash

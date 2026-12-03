@@ -8,7 +8,8 @@ Go modules are wired through the root `go.work` file. Use Go 1.25
 or newer and run `make build` to create the four binaries in `dist/bin/generic`.
 
 To publish a GitHub binary release, push a version tag such as `v0.1.5`.
-The release workflow runs `make test`, builds the four Linux amd64 binaries,
+The release workflow tests the IPC, admission, snapshotter, and FS modules plus
+runtime unit packages, builds the four Linux amd64 binaries,
 and uploads a tarball and `SHA256SUMS` to the GitHub Release. The tag version
 is embedded in the binaries.
 

@@ -31,7 +31,7 @@ func restartFixture(t *testing.T) *RestartState {
 	}
 	return &RestartState{Version: 1, BootID: strings.TrimSpace(string(boot)), Clean: true, Containers: []RestartContainer{{
 		ID: "container", SharedState: "exited-original-owner", PID: pid, StartTime: start, Devices: []uint32{21},
-		Ctime: time.Unix(100, 0), Ticker: true, UID: 100000, UIDSize: 65536, GID: 100001, GIDSize: 65536,
+		Ctime: time.Unix(100, 0).UTC(), Ticker: true, UID: 100000, UIDSize: 65536, GID: 100001, GIDSize: 65536,
 		ProcRO: []string{"/proc/sys"}, ProcMask: []string{"/proc/kcore"},
 		Data:   map[string][]byte{"/proc/sys/kernel/hostname": []byte("original")},
 		Mounts: []*domain.MountInfo{{MountID: 42, MountPoint: "/proc/meminfo", MajorMinorVer: "0:21", MpInode: 43}},
