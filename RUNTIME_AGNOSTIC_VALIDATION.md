@@ -76,7 +76,11 @@ binaries, starts the **actual FS `syscallTracer`** and `ProcessService`, and
 serves the FS registration RPCs with a small callback server. The wrapper
 prepares the bundle, each unmodified runtime invokes the OCI hook, and FS
 records `pre-register → register → mount` before the application runs. The
-mount callback returns success without mounting FUSE. Each runtime sends its
+mount callback returns success without mounting FUSE. The generated bundle
+includes an allow rule for FUSE device `c 10:229`, which the original Sysrunc
+runtime adds before creating an FS-enabled container. The integration fixture
+uses a read-only rootfs; the hook sends `mount` followed by `mount-readonly`
+requests in that order. Each runtime sends its
 init and exec listener FDs into FS. `/probe` opens a file under the container
 rootfs; the test checks that FS received a new seccomp notification during
 exec, responded so the program could read the file and print
@@ -122,8 +126,9 @@ must be active before the application is allowed to proceed.
    binary, and set `SYSRUNC_OCI_RUNTIME` for each handler. The launcher is
    tested as a binary but is not yet wired into the production installer.
 2. Test against the real Sysrunc FS daemon with `/dev/fuse` available. This
-   workspace has no `/dev/fuse`, so the fake server did not perform mounts.
-   Verify virtual proc/sys values and intercepted mount, sysinfo and read paths.
+   workspace has no usable `/dev/fuse`, so the callback server did not perform
+   mounts. Verify the FUSE device, read-only mount phase, virtual proc/sys
+   values, and intercepted mount, sysinfo and read paths.
 3. Move the other pre-runtime spec changes out of `runc/`: nested system
    capability/AppArmor/proc rules, devices, cgroup settings, sysctl handoff,
    readonly rootfs handling, and rootfs/PVC preparation. FS can perform

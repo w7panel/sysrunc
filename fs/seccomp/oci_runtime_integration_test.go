@@ -87,7 +87,11 @@ func TestOCIRuntimeSeccompListenerIntegration(t *testing.T) {
 			return nil
 		},
 		fsgrpc.ContainerMountMessage: func(_ interface{}, data *fsgrpc.ContainerData) error {
-			record(data.Id, "mount")
+			if data.RootReadonly {
+				record(data.Id, "mount-readonly")
+			} else {
+				record(data.Id, "mount")
+			}
 			return nil
 		},
 	}
@@ -162,6 +166,7 @@ func TestOCIRuntimeSeccompListenerIntegration(t *testing.T) {
 			}
 			spec.Process.Args = []string{"/sleeper"}
 			spec.Process.Terminal = false
+			spec.Root.Readonly = true
 			spec.Hooks = nil
 			spec.Annotations = map[string]string{"sysrunc.io/fs": "true"}
 			spec.Linux.Seccomp = nil
@@ -195,7 +200,7 @@ func TestOCIRuntimeSeccompListenerIntegration(t *testing.T) {
 			eventsMu.Lock()
 			gotEvents := append([]string(nil), events[id]...)
 			eventsMu.Unlock()
-			if strings.Join(gotEvents, ",") != "pre-register,register,mount" {
+			if strings.Join(gotEvents, ",") != "pre-register,register,mount,mount-readonly" {
 				t.Fatalf("FS registration events: %v", gotEvents)
 			}
 			stateOutput, err := command("state", id).Output()

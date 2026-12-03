@@ -27,6 +27,22 @@ func TestPrepareFSBundle(t *testing.T) {
 	if err := prepare(bundle, hook); err != nil {
 		t.Fatal(err)
 	}
+	// A bundle prepared by an older adapter still needs the FUSE device rule.
+	data, err = os.ReadFile(filepath.Join(bundle, "config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &spec); err != nil {
+		t.Fatal(err)
+	}
+	spec.Linux.Resources.Devices = nil
+	data, err = json.Marshal(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bundle, "config.json"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
 	if err := prepare(bundle, hook); err != nil {
 		t.Fatalf("repeated prepare failed: %v", err)
 	}
@@ -45,5 +61,14 @@ func TestPrepareFSBundle(t *testing.T) {
 	}
 	if len(spec.Linux.Seccomp.Syscalls) == 0 {
 		t.Fatal("seccomp notification rules missing")
+	}
+	var fuseRules int
+	for _, rule := range spec.Linux.Resources.Devices {
+		if rule.Allow && rule.Type == "c" && rule.Major != nil && rule.Minor != nil && *rule.Major == 10 && *rule.Minor == 229 && rule.Access == "rwm" {
+			fuseRules++
+		}
+	}
+	if fuseRules != 1 {
+		t.Fatalf("FUSE device rules = %d, want one", fuseRules)
 	}
 }

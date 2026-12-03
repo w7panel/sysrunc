@@ -44,6 +44,7 @@ func TestHookRegistersAndMountsBeforeOCIProcessStarts(t *testing.T) {
 	spec := specs.Spec{
 		Annotations: map[string]string{"sysrunc.io/fs": "true", "sysrunc.io/ticker": "true"},
 		Hostname:    "nested",
+		Root:        &specs.Root{Readonly: true},
 		Linux: &specs.Linux{
 			UIDMappings:   []specs.LinuxIDMapping{{HostID: 100000, Size: 65536}},
 			GIDMappings:   []specs.LinuxIDMapping{{HostID: 100000, Size: 65536}},
@@ -77,10 +78,10 @@ func TestHookRegistersAndMountsBeforeOCIProcessStarts(t *testing.T) {
 			}
 			return nil
 		},
-		mount: func(id string, pid int) error {
+		mount: func(spec *specs.Spec, id string, pid int) error {
 			calls = append(calls, "mount")
-			if id != "container" || pid != os.Getpid() {
-				t.Fatalf("unexpected mount: id=%q pid=%d", id, pid)
+			if id != "container" || pid != os.Getpid() || spec.Root == nil || !spec.Root.Readonly {
+				t.Fatalf("unexpected mount: id=%q pid=%d spec=%+v", id, pid, spec.Root)
 			}
 			return nil
 		},

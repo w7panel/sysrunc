@@ -23,7 +23,7 @@ func main() {
 type fsOps struct {
 	preRegister func(*specs.Spec, string) error
 	register    func(*specs.Spec, string, int, uint64) error
-	mount       func(string, int) error
+	mount       func(*specs.Spec, string, int) error
 	unregister  func(string) error
 }
 
@@ -74,7 +74,7 @@ func runWithOps(input io.Reader, ops fsOps) error {
 	if err := ops.register(&spec, state.ID, state.Pid, startTime); err != nil {
 		return fmt.Errorf("register OCI container with FS: %w", err)
 	}
-	if err := ops.mount(state.ID, state.Pid); err != nil {
+	if err := ops.mount(&spec, state.ID, state.Pid); err != nil {
 		return fmt.Errorf("mount FS into OCI container: %w", err)
 	}
 	registered = true

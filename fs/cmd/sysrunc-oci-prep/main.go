@@ -42,18 +42,23 @@ func prepare(bundle, hook string) error {
 	if spec.Hooks == nil {
 		spec.Hooks = &specs.Hooks{}
 	}
+	installed := false
 	for _, existing := range spec.Hooks.Prestart {
 		if existing.Path == hook {
 			if spec.Linux != nil && spec.Linux.Seccomp != nil && spec.Linux.Seccomp.ListenerPath == oci.ListenerPath {
-				return nil
+				installed = true
+				break
 			}
 			return fmt.Errorf("OCI hook already installed without FS listener")
 		}
 	}
-	if err := oci.AddSeccompTraps(&spec); err != nil {
-		return err
+	if !installed {
+		if err := oci.AddSeccompTraps(&spec); err != nil {
+			return err
+		}
+		spec.Hooks.Prestart = append(spec.Hooks.Prestart, specs.Hook{Path: hook, Args: []string{hook}})
 	}
-	spec.Hooks.Prestart = append(spec.Hooks.Prestart, specs.Hook{Path: hook, Args: []string{hook}})
+	oci.AllowFuseDevice(&spec)
 	encoded, err := json.MarshalIndent(&spec, "", "  ")
 	if err != nil {
 		return err

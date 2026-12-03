@@ -20,6 +20,28 @@ const (
 
 func Enabled(spec *specs.Spec) bool { return spec.Annotations[FSAnnotation] == "true" }
 
+// AllowFuseDevice permits the device FS attaches after the OCI runtime has
+// already configured the container's device cgroup.
+func AllowFuseDevice(spec *specs.Spec) {
+	if spec.Linux == nil {
+		spec.Linux = &specs.Linux{}
+	}
+	if spec.Linux.Resources == nil {
+		spec.Linux.Resources = &specs.LinuxResources{}
+	}
+	for _, rule := range spec.Linux.Resources.Devices {
+		if rule.Allow && rule.Type == "c" && rule.Major != nil && rule.Minor != nil &&
+			*rule.Major == 10 && *rule.Minor == 229 &&
+			strings.Contains(rule.Access, "r") && strings.Contains(rule.Access, "w") {
+			return
+		}
+	}
+	major, minor := int64(10), int64(229)
+	spec.Linux.Resources.Devices = append(spec.Linux.Resources.Devices, specs.LinuxDeviceCgroup{
+		Allow: true, Type: "c", Major: &major, Minor: &minor, Access: "rwm",
+	})
+}
+
 // AddSeccompTraps keeps OCI allow rules for read operations intact and routes
 // only the syscalls supported by FS through standard seccomp notification.
 func AddSeccompTraps(spec *specs.Spec) error {
@@ -121,8 +143,16 @@ func Register(spec *specs.Spec, id string, pid int, startTime uint64) error {
 	return grpc.SendContainerRegistration(data)
 }
 
-func Mount(id string, pid int) error {
-	return grpc.SendContainerMount(&grpc.ContainerData{Id: id, InitPid: int32(pid), FuseEnabled: true})
+func Mount(spec *specs.Spec, id string, pid int) error {
+	data := &grpc.ContainerData{Id: id, InitPid: int32(pid), FuseEnabled: true}
+	if err := grpc.SendContainerMount(data); err != nil {
+		return err
+	}
+	if spec.Root != nil && spec.Root.Readonly {
+		data.RootReadonly = true
+		return grpc.SendContainerMount(data)
+	}
+	return nil
 }
 
 func Unregister(id string) error {
