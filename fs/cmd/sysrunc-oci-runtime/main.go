@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 
@@ -268,6 +269,14 @@ func createAndMount(runtimePath string, args []string, createAt int, spec *specs
 	}
 	cmd := exec.Command(runtimePath, args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	if err := addPreservedFiles(cmd, args[createAt+1:]); err != nil {
+		return err
+	}
+	defer func() {
+		for _, file := range cmd.ExtraFiles {
+			_ = file.Close()
+		}
+	}()
 	if err := cmd.Run(); err != nil {
 		return err
 	}
@@ -291,6 +300,41 @@ func createAndMount(runtimePath string, args []string, createAt int, spec *specs
 		return fmt.Errorf("mount FS before OCI start: %w", err)
 	}
 	created = false
+	return nil
+}
+
+func addPreservedFiles(cmd *exec.Cmd, args []string) error {
+	count := 0
+	for i, arg := range args {
+		value := ""
+		switch {
+		case arg == "--preserve-fds":
+			if i+1 >= len(args) {
+				return fmt.Errorf("missing --preserve-fds value")
+			}
+			value = args[i+1]
+		case strings.HasPrefix(arg, "--preserve-fds="):
+			value = strings.TrimPrefix(arg, "--preserve-fds=")
+		default:
+			continue
+		}
+		n, err := strconv.Atoi(value)
+		if err != nil || n < 0 || n > 1024 {
+			return fmt.Errorf("invalid --preserve-fds value %q", value)
+		}
+		count = n
+	}
+	for fd := 3; fd < 3+count; fd++ {
+		dup, err := unix.Dup(fd)
+		if err != nil {
+			for _, file := range cmd.ExtraFiles {
+				_ = file.Close()
+			}
+			cmd.ExtraFiles = nil
+			return fmt.Errorf("preserve inherited fd %d: %w", fd, err)
+		}
+		cmd.ExtraFiles = append(cmd.ExtraFiles, os.NewFile(uintptr(dup), fmt.Sprintf("preserved-fd-%d", fd)))
+	}
 	return nil
 }
 

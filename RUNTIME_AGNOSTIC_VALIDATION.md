@@ -73,8 +73,10 @@ with status 10 before the FUSE mount appeared. The gated foreground path now
 passes with runc and crun. The test checks immediate FUSE reads, status 42
 propagation, `--keep` retention, and default deletion after exit. The wrapper
 rejects `--no-subreaper` in foreground FS mode because it must reap init to
-return its exit status. Console terminal, extra inherited file descriptors,
-and signal forwarding have not been exercised by this regression.
+return its exit status. A subsequent real FUSE probe verified SIGTERM
+forwarding with exit status 143 and cleanup, and `--preserve-fds=1` delivering
+an inherited descriptor into init, under both runtimes and security modes.
+Console terminal behavior remains untested.
 
 The same test also uses a real FS handoff for persistent special directories.
 Both runtimes passed rootfs-only and combined FS+rootfs cases with a read-only
@@ -178,9 +180,9 @@ unshare -m --propagation private go test -race -v ./seccomp \
    containerd/CRI handler and real FUSE pass with both runtimes, but the Helm
    installation, Pod lifecycle, runtime switching, and recovery have not been
    validated on a live Kubernetes node.
-4. Exercise foreground terminal, inherited descriptor, and signal behavior
-   with both runtimes. Foreground `--no-subreaper` currently returns a clear
-   error for FS containers.
+4. Exercise foreground console terminal behavior with both runtimes.
+   Foreground `--no-subreaper` currently returns a clear error for FS
+   containers.
 5. Recheck full daemon recovery and pidfd cleanup during real FUSE workloads.
 
 The experiment proves that the common OCI adapter can register and mount

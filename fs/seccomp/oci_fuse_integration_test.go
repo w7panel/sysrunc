@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -23,9 +24,11 @@ import (
 const ociFuseProbe = `#define _GNU_SOURCE
 #include <stdio.h>
 #include <string.h>
+#include <signal.h>
 #include <sys/statfs.h>
 #include <unistd.h>
 #define FUSE_MAGIC 0x65735546
+static void on_term(int signal_number) { _exit(128 + signal_number); }
 static int check(const char *path) {
     struct statfs st;
     if (statfs(path, &st) || st.f_type != FUSE_MAGIC) return 1;
@@ -61,12 +64,21 @@ int main(int argc, char **argv) {
         puts("real-fuse-exec-ok");
         return 0;
     }
+    if (argc > 1 && strcmp(argv[1], "foreground-fd") == 0) {
+        char marker[16] = {0};
+        if (read(3, marker, sizeof(marker)) != 15 || strcmp(marker, "inherited-fd-ok")) return 16;
+    }
+    if (argc > 1 && strcmp(argv[1], "foreground-signal") == 0) signal(SIGTERM, on_term);
     f = fopen("/proof-output/result", "w");
     if (!f) return 13;
     fputs("real-fuse-start-ok\n", f);
     fclose(f);
-    if (argc > 1 && strcmp(argv[1], "foreground") == 0) return 0;
+    if (argc > 1 && (strcmp(argv[1], "foreground") == 0 ||
+                     strcmp(argv[1], "foreground-fd") == 0)) return 0;
     if (argc > 1 && strcmp(argv[1], "foreground-exit") == 0) return 42;
+    if (argc > 1 && strcmp(argv[1], "foreground-signal") == 0) {
+        for (;;) pause();
+    }
     sleep(60);
     return 0;
 }
@@ -234,7 +246,7 @@ func TestOCIRealFuseIntegration(t *testing.T) {
 		t.Run(filepath.Base(runtimePath), func(t *testing.T) {
 			for _, security := range []string{"standard", "nested-system"} {
 				t.Run(security, func(t *testing.T) {
-					for _, mode := range []string{"create", "run-detached", "run-foreground", "run-foreground-exit", "run-foreground-cleanup"} {
+					for _, mode := range []string{"create", "run-detached", "run-foreground", "run-foreground-exit", "run-foreground-cleanup", "run-foreground-signal", "run-foreground-fd"} {
 						t.Run(mode, func(t *testing.T) {
 							testOCIRealFuseRuntime(t, binDir, probe, runtimeEnv, security, mode)
 						})
@@ -584,6 +596,10 @@ func testOCIRealFuseRuntime(t *testing.T, binDir, probe, runtimeEnv, security, m
 		spec.Process.Args = append(spec.Process.Args, "foreground")
 		if mode == "run-foreground-exit" {
 			spec.Process.Args[1] = "foreground-exit"
+		} else if mode == "run-foreground-signal" {
+			spec.Process.Args[1] = "foreground-signal"
+		} else if mode == "run-foreground-fd" {
+			spec.Process.Args[1] = "foreground-fd"
 		}
 	}
 	spec.Process.Terminal = false
@@ -618,6 +634,7 @@ func testOCIRealFuseRuntime(t *testing.T, binDir, probe, runtimeEnv, security, m
 		cmd.Env = append(os.Environ(), runtimeEnv)
 		return cmd
 	}
+	var preservedFile *os.File
 	runLogged := func(args ...string) error {
 		logPath := filepath.Join(bundle, args[0]+".log")
 		log, err := os.Create(logPath)
@@ -629,6 +646,9 @@ func testOCIRealFuseRuntime(t *testing.T, binDir, probe, runtimeEnv, security, m
 		cmd := exec.CommandContext(ctx, filepath.Join(binDir, "sysrunc-oci-runtime"), append([]string{"--root", root}, args...)...)
 		cmd.Env = append(os.Environ(), runtimeEnv)
 		cmd.Stdout, cmd.Stderr = log, log
+		if preservedFile != nil {
+			cmd.ExtraFiles = []*os.File{preservedFile}
+		}
 		err = cmd.Run()
 		_ = log.Close()
 		if err != nil {
@@ -643,9 +663,55 @@ func testOCIRealFuseRuntime(t *testing.T, binDir, probe, runtimeEnv, security, m
 		createArgs = []string{"run", "-d", "-b", bundle, id}
 	} else if strings.HasPrefix(mode, "run-foreground") {
 		createArgs = []string{"run", "--keep", "-b", bundle, id}
-		if mode == "run-foreground-cleanup" {
+		if mode == "run-foreground-cleanup" || mode == "run-foreground-signal" {
 			createArgs = []string{"run", "-b", bundle, id}
+		} else if mode == "run-foreground-fd" {
+			createArgs = []string{"run", "--keep", "--preserve-fds=1", "-b", bundle, id}
 		}
+	}
+	if mode == "run-foreground-fd" {
+		preservedFile, err = os.CreateTemp(bundle, "preserved-fd-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer preservedFile.Close()
+		if _, err := preservedFile.WriteString("inherited-fd-ok"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := preservedFile.Seek(0, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if mode == "run-foreground-signal" {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, filepath.Join(binDir, "sysrunc-oci-runtime"), append([]string{"--root", root}, createArgs...)...)
+		cmd.Env = append(os.Environ(), runtimeEnv)
+		logPath := filepath.Join(bundle, "run.log")
+		log, err := os.Create(logPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer log.Close()
+		cmd.Stdout, cmd.Stderr = log, log
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		waitUntil(t, 5*time.Second, func() bool {
+			data, err := os.ReadFile(filepath.Join(outputDir, "result"))
+			return err == nil && string(data) == "real-fuse-start-ok\n"
+		}, func() string { return "foreground signal probe did not start" })
+		if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+			t.Fatal(err)
+		}
+		if err := cmd.Wait(); err == nil || !strings.Contains(err.Error(), "exit status 143") {
+			output, _ := os.ReadFile(logPath)
+			t.Fatalf("foreground signal exit: %v, log: %s", err, output)
+		}
+		if _, err := command("state", id).Output(); err == nil {
+			t.Fatal("signaled foreground container was not deleted")
+		}
+		return
 	}
 	err = runLogged(createArgs...)
 	if mode == "run-foreground-exit" {
