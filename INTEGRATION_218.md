@@ -1,5 +1,44 @@
 # 218 集群集成测试（2026-11-23）
 
+## 2026-12-04 发布镜像与外层、内层复测
+
+- 外层 Helm `default/w7panel-sysrunc` revision 28、内层专用 CKM
+  `ckm-sysrunc-fresh-1125` 的同名 release revision 75 均为 `deployed`，镜像
+  `ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:it-218-20261204-idmap-3`，
+  registry digest `sha256:93e310d60b1abe6a2dd192c9b3c8a388f6b6451d9b58d748a0957c3c6e715ac2`。
+  内层安装器镜像与 release 目录中的 `sysrunc`、`sysrunc-fs` 哈希一致，分别为
+  `aaa90507d4146a4a905df15f854c2c6b672287eba9c32274605b625ddaf53cc4`、
+  `de09ced7905a23058f49e188380cb31c9be5c36f96b3b196b5ef0073afec7ef1`。
+- 外层旧版 `0.1.3` 下 Rocky 10 镜像的 `/sys/fs/cgroup` 被 CRI 匿名 ext4
+  卷遮蔽。新版代码原有修复 `1caca76`；本轮发布先后发现 FS 模式创建
+  `/dev/fuse` 和 FUSE `/proc/sys` 写入返回 `EOVERFLOW`。让 OCI 预置 FUSE
+  设备，并让 FS 助手持有进入容器前打开的内核 procfs 目录 fd 后，外层
+  `oowy-rockylinux-fidlvfwa` 达到 2/2 Running；PID 1 为 systemd，
+  `/sys/fs/cgroup` 为 cgroup2，`basic.target`、`multi-user.target` 均 active。
+- 内层升级引发 CKM Server 重启时，持久 `/var/lib/kubelet` 中已有子挂载，
+  递归 idmap 返回 `EINVAL`。对该情况只 idmap 目录自身并保留子挂载映射后，
+  专用 CKM 与另外两个 CKM Server 均恢复 2/2 Running。此次升级时的
+  API 中断留下 pending revision 72；回滚恢复 Helm 状态后，revision 75
+  使用已发布镜像完成升级。专用 CKM 的新 L2 `sysrunc-publish-probe-1204`
+  一次启动，CRI sandbox 为 `SANDBOX_READY`，`runtimeHandler=sysrunc`。
+- 1016392、1016391：专用 CKM 外层 `k3s-server` 的 `/sys`、`/dev/fuse`、
+  `/etc/hosts`、`/sys/fs/cgroup` 各只有一层；`/sys` 是标准只读 sysfs，
+  `/sys/fs/cgroup` 是 cgroup2。内层 FS Pod `sysrunc-fs-publish-1204` 为
+  1/1 Running，`/dev/fuse` 和 `/proc/cpuinfo` 各一层。
+- 1016386：内层 Deployment `sysrunc-disk-publish-1204` 自动生成并绑定
+  `disk-nbjmb829kz`（1Gi、`local-path`），注入 rootfs 条目和 sidecar；
+  Pod 2/2 Running，`/var/lib/kubelet` 是 idmapped shared 挂载。写入
+  `/root/sysrunc-publish-marker` 后删除并重建 Pod，新 Pod 仍读到
+  `publish-218-20261204`。此环境的 `local-path` 不支持在线扩容，实际扩容
+  未验证；原生 PVC 更新及拒绝缩容由单元测试覆盖。子需求 1016387 未实施。
+- 1016390：只删除内层 installer Pod，DaemonSet 自动重建。专用 CKM Server
+  UID 与 restartCount 保持不变；FS Pod、系统盘 Pod 的 UID、containerID、
+  restartCount 均未变化。重启后新建 FS Pod
+  `sysrunc-after-installer-publish-1204` 一次启动为 1/1 Running，OCI
+  `net.ipv4.ip_unprivileged_port_start=1024` 在容器内读回 1024。
+- 本轮 `runc` 和 `fs` 的 `go test ./...` 通过。上述测试 Pod 与系统盘 PVC
+  暂留专用 CKM，供复核持久数据。
+
 ## 2026-12-04 TAPD 1016386、1016390、1016391、1016392 续测
 
 - 测试范围：`k3k-console-164315/ckm-sysrunc-fresh-1125` 的 L1；未实施

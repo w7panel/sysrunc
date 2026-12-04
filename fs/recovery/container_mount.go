@@ -33,6 +33,7 @@ type containerMountPlan struct {
 	SpecialStartFD int
 	Readonly       bool
 	Sysctl         map[string]string
+	KernelSysctlFD int
 	NetNSFD        int
 	IPCNSFD        int
 	UTSNSFD        int
@@ -150,6 +151,17 @@ func MountContainerResources(ctx context.Context, mountpoint, id string, pid int
 		}
 	}
 	if len(sysctl) != 0 {
+		kernelSysctl, err := openFile("/proc/sys", unix.O_PATH|unix.O_DIRECTORY)
+		if err != nil {
+			return fmt.Errorf("open kernel sysctl directory: %w", err)
+		}
+		var statfs unix.Statfs_t
+		if err := unix.Fstatfs(int(kernelSysctl.Fd()), &statfs); err != nil || statfs.Type != unix.PROC_SUPER_MAGIC {
+			_ = kernelSysctl.Close()
+			return fmt.Errorf("kernel sysctl directory is not procfs: %v", err)
+		}
+		plan.KernelSysctlFD = 3 + len(files)
+		files = append(files, kernelSysctl)
 		for _, item := range []struct {
 			name string
 			fd   *int
@@ -266,7 +278,7 @@ func RunContainerMountHelper() error {
 		}
 	}
 	if len(plan.Sysctl) != 0 {
-		if err := applyContainerSysctls(4, plan); err != nil {
+		if err := applyContainerSysctls(plan); err != nil {
 			return err
 		}
 	}
@@ -296,7 +308,10 @@ func ensureContainerDirectory(rootfd int, path string) (int, error) {
 	return fd, nil
 }
 
-func applyContainerSysctls(rootfd int, plan containerMountPlan) error {
+func applyContainerSysctls(plan containerMountPlan) error {
+	if plan.KernelSysctlFD < 3 {
+		return fmt.Errorf("missing kernel sysctl directory")
+	}
 	for _, ns := range []struct {
 		fd   int
 		kind int
@@ -309,13 +324,16 @@ func applyContainerSysctls(rootfd int, plan containerMountPlan) error {
 		}
 	}
 	for key, value := range plan.Sysctl {
-		path := "proc/sys/" + strings.ReplaceAll(key, ".", "/")
-		if key == "" || strings.ContainsRune(key, 0) || filepath.Clean(path) != path {
+		path := strings.ReplaceAll(key, ".", "/")
+		if key == "" || strings.ContainsRune(key, 0) || filepath.Clean(path) != path || filepath.IsAbs(path) || path == "." {
 			return fmt.Errorf("invalid sysctl key %q", key)
 		}
-		fd, err := unix.Openat2(rootfd, path, &unix.OpenHow{
+		// The parent opened procfs before this helper joined the container's
+		// mount namespace. Resolve through that fd to bypass its FUSE view,
+		// while the current net, IPC, and UTS namespaces select the values.
+		fd, err := unix.Openat2(plan.KernelSysctlFD, path, &unix.OpenHow{
 			Flags:   unix.O_WRONLY | unix.O_CLOEXEC,
-			Resolve: unix.RESOLVE_IN_ROOT | unix.RESOLVE_NO_MAGICLINKS,
+			Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_MAGICLINKS,
 		})
 		if err != nil {
 			return fmt.Errorf("open sysctl %q: %w", key, err)

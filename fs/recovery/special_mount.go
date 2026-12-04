@@ -148,6 +148,13 @@ func prepareSpecialMounts(id string, pid int, raw string) ([]specialMount, error
 		}
 		if idmapped {
 			e = unix.MountSetattr(fd, "", unix.AT_EMPTY_PATH|unix.AT_RECURSIVE, &unix.MountAttr{Attr_set: unix.MOUNT_ATTR_IDMAP, Userns_fd: uint64(userNS)})
+			if errors.Is(e, unix.EINVAL) {
+				// A restarted system container can leave submounts under a
+				// persistent special directory. Some of those mounts cannot be
+				// idmapped again. The directory's own mount still needs the
+				// container mapping; retain each submount's existing mapping.
+				e = unix.MountSetattr(fd, "", unix.AT_EMPTY_PATH, &unix.MountAttr{Attr_set: unix.MOUNT_ATTR_IDMAP, Userns_fd: uint64(userNS)})
+			}
 			if e != nil {
 				unix.Close(fd)
 				err = fmt.Errorf("idmap special path %q: %w", path, e)

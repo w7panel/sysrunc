@@ -15,8 +15,8 @@ const (
 	fuseDeviceMinor = int64(229)
 )
 
-// ensureFuseDevice keeps the rootfs-only container path working when FS is
-// disabled. FS-enabled containers receive the device at FS's pre-mount stage.
+// ensureFuseDevice adds the FUSE device before container setup. The FS mount
+// helper preserves this OCI device when it installs the virtual mounts.
 func ensureFuseDevice(spec *specs.Spec, source string) error {
 	if spec.Linux == nil {
 		spec.Linux = &specs.Linux{}
