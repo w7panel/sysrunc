@@ -5,7 +5,7 @@ description: Validate Sysrunc FS with an unchanged OCI runtime on L0 or nested L
 
 # Sysrunc runtime validation
 
-Validate the runtime that actually handled a workload, its FS behavior, and the workload's own behavior. Treat **L0/L1** as locations and **systemd/Docker** as workload types: run only the combinations relevant to the request, and report each combination separately. L0 is the host Kubernetes cluster; L1 is K3s inside a named L0 CKM Server Pod. An L1 application Pod is an L2 workload in the older skill's terminology.
+Validate the runtime that actually handled a workload, its FS behavior, and the workload's own behavior. Treat **L0/L1** as locations and **systemd/Docker** as workload types: run only the combinations relevant to the request, and report each combination separately. In the CKM topology, the L0 target is the explicitly named CKM Server Pod on the host Kubernetes cluster; L1 is K3s inside that CKM. An L1 application Pod is an L2 workload in the older skill's terminology. A sibling Pod on the host cluster is an auxiliary comparison, not proof for the L0 CKM target.
 
 This skill covers the FS-owned OCI adapter experiment. `charts/sysrunc/values.yaml` selects an absolute upstream binary with `ociAdapter.upstreamRuntimePath`; an empty value selects the bundled Sysrunc runtime. The wrapper, preparation tool, and hook live under `fs/cmd/sysrunc-oci-*`. Do not count a RuntimeClass name, a Ready Pod, or an FS socket alone as proof that an unchanged runc or crun was used.
 

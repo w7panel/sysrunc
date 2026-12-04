@@ -3,25 +3,59 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
 	"github.com/w7panel/sysrunc/fs/oci"
+	pb "github.com/w7panel/sysrunc/ipc/sysruncFsGrpc/protocol"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
 )
 
 func main() {
 	bundle := flag.String("bundle", "", "OCI bundle directory")
 	hook := flag.String("hook", "", "absolute path to sysrunc-oci-hook")
 	poststartMount := flag.Bool("poststart-mount", true, "install the fallback OCI poststart mount hook")
+	checkFS := flag.Bool("check-fs", false, "check that sysrunc-fs serves its state channel")
 	flag.Parse()
+	if *checkFS {
+		if err := checkFSService("/run/sysrunc/sysfs.sock"); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if err := prepareWithMountMode(*bundle, *hook, *poststartMount); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+}
+
+// ContainerMount rejects this empty request before touching any container.
+// InvalidArgument proves the state service is registered; an empty gRPC server
+// also accepts connections, but responds with Unimplemented instead.
+func checkFSService(socket string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	conn, err := grpc.DialContext(ctx, "unix://"+socket,
+		grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithBlock())
+	if err != nil {
+		return fmt.Errorf("connect to sysrunc-fs state channel: %w", err)
+	}
+	defer conn.Close()
+	_, err = pb.NewSysruncStateChannelClient(conn).ContainerMount(ctx, &pb.ContainerData{})
+	if status.Code(err) != codes.InvalidArgument {
+		return fmt.Errorf("sysrunc-fs state channel unavailable: %v", err)
+	}
+	return nil
 }
 
 func prepare(bundle, hook string) error {

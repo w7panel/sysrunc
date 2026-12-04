@@ -1,13 +1,59 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
+	pb "github.com/w7panel/sysrunc/ipc/sysruncFsGrpc/protocol"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
+
+type checkFSStateServer struct {
+	pb.UnimplementedSysruncStateChannelServer
+}
+
+func (checkFSStateServer) ContainerMount(context.Context, *pb.ContainerData) (*pb.Response, error) {
+	return nil, status.Error(codes.InvalidArgument, "invalid container mount identity")
+}
+
+func TestCheckFSService(t *testing.T) {
+	for _, tc := range []struct {
+		name, wantError string
+		register        bool
+	}{
+		{name: "registered", register: true},
+		{name: "empty server", wantError: "unknown service"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			socket := filepath.Join(t.TempDir(), "sysfs.sock")
+			listener, err := net.Listen("unix", socket)
+			if err != nil {
+				t.Fatal(err)
+			}
+			server := grpc.NewServer()
+			if tc.register {
+				pb.RegisterSysruncStateChannelServer(server, checkFSStateServer{})
+			}
+			go server.Serve(listener)
+			defer server.Stop()
+			err = checkFSService(socket)
+			if tc.wantError == "" && err != nil {
+				t.Fatal(err)
+			}
+			if tc.wantError != "" && (err == nil || !strings.Contains(err.Error(), tc.wantError)) {
+				t.Fatalf("error = %v, want %q", err, tc.wantError)
+			}
+		})
+	}
+}
 
 func TestPrepareFSBundle(t *testing.T) {
 	bundle := t.TempDir()

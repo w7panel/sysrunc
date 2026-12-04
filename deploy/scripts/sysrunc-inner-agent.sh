@@ -91,8 +91,9 @@ status() {
     # response still proves the RPC worked; transport errors must fail.
     reply=$(/bin/ctr --address /run/sysrunc/sysrunc-snapshotter.sock --timeout 3s snapshots ls 2>&1) ||
       printf "%s\n" "$reply" | grep -Fxq "ctr: bucket does not exist: not found"
+    "$1" --check-fs
     /bin/crictl --runtime-endpoint unix:///run/k3s/containerd/containerd.sock info | grep -Fq "sysrunc"
-  ' >/dev/null 2>&1
+  ' sh "$node_bin_dir/sysrunc-oci-prep" >/dev/null 2>&1
 }
 
 stage_payload() {
@@ -213,7 +214,7 @@ install_once() {
   if [ "$before" != "$after" ] || { [ ! -f "$pending" ] && ! active_has_lite; }; then
     request_restart
   else
-    log "desired template installed; waiting for K3s and snapshotter"
+    log "desired template installed; waiting for K3s, FS state channel, and snapshotter"
   fi
 }
 
