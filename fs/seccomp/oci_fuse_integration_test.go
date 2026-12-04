@@ -111,6 +111,25 @@ int main(int argc, char **argv) {
 }
 `
 
+const ociContainerdProbe = `#include <stdio.h>
+#include <sys/statfs.h>
+int main(void) {
+    struct statfs st;
+    if (statfs("/proc/cpuinfo", &st) || st.f_type != 0x65735546) return 10;
+    FILE *f = fopen("/proc/cpuinfo", "r");
+    if (!f) return 11;
+    char data[64];
+    size_t n = fread(data, 1, sizeof(data), f);
+    fclose(f);
+    if (!n) return 12;
+    f = fopen("/proof-output/result", "w");
+    if (!f) return 13;
+    fputs("containerd-real-fuse-ok\n", f);
+    fclose(f);
+    return 0;
+}
+`
+
 func TestOCIRealFuseIntegration(t *testing.T) {
 	if os.Getenv("SYSRUNC_OCI_FUSE_INTEGRATION") != "1" {
 		t.Skip("set SYSRUNC_OCI_FUSE_INTEGRATION=1 in a private mount namespace")
@@ -126,8 +145,12 @@ func TestOCIRealFuseIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if selfNS == initNS {
-		t.Fatal("run this test under unshare -m --propagation private")
+	// With --mount-proc in a private PID namespace, /proc/1 is the test
+	// namespace's init and has the same mount namespace as this process.
+	// Require an explicit marker for that invocation; otherwise compare with
+	// the host init as before.
+	if selfNS == initNS && os.Getenv("SYSRUNC_OCI_PRIVATE_MOUNT_NS") != "1" {
+		t.Fatal("run this test under unshare -m --propagation private; set SYSRUNC_OCI_PRIVATE_MOUNT_NS=1 with unshare -m -p -f --mount-proc")
 	}
 	if f, err := os.OpenFile("/dev/fuse", os.O_RDWR, 0); err != nil {
 		t.Fatalf("real /dev/fuse required: %v", err)
@@ -224,6 +247,101 @@ func TestOCIRealFuseIntegration(t *testing.T) {
 				t.Run(name, func(t *testing.T) {
 					testOCIRealSpecialRuntime(t, binDir, specialProbe, runtimeEnv, fuseEnabled)
 				})
+			}
+		})
+	}
+	t.Run("containerd-shim", func(t *testing.T) {
+		testOCIRealFuseContainerd(t, binDir)
+	})
+	t.Run("containerd-CRI", func(t *testing.T) {
+		crictl := os.Getenv("SYSRUNC_OCI_CRICTL")
+		if crictl == "" {
+			t.Skip("set SYSRUNC_OCI_CRICTL to test the real containerd CRI handler")
+		}
+		if _, err := os.Stat(crictl); err != nil {
+			t.Fatalf("CRI client %s: %v", crictl, err)
+		}
+		work := t.TempDir()
+		script := filepath.Join("testdata", "oci_cri_real_fuse.sh")
+		cmd := exec.Command("sh", script, work, binDir, crictl)
+		cmd.Env = append(os.Environ(), "SYSRUNC_OCI_RUNTIME=")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			logs, _ := os.ReadFile(filepath.Join(work, "containerd.log"))
+			t.Fatalf("real containerd CRI: %v: %s\ncontainerd log:\n%s", err, out, logs)
+		} else {
+			t.Logf("%s", out)
+		}
+	})
+}
+
+func testOCIRealFuseContainerd(t *testing.T, binDir string) {
+	for _, name := range []string{"containerd", "ctr", "containerd-shim-runc-v2"} {
+		if _, err := exec.LookPath(name); err != nil {
+			t.Fatalf("real containerd shim test requires %s: %v", name, err)
+		}
+	}
+	probe := filepath.Join(binDir, "containerd-probe")
+	compile := exec.Command("cc", "-static", "-O2", "-x", "c", "-o", probe, "-")
+	compile.Stdin = strings.NewReader(ociContainerdProbe)
+	if out, err := compile.CombinedOutput(); err != nil {
+		t.Fatalf("compile containerd probe: %v: %s", err, out)
+	}
+	work := t.TempDir()
+	address := filepath.Join(work, "containerd.sock")
+	logPath := filepath.Join(work, "containerd.log")
+	log, err := os.Create(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("containerd", "--address", address, "--root", filepath.Join(work, "root"), "--state", filepath.Join(work, "state"))
+	cmd.Stdout, cmd.Stderr = log, log
+	if err := cmd.Start(); err != nil {
+		log.Close()
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = cmd.Process.Signal(unix.SIGTERM)
+		_ = cmd.Wait()
+		_ = log.Close()
+	})
+	waitUntil(t, 10*time.Second, func() bool {
+		return exec.Command("ctr", "--address", address, "version").Run() == nil
+	}, func() string {
+		data, _ := os.ReadFile(logPath)
+		return string(data)
+	})
+	rootfs := filepath.Join(work, "rootfs")
+	for _, dir := range []string{"bin", "proc", "sys", "dev", "proof-output"} {
+		if err := os.MkdirAll(filepath.Join(rootfs, dir), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	program, err := os.ReadFile(probe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(rootfs, "bin/probe"), program, 0755); err != nil {
+		t.Fatal(err)
+	}
+	for i, runtimePath := range strings.Fields(os.Getenv("SYSRUNC_OCI_RUNTIMES")) {
+		t.Run(filepath.Base(runtimePath), func(t *testing.T) {
+			if err := os.WriteFile(filepath.Join(binDir, "sysrunc-oci-runtime.runtime"), []byte(runtimePath+"\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			outputDir := t.TempDir()
+			id := fmt.Sprintf("containerd-proof-%d-%d", i, time.Now().UnixNano())
+			args := []string{"--address", address, "run", "--rm", "--rootfs", "--runc-binary", filepath.Join(binDir, "sysrunc-oci-runtime"),
+				"--annotation", "sysrunc.io/fs=true", "--mount", "type=bind,src=" + outputDir + ",dst=/proof-output,options=rbind:rw",
+				rootfs, id, "/bin/probe"}
+			run := exec.Command("ctr", args...)
+			run.Env = append(os.Environ(), "SYSRUNC_OCI_RUNTIME=")
+			if out, err := run.CombinedOutput(); err != nil {
+				logData, _ := os.ReadFile(logPath)
+				t.Fatalf("containerd shim run: %v: %s\ncontainerd log:\n%s", err, out, logData)
+			}
+			data, err := os.ReadFile(filepath.Join(outputDir, "result"))
+			if err != nil || string(data) != "containerd-real-fuse-ok\n" {
+				t.Fatalf("containerd shim missed real FUSE: data=%q err=%v", data, err)
 			}
 		})
 	}

@@ -26,8 +26,9 @@ packages them. The Helm value `ociAdapter.upstreamRuntimePath` selects an
 absolute upstream runtime path on each node. The host and nested installers
 then stage the adapters, write the adjacent `.runtime` selection file, and
 configure their CRI handler's `BinaryName` to use the wrapper. An empty value
-keeps the bundled Sysrunc runtime. This installation path has script and Helm
-rendering tests, but has not yet run against a real Kubernetes CRI handler.
+keeps the bundled Sysrunc runtime. An isolated containerd 1.7 CRI handler
+passes with both upstream runtimes; the host and nested installer paths have
+script and Helm rendering tests, but have not run on Kubernetes nodes.
 
 The real FUSE regression selects runc through `SYSRUNC_OCI_RUNTIME` and crun
 through the wrapper's adjacent `.runtime` file. Both selection methods pass
@@ -112,8 +113,20 @@ runtime, invalid paths before stopping the existing service, and same-version
 artifact replacement. The nested installer test covers release selection and
 repair of a missing `.runtime` file. Both Helm installation modes render the
 configured path. `go test -race ./...` in `fs/` and the real FUSE regression
-with upstream runc and crun passed after these installer changes. These tests
-do not exercise a live CRI handler or Kubernetes Pod.
+with upstream runc and crun passed after these installer changes.
+
+The real FUSE regression now also starts an isolated containerd 1.7 CRI
+service, imports a locally built static image, and configures the `sysrunc`
+handler's `BinaryName` to the FS-owned adapter. Through `crictl`, it creates
+a Pod sandbox and application container with each upstream runtime, starts the
+application, and requires its immediate `/proc/cpuinfo` read to report a real
+FUSE mount and content. The same suite separately drives containerd's runc v2
+shim through `ctr`. No image registry, modified runc, or fake mount RPC is
+involved. The initial CRI attempt hung because the temporary smoke script
+launched an older packaged `sysrunc-fs`; using the daemon built from current
+source made both runtimes pass. This underscores that runtime and FS builds
+must be validated together. The test does not run kubelet, CSI, or the
+production snapshotter.
 
 Run focused tests from `fs/`:
 
@@ -127,8 +140,11 @@ its sockets and requires a working `/dev/fuse`:
 
 ```sh
 SYSRUNC_OCI_FUSE_INTEGRATION=1 \
+SYSRUNC_OCI_PRIVATE_MOUNT_NS=1 \
+SYSRUNC_OCI_CRICTL=/path/to/crictl \
 SYSRUNC_OCI_RUNTIMES='/usr/sbin/runc /path/to/crun' \
-unshare -m --propagation private go test -v ./seccomp \
+unshare -m -p -f --mount-proc --propagation private \
+  go test -race -timeout 2m -v ./seccomp \
   -run '^TestOCIRealFuseIntegration$' -count=1
 ```
 
@@ -151,11 +167,11 @@ unshare -m --propagation private go test -race -v ./seccomp \
 3. Validate Kubernetes PVC lifecycle, the production snapshotter handoff, and
    failure recovery. Temporary PVC handoff, special mount I/O, and recreation
    retention now pass with both runtimes.
-4. Run the opt-in wrapper through a real containerd/CRI handler in host and
-   nested installation modes. Verify Kubernetes Pod lifecycle, creation time,
-   runtime switching, and recovery without private runc callbacks. The
-   installer and Helm wiring is present, but has only script and rendering
-   tests so far.
+4. Verify the opt-in wrapper through installed host and nested Kubernetes
+   nodes with kubelet, CSI, and the production snapshotter. The isolated
+   containerd/CRI handler and real FUSE pass with both runtimes, but the Helm
+   installation, Pod lifecycle, runtime switching, and recovery have not been
+   validated on a live Kubernetes node.
 5. Recheck full daemon recovery and pidfd cleanup during real FUSE workloads.
 
 The experiment proves that the common OCI adapter can register and mount
