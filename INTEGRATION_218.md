@@ -1,5 +1,43 @@
 # 218 集群集成测试（2026-11-23）
 
+## 2026-12-04 TAPD 1016386、1016390、1016391、1016392 续测
+
+- 测试范围：`k3k-console-164315/ckm-sysrunc-fresh-1125` 的 L1；未实施
+  1016386 的面板 jobgroup 配额子需求 1016387。完整镜像
+  `ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:it-218-20261204-local4`
+  仅导入 L1 containerd，未推送，镜像 ID 为 `sha256:faba1a39cfa8c67ec4a0c68df3501691016e3e520989efe846109595cc1f3138`。
+  Helm release `default/w7panel-sysrunc` revision 68 为 `deployed`。
+- 系统盘注解：Deployment `sysrunc-disk-it-1204` 经 workload webhook 自动生成
+  PVC `disk-8sqwjnfhz2`、Pod volume、rootfs 条目及 `sysrunc` RuntimeClass。
+  dry-run 创建成功且没有遗留 PVC。Pod 最终 2/2 Running；
+  `/var/lib/kubelet` 与 `/usr/share/nginx/html` 为 PVC 上的 idmapped shared
+  挂载，nginx 默认首页可读。升级后 Pod 重启，首页仍可读。
+- 重复挂载：rootfs Pod 的 `/dev/fuse` 在修复后只有一层；普通 FS Pod 的
+  `/proc/cpuinfo` 只有一层 `sysruncfs`，`/dev/fuse` 也只有一层。
+  两类 Pod 的 `/sys` 均只有一层标准只读 sysfs。TAPD 中的
+  `none on /sys type sysfs` 是 mount 命令对 OCI sysfs 的显示。
+  `TestCoveredFileMountDetachesByPinnedFD` 在 L1 privileged installer Pod
+  的隔离 mount namespace 中通过；完整 FUSE recovery 测试因该 Pod 未挂载
+  tracefs，在 eBPF 初始化处停止，未完成端到端验证。
+- installer 重启：记录基线后仅删除 L1 installer Pod，DaemonSet 重建成功。
+  L0 CKM 的 `k3s-server` restartCount 保持 9；系统盘测试 Pod 与普通 FS
+  测试 Pod 的 UID、containerID 和 restartCount 均未改变，挂载仍可读。
+  重启后新建 `sysrunc-after-installer-it-1204` Pod，使用 `sysrunc`
+  RuntimeClass 并达到 Ready。
+- 本地 `admission`、`snapshotter`、`fs`、`runc` 的 `go test ./...` 通过；
+  `make build`、`make package-chart`、`git diff --check` 通过。
+  已清理上述 Deployment、两个临时 Pod、重启后新建的 Pod 及自动 PVC；
+  保留专用 CKM 的 Helm revision 68 供复核。
+- 代码复核发现 workload 顶层容量更新会被模板中的旧注解遮蔽，已修复并补回归测试。
+  修正版镜像 `it-218-20261204-local5`（ID
+  `sha256:28d116be1e4f961ae758bbefdc2126fa910b9be437233a6ae78c85f6cf6c46a1`）
+  仅导入 L1，Helm revision 69 为 `deployed`。新建
+  `sysrunc-review-it-1204` Deployment 后 Pod 2/2 Running；修改 workload
+  顶层 `rootfs-specialmounts` 为 `["/run/k3s"]` 后，模板同步更新，新 Pod
+  的 `/run/k3s` 为系统盘上的 idmapped shared 挂载。`make test` 全量通过。
+  L1 仅有不支持 PVC 扩容的 `local-path` StorageClass，因此实际扩容完成
+  无法在此环境验证；原生 PVC Update 路径与拒绝缩容均由单元测试覆盖。
+
 ## 范围与现场
 
 - L0 kubeconfig：`/root/.kube/218.config`，单节点 K3s `server1`。

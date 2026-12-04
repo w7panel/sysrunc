@@ -79,6 +79,8 @@ func (s *Server) patch(r *http.Request, request *admissionv1.AdmissionRequest) (
 			return nil, err
 		}
 		return patchForPod(&pod, mutated)
+	case "deployments", "statefulsets", "daemonsets", "replicationcontrollers", "jobs", "cronjobs":
+		return s.mutator.MutateWorkload(r.Context(), request.Object.Raw, request.Resource.Resource, request.Namespace, request.DryRun != nil && *request.DryRun)
 	default:
 		return nil, fmt.Errorf("unsupported resource %s", request.Resource.Resource)
 	}

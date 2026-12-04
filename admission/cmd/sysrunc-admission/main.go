@@ -83,7 +83,13 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	mutator := admission.NewMutator(admission.Config{SandboxImage: sandboxImage})
+	mutatorConfig := admission.Config{SandboxImage: sandboxImage}
+	if inCluster, err := rest.InClusterConfig(); err == nil {
+		coreClient, err := corev1client.NewForConfig(inCluster)
+		if err != nil { log.Fatal(err) }
+		mutatorConfig.PVCs = coreClient
+	}
+	mutator := admission.NewMutator(mutatorConfig)
 	server := admission.NewServer(mutator)
 	if err := validateServeConfig(serveConfig{
 		bootstrapWebhook:  *bootstrapWebhook,

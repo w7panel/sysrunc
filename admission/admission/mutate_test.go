@@ -149,7 +149,7 @@ func TestMutator_injectsSidecar_whenPodNameIsEmpty(t *testing.T) {
 	require.Empty(t, mutated.Spec.Containers[2].Env)
 }
 
-func TestServer_rejectsWorkloadResource_whenAnnotationIsValid(t *testing.T) {
+func TestServer_acceptsWorkloadWithoutDiskAnnotations(t *testing.T) {
 	// Given
 	server := admission.NewServer(newTestMutator())
 	request := httptest.NewRequest(http.MethodPost, "/mutate", bytes.NewReader(admissionReviewBody(t, "deployments", validRootfsPod())))
@@ -160,7 +160,7 @@ func TestServer_rejectsWorkloadResource_whenAnnotationIsValid(t *testing.T) {
 
 	// Then
 	require.Equal(t, http.StatusOK, recorder.Code)
-	assertAdmissionDenied(t, recorder.Body.Bytes(), "unsupported resource deployments")
+	assertAdmissionAllowed(t, recorder.Body.Bytes())
 }
 
 func TestServer_rejectsRootfsConfigurationThatWouldFallBack(t *testing.T) {

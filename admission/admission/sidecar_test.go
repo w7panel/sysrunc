@@ -74,7 +74,7 @@ func TestMutator_injectsSidecarAfterRootfsContainers_whenPodHasRootfsRwLayer(t *
 	require.Equal(t, admission.SidecarContainerName, mutated.Spec.Containers[2].Name)
 }
 
-func TestServer_rejectsWorkloadResource_whenDeploymentTemplateSidecarWasTampered(t *testing.T) {
+func TestServer_ignoresWorkloadWithoutDiskAnnotations(t *testing.T) {
 	// Given
 	server := admission.NewServer(newTestMutator())
 	pod := validRootfsPod()
@@ -96,7 +96,7 @@ func TestServer_rejectsWorkloadResource_whenDeploymentTemplateSidecarWasTampered
 
 	// Then
 	require.Equal(t, http.StatusOK, recorder.Code)
-	assertAdmissionDenied(t, recorder.Body.Bytes(), "unsupported resource deployments")
+	assertAdmissionAllowed(t, recorder.Body.Bytes())
 }
 
 func TestMutator_injectsDistinctSidecarMounts_whenEntriesUseDifferentPVCs(t *testing.T) {

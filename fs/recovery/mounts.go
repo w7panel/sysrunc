@@ -533,6 +533,18 @@ func RunMountHelper() error {
 			unix.Close(target)
 			return err
 		}
+		// An overmount leaves the disconnected FUSE mount hidden in mountinfo.
+		// Detach it while it is still the visible target, then resolve the
+		// underlying destination and install the prepared replacement.
+		if err := unix.Unmount(fmt.Sprintf("/proc/self/fd/%d", target), unix.MNT_DETACH); err != nil {
+			unix.Close(target)
+			return fmt.Errorf("detach disconnected mount %s: %w", item.Target, err)
+		}
+		unix.Close(target)
+		target, err = openRootPath(4, item.Target)
+		if err != nil {
+			return fmt.Errorf("reopen target %s: %w", item.Target, err)
+		}
 		err = unix.MoveMount(item.SourceFD, "", target, "", unix.MOVE_MOUNT_F_EMPTY_PATH|unix.MOVE_MOUNT_T_EMPTY_PATH)
 		unix.Close(target)
 		if err != nil {

@@ -43,3 +43,11 @@ func assertAdmissionDenied(t *testing.T, raw []byte, expectedMessage string) {
 	require.False(t, review.Response.Allowed)
 	require.Contains(t, review.Response.Result.Message, expectedMessage)
 }
+
+func assertAdmissionAllowed(t *testing.T, raw []byte) {
+	t.Helper()
+	var review admissionv1.AdmissionReview
+	require.NoError(t, json.Unmarshal(raw, &review))
+	require.NotNil(t, review.Response)
+	require.True(t, review.Response.Allowed)
+}

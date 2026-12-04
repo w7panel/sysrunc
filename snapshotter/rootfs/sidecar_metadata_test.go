@@ -35,8 +35,8 @@ func TestSidecarMetadataResolver_keepsSpecialConfigScopedToMatchingContainer(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	if spec.PersistentSpecialMounts || len(spec.SpecialPath) != 0 {
-		t.Fatalf("helper inherited app special config: %#v", spec)
+	if !spec.PersistentSpecialMounts || len(spec.SpecialPath) != 0 {
+		t.Fatalf("helper did not use its own persistent special mounts: %#v", spec)
 	}
 }
 

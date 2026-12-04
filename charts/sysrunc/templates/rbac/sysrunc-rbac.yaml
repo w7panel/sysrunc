@@ -70,6 +70,28 @@ subjects:
 - kind: ServiceAccount
   name: {{ include "sysrunc.serviceAccountName" . }}
   namespace: {{ include "sysrunc.namespace" . }}
+---
+kind: ClusterRole
+apiVersion: rbac.authorization.k8s.io/v1
+metadata:
+  name: {{ include "sysrunc.clusterRoleName" . }}-pvc
+rules:
+- apiGroups: [""]
+  resources: ["persistentvolumeclaims"]
+  verbs: ["get", "create", "update"]
+---
+kind: ClusterRoleBinding
+apiVersion: rbac.authorization.k8s.io/v1
+metadata:
+  name: {{ include "sysrunc.clusterRoleName" . }}-pvc
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "sysrunc.clusterRoleName" . }}-pvc
+subjects:
+- kind: ServiceAccount
+  name: {{ include "sysrunc.serviceAccountName" . }}
+  namespace: {{ include "sysrunc.namespace" . }}
 {{- if eq (include "sysrunc.installMode" .) "nested" }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1

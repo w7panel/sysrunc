@@ -36,12 +36,8 @@ func ensureFuseDevice(spec *specs.Spec, source string) error {
 		if info.Mode()&os.ModeCharDevice == 0 {
 			return fmt.Errorf("FS mode requires host %s to be a character device", source)
 		}
-		spec.Mounts = append(spec.Mounts, specs.Mount{
-			Destination: fuseDevicePath,
-			Source:      source,
-			Type:        "bind",
-			Options:     []string{"rbind", "rprivate"},
-		})
+		// libcontainer binds Linux.Devices into user namespaces. An OCI bind
+		// here would stack a second mount over that device.
 	}
 	hasDevice := false
 	for _, device := range spec.Linux.Devices {

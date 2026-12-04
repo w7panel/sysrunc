@@ -14,6 +14,7 @@ import (
 
 const (
 	liteRootfsAnnotation          = "sysrunc.io/rootfs-rw-layer"
+	liteSpecialMountsAnnotation   = "sysrunc.io/rootfs-specialmounts"
 	liteNestedContainerAnnotation = "sysrunc.io/nested-system-container"
 	liteContainerName             = "io.kubernetes.cri.container-name"
 	liteSandboxUID                = "io.kubernetes.cri.sandbox-uid"
@@ -256,8 +257,14 @@ func addLiteSpecialMounts(spec *specs.Spec) error {
 		return fmt.Errorf("decode %s: %w", annotation, err)
 	}
 	name := spec.Annotations[liteContainerName]
+	var extraPaths []string
+	if value := strings.TrimSpace(spec.Annotations[liteSpecialMountsAnnotation]); value != "" {
+		if err := json.Unmarshal([]byte(value), &extraPaths); err != nil {
+			return fmt.Errorf("decode %s: %w", liteSpecialMountsAnnotation, err)
+		}
+	}
 	for _, entry := range entries {
-		if entry.Name != name || !entry.PersistentSpecialMounts {
+		if entry.Name != name {
 			continue
 		}
 		if filepath.IsAbs(entry.Path) || entry.Path == ".." || strings.HasPrefix(entry.Path, "../") || strings.Contains("/"+entry.Path+"/", "/../") {
@@ -273,6 +280,7 @@ func addLiteSpecialMounts(spec *specs.Spec) error {
 		spec.Annotations[liteNestedContainerAnnotation] = "true"
 		liteWritableCgroup(spec)
 		paths := []string{"/var/lib/docker", "/var/lib/kubelet", "/var/lib/k0s", "/var/lib/rancher/k3s", "/var/lib/rancher/rke2", "/var/lib/buildkit", "/var/lib/containerd/io.containerd.snapshotter.v1.overlayfs"}
+		paths = append(paths, extraPaths...)
 		paths = append(paths, entry.SpecialPath...)
 		for _, dest := range paths {
 			if !filepath.IsAbs(dest) || dest == "/" || strings.Contains("/"+strings.Trim(dest, "/")+"/", "/../") || strings.Contains("/"+strings.Trim(dest, "/")+"/", "/./") {

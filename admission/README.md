@@ -24,7 +24,7 @@ the rootfs rw-layer and does not create persistent special mounts.
 PVC initialization works without a rootfs annotation. The sidecar is injected
 only when that annotation contains a valid, enabled entry list.
 
-It does not mutate workload resources such as Deployments directly. Put the annotation on the Pod template for controllers.
+The workload webhook handles Deployments, StatefulSets, DaemonSets, ReplicationControllers, Jobs, and CronJobs. Set `sysrunc.io/rootfs-disk-size` and `sysrunc.io/rootfs-disk-storage` on the workload or its Pod template. It creates or expands a PVC, fills `sysrunc.io/rootfs-disk-volume`, and supplies a rootfs entry for each app container when no custom entry is provided. PVC shrinking is rejected. Kubernetes dry-run requests do not persist PVC changes.
 
 ## Rootfs Rw-Layer Annotation
 
@@ -40,9 +40,7 @@ metadata:
         {
           "name": "c1",
           "volumeName": "rootfs",
-          "path": "containers/c1",
-          "persistentSpecialMounts": true,
-          "specialPath": ["/srv/data"]
+          "path": "containers/c1"
         }
       ]
 spec:
@@ -63,8 +61,7 @@ Each annotation entry has this meaning:
 | `name` | Target app container name. It must exist in `spec.containers`. |
 | `volumeName` | Name of a PVC-backed `spec.volumes[]` entry. |
 | `path` | Persistent rootfs rw-layer directory inside that PVC. It must be relative and must not escape the PVC root. |
-| `persistentSpecialMounts` | Optional per-container switch for PVC-backed special directories. Defaults to `false`. |
-| `specialPath` | Optional extra absolute, non-root paths. Requires `persistentSpecialMounts: true` and must not overlap built-in or custom paths. |
+| `persistentSpecialMounts` / `specialPath` | Legacy fields accepted for existing Pods. New Pods use `sysrunc.io/rootfs-specialmounts` for extra paths; PVC-backed built-in paths are always enabled. |
 
 Validation is fail-closed. The webhook denies the request when the annotation is invalid, a referenced container is missing, a referenced volume is not a PVC volume, a PVC claim name is empty, a container is configured more than once, or `path` is absolute or escapes through `..`.
 
@@ -89,7 +86,7 @@ The sidecar does not carry rootfs rw-layer intent in environment variables. Root
 
 ```toml
 [plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.sysrunc]
-  pod_annotations = ["sysrunc.io/rootfs-rw-layer"]
+  pod_annotations = ["sysrunc.io/rootfs-rw-layer", "sysrunc.io/rootfs-specialmounts"]
 ```
 
 `sysrunc-snapshotter` reads that OCI annotation for container intent and reads
@@ -98,8 +95,7 @@ mount path.
 
 ## Persistent Special Directories
 
-When the matching rootfs entry has `persistentSpecialMounts: true`,
-`sysrunc-snapshotter` writes the resolved PVC source to a root-only handoff under:
+For every matching rootfs entry, `sysrunc-snapshotter` writes the resolved PVC source to a root-only handoff under:
 
 ```text
 /run/sysrunc/rootfs-pvc-handoff/<container-id-hash>.json
