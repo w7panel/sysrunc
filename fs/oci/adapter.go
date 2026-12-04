@@ -150,12 +150,16 @@ func Mount(spec *specs.Spec, id string, pid int) error {
 	if !fuseEnabled && data.SpecialMounts == "" {
 		return nil
 	}
+	if fuseEnabled && spec.Linux != nil {
+		data.Sysctl = spec.Linux.Sysctl
+	}
 	if err := grpc.SendContainerMount(data); err != nil {
 		return err
 	}
 	if fuseEnabled && spec.Root != nil && spec.Root.Readonly {
 		data.RootReadonly = true
 		data.SpecialMounts = ""
+		data.Sysctl = nil
 		return grpc.SendContainerMount(data)
 	}
 	return nil

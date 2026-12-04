@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -68,13 +69,26 @@ int main(int argc, char **argv) {
         char marker[16] = {0};
         if (read(3, marker, sizeof(marker)) != 15 || strcmp(marker, "inherited-fd-ok")) return 16;
     }
+    if (argc > 1 && strcmp(argv[1], "foreground-sysctl") == 0) {
+        FILE *sysctl = fopen("/proc/sys/net/core/somaxconn", "r");
+        int value = 0;
+        if (!sysctl || fscanf(sysctl, "%d", &value) != 1 || value != 2048) return 18;
+        fclose(sysctl);
+    }
+    if (argc > 1 && strcmp(argv[1], "foreground-tty") == 0) {
+        if (!isatty(0) || !isatty(1) || !isatty(2)) return 17;
+        puts("real-fuse-tty-ok");
+        fflush(stdout);
+    }
     if (argc > 1 && strcmp(argv[1], "foreground-signal") == 0) signal(SIGTERM, on_term);
     f = fopen("/proof-output/result", "w");
     if (!f) return 13;
     fputs("real-fuse-start-ok\n", f);
     fclose(f);
     if (argc > 1 && (strcmp(argv[1], "foreground") == 0 ||
-                     strcmp(argv[1], "foreground-fd") == 0)) return 0;
+                     strcmp(argv[1], "foreground-fd") == 0 ||
+                     strcmp(argv[1], "foreground-tty") == 0 ||
+                     strcmp(argv[1], "foreground-sysctl") == 0)) return 0;
     if (argc > 1 && strcmp(argv[1], "foreground-exit") == 0) return 42;
     if (argc > 1 && strcmp(argv[1], "foreground-signal") == 0) {
         for (;;) pause();
@@ -246,7 +260,7 @@ func TestOCIRealFuseIntegration(t *testing.T) {
 		t.Run(filepath.Base(runtimePath), func(t *testing.T) {
 			for _, security := range []string{"standard", "nested-system"} {
 				t.Run(security, func(t *testing.T) {
-					for _, mode := range []string{"create", "run-detached", "run-foreground", "run-foreground-exit", "run-foreground-cleanup", "run-foreground-signal", "run-foreground-fd"} {
+					for _, mode := range []string{"create", "run-detached", "run-foreground", "run-foreground-exit", "run-foreground-cleanup", "run-foreground-signal", "run-foreground-fd", "run-foreground-tty", "run-foreground-sysctl"} {
 						t.Run(mode, func(t *testing.T) {
 							testOCIRealFuseRuntime(t, binDir, probe, runtimeEnv, security, mode)
 						})
@@ -600,9 +614,13 @@ func testOCIRealFuseRuntime(t *testing.T, binDir, probe, runtimeEnv, security, m
 			spec.Process.Args[1] = "foreground-signal"
 		} else if mode == "run-foreground-fd" {
 			spec.Process.Args[1] = "foreground-fd"
+		} else if mode == "run-foreground-tty" {
+			spec.Process.Args[1] = "foreground-tty"
+		} else if mode == "run-foreground-sysctl" {
+			spec.Process.Args[1] = "foreground-sysctl"
 		}
 	}
-	spec.Process.Terminal = false
+	spec.Process.Terminal = mode == "run-foreground-tty"
 	spec.Root.Readonly = true
 	spec.Hooks = nil
 	spec.Annotations = map[string]string{"sysrunc.io/fs": "true"}
@@ -618,6 +636,9 @@ func testOCIRealFuseRuntime(t *testing.T, binDir, probe, runtimeEnv, security, m
 	}
 	if !hasNetworkNS {
 		spec.Linux.Namespaces = append(spec.Linux.Namespaces, specs.LinuxNamespace{Type: specs.NetworkNamespace})
+	}
+	if mode == "run-foreground-sysctl" {
+		spec.Linux.Sysctl = map[string]string{"net.core.somaxconn": "2048"}
 	}
 	spec.Mounts = append(spec.Mounts, specs.Mount{Destination: "/proof-output", Type: "bind", Source: outputDir, Options: []string{"rbind", "rw"}})
 	config, err = json.Marshal(&spec)
@@ -668,6 +689,19 @@ func testOCIRealFuseRuntime(t *testing.T, binDir, probe, runtimeEnv, security, m
 		} else if mode == "run-foreground-fd" {
 			createArgs = []string{"run", "--keep", "--preserve-fds=1", "-b", bundle, id}
 		}
+	}
+	var consoleListener *net.UnixListener
+	var consoleResult chan consoleFDResult
+	if mode == "run-foreground-tty" {
+		consolePath := filepath.Join(bundle, "console.sock")
+		consoleListener, err = net.ListenUnix("unix", &net.UnixAddr{Name: consolePath, Net: "unix"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer consoleListener.Close()
+		consoleResult = make(chan consoleFDResult, 1)
+		go receiveConsoleFD(consoleListener, consoleResult)
+		createArgs = []string{"run", "--keep", "--console-socket", consolePath, "-b", bundle, id}
 	}
 	if mode == "run-foreground-fd" {
 		preservedFile, err = os.CreateTemp(bundle, "preserved-fd-")
@@ -722,6 +756,26 @@ func testOCIRealFuseRuntime(t *testing.T, binDir, probe, runtimeEnv, security, m
 		t.Fatalf("create and mount: %v", err)
 	}
 	if strings.HasPrefix(mode, "run-foreground") {
+		if mode == "run-foreground-tty" {
+			select {
+			case received := <-consoleResult:
+				if received.err != nil {
+					t.Fatalf("receive OCI console: %v", received.err)
+				}
+				defer received.file.Close()
+				poll := []unix.PollFd{{Fd: int32(received.file.Fd()), Events: unix.POLLIN}}
+				if n, err := unix.Poll(poll, 2000); err != nil || n == 0 {
+					t.Fatalf("console output unavailable: n=%d err=%v", n, err)
+				}
+				output := make([]byte, 256)
+				n, err := received.file.Read(output)
+				if err != nil || !bytes.Contains(output[:n], []byte("real-fuse-tty-ok")) {
+					t.Fatalf("console output = %q, err=%v", output[:n], err)
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("OCI console socket did not receive a PTY")
+			}
+		}
 		data, err := os.ReadFile(filepath.Join(outputDir, "result"))
 		if err != nil || string(data) != "real-fuse-start-ok\n" {
 			t.Fatalf("foreground run did not read FUSE before exit: data=%q err=%v", data, err)
@@ -763,6 +817,43 @@ func testOCIRealFuseRuntime(t *testing.T, binDir, probe, runtimeEnv, security, m
 	if out, err := command("exec", id, "/probe", "exec").CombinedOutput(); err != nil || !bytes.Contains(out, []byte("real-fuse-exec-ok")) {
 		t.Fatalf("exec probe: %v: %s", err, out)
 	}
+}
+
+type consoleFDResult struct {
+	file *os.File
+	err  error
+}
+
+func receiveConsoleFD(listener *net.UnixListener, result chan<- consoleFDResult) {
+	conn, err := listener.AcceptUnix()
+	if err != nil {
+		result <- consoleFDResult{err: err}
+		return
+	}
+	defer conn.Close()
+	data := make([]byte, 1)
+	control := make([]byte, unix.CmsgSpace(4))
+	_, controlSize, _, _, err := conn.ReadMsgUnix(data, control)
+	if err != nil {
+		result <- consoleFDResult{err: err}
+		return
+	}
+	messages, err := unix.ParseSocketControlMessage(control[:controlSize])
+	if err != nil {
+		result <- consoleFDResult{err: err}
+		return
+	}
+	for _, message := range messages {
+		fds, err := unix.ParseUnixRights(&message)
+		if err != nil {
+			continue
+		}
+		if len(fds) == 1 {
+			result <- consoleFDResult{file: os.NewFile(uintptr(fds[0]), "oci-console")}
+			return
+		}
+	}
+	result <- consoleFDResult{err: fmt.Errorf("OCI console socket sent no PTY descriptor")}
 }
 
 func waitUntil(t *testing.T, timeout time.Duration, ready func() bool, diagnostics func() string) {

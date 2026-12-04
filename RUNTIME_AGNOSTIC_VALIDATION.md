@@ -76,7 +76,20 @@ rejects `--no-subreaper` in foreground FS mode because it must reap init to
 return its exit status. A subsequent real FUSE probe verified SIGTERM
 forwarding with exit status 143 and cleanup, and `--preserve-fds=1` delivering
 an inherited descriptor into init, under both runtimes and security modes.
-Console terminal behavior remains untested.
+
+On 2026-12-04, a real FUSE probe with OCI
+`linux.sysctl["net.core.somaxconn"] = "2048"` failed under both upstream
+runtimes: the value written by the OCI runtime was not reflected in FS's
+virtual `/proc/sys` view. The adapter now sends the OCI sysctl map to FS during
+its writable mount phase, before the readonly phase. The probe reads 2048
+immediately at startup with both runtimes and both security modes. The
+upstream runtime still validates and applies its OCI sysctls; FS then replays
+the values into its virtual view. Other sysctl keys remain to be tested.
+
+The foreground console socket probe also passes with both runtimes and both
+security modes. It receives a real PTY descriptor over the socket, verifies
+stdin, stdout and stderr are terminals inside the container, and reads the
+probe's output from the PTY.
 
 The same test also uses a real FS handoff for persistent special directories.
 Both runtimes passed rootfs-only and combined FS+rootfs cases with a read-only
@@ -170,7 +183,7 @@ unshare -m --propagation private go test -race -v ./seccomp \
 
 ## Work remaining for the final goal
 
-1. Verify virtual sysctl writes and other mount, sysinfo, and read
+1. Verify further virtual sysctl keys and other mount, sysinfo, and read
    interception paths; define behavior for host network namespace sharing.
 2. Validate Kubernetes PVC lifecycle, the production snapshotter handoff, and
    failure recovery. Temporary PVC handoff, special mount I/O, and recreation
@@ -180,9 +193,8 @@ unshare -m --propagation private go test -race -v ./seccomp \
    containerd/CRI handler and real FUSE pass with both runtimes, but the Helm
    installation, Pod lifecycle, runtime switching, and recovery have not been
    validated on a live Kubernetes node.
-4. Exercise foreground console terminal behavior with both runtimes.
-   Foreground `--no-subreaper` currently returns a clear error for FS
-   containers.
+4. Foreground `--no-subreaper` currently returns a clear error for FS
+   containers. Exercise interactive console input and terminal resizing.
 5. Recheck full daemon recovery and pidfd cleanup during real FUSE workloads.
 
 The experiment proves that the common OCI adapter can register and mount
