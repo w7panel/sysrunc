@@ -7,16 +7,21 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strings"
 	"syscall"
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
 	"github.com/w7panel/sysrunc/fs/oci"
+	"golang.org/x/sys/unix"
 )
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
+		if status, ok := err.(containerExitError); ok {
+			os.Exit(status.code)
+		}
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
@@ -51,7 +56,7 @@ func run(args []string) error {
 			hook = filepath.Join(filepath.Dir(self), "sysrunc-oci-hook")
 		}
 		prepArgs := []string{"--bundle", bundle, "--hook", hook}
-		if createAt >= 0 || detachedRun {
+		if createAt >= 0 || runAt >= 0 {
 			prepArgs = append(prepArgs, "--poststart-mount=false")
 		}
 		cmd := exec.Command(prep, prepArgs...)
@@ -76,6 +81,15 @@ func run(args []string) error {
 		}
 		if oci.Enabled(spec) || oci.SpecialMounts(spec) != "" {
 			return detachedCreateMountStart(runtimePath, args, runAt, spec)
+		}
+	}
+	if runAt >= 0 {
+		spec, err := readBundleSpec(bundle)
+		if err != nil {
+			return err
+		}
+		if oci.Enabled(spec) || oci.SpecialMounts(spec) != "" {
+			return foregroundCreateMountStart(runtimePath, args, runAt, spec)
 		}
 	}
 	return syscall.Exec(runtimePath, append([]string{runtimePath}, args...), os.Environ())
@@ -140,6 +154,92 @@ func detachedCreateMountStart(runtimePath string, args []string, runAt int, spec
 		deleteArgs := append(append([]string(nil), args[:runAt]...), "delete", "--force", id)
 		_ = exec.Command(runtimePath, deleteArgs...).Run()
 		return fmt.Errorf("start OCI container after FS mount: %w", err)
+	}
+	return nil
+}
+
+type containerExitError struct{ code int }
+
+func (e containerExitError) Error() string {
+	return fmt.Sprintf("container exited with status %d", e.code)
+}
+
+// The wrapper becomes the parent of the OCI init when the create command
+// exits. This lets foreground run preserve the container's actual exit status.
+func foregroundCreateMountStart(runtimePath string, args []string, runAt int, spec *specs.Spec) error {
+	createArgs := append([]string(nil), args...)
+	createArgs[runAt] = "create"
+	filtered := createArgs[:runAt+1]
+	keep := false
+	for _, arg := range createArgs[runAt+1:] {
+		switch arg {
+		case "--keep":
+			keep = true
+		case "--no-subreaper":
+			return fmt.Errorf("foreground FS run cannot use --no-subreaper: init exit status requires reaping")
+		default:
+			filtered = append(filtered, arg)
+		}
+	}
+	if err := unix.Prctl(unix.PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0); err != nil {
+		return fmt.Errorf("enable OCI init reaping: %w", err)
+	}
+	id := filtered[len(filtered)-1]
+	if err := createAndMount(runtimePath, filtered, runAt, spec); err != nil {
+		return err
+	}
+	if !keep {
+		defer func() {
+			deleteArgs := append(append([]string(nil), args[:runAt]...), "delete", "--force", id)
+			_ = exec.Command(runtimePath, deleteArgs...).Run()
+		}()
+	}
+	stateArgs := append(append([]string(nil), args[:runAt]...), "state", id)
+	stateData, err := exec.Command(runtimePath, stateArgs...).Output()
+	if err != nil {
+		return fmt.Errorf("read created OCI state: %w", err)
+	}
+	var state specs.State
+	if err := json.Unmarshal(stateData, &state); err != nil || state.Pid <= 0 || state.ID != id {
+		return fmt.Errorf("invalid created OCI state %q: %v", stateData, err)
+	}
+	startArgs := append(append([]string(nil), args[:runAt]...), "start", id)
+	cmd := exec.Command(runtimePath, startArgs...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("start OCI container after FS mount: %w", err)
+	}
+	signals := make(chan os.Signal, 16)
+	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT, syscall.SIGUSR1, syscall.SIGUSR2, syscall.SIGWINCH)
+	defer signal.Stop(signals)
+	done := make(chan struct{})
+	go func() {
+		for {
+			select {
+			case sig := <-signals:
+				_ = syscall.Kill(state.Pid, sig.(syscall.Signal))
+			case <-done:
+				return
+			}
+		}
+	}()
+	defer close(done)
+	var status syscall.WaitStatus
+	for {
+		_, err := syscall.Wait4(state.Pid, &status, 0, nil)
+		if err == syscall.EINTR {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("wait for OCI init %d: %w", state.Pid, err)
+		}
+		break
+	}
+	if status.Signaled() {
+		return containerExitError{128 + int(status.Signal())}
+	}
+	if status.ExitStatus() != 0 {
+		return containerExitError{status.ExitStatus()}
 	}
 	return nil
 }

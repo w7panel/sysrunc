@@ -65,6 +65,8 @@ int main(int argc, char **argv) {
     if (!f) return 13;
     fputs("real-fuse-start-ok\n", f);
     fclose(f);
+    if (argc > 1 && strcmp(argv[1], "foreground") == 0) return 0;
+    if (argc > 1 && strcmp(argv[1], "foreground-exit") == 0) return 42;
     sleep(60);
     return 0;
 }
@@ -232,7 +234,7 @@ func TestOCIRealFuseIntegration(t *testing.T) {
 		t.Run(filepath.Base(runtimePath), func(t *testing.T) {
 			for _, security := range []string{"standard", "nested-system"} {
 				t.Run(security, func(t *testing.T) {
-					for _, mode := range []string{"create", "run-detached"} {
+					for _, mode := range []string{"create", "run-detached", "run-foreground", "run-foreground-exit", "run-foreground-cleanup"} {
 						t.Run(mode, func(t *testing.T) {
 							testOCIRealFuseRuntime(t, binDir, probe, runtimeEnv, security, mode)
 						})
@@ -578,6 +580,12 @@ func testOCIRealFuseRuntime(t *testing.T, binDir, probe, runtimeEnv, security, m
 		t.Fatal(err)
 	}
 	spec.Process.Args = []string{"/probe"}
+	if strings.HasPrefix(mode, "run-foreground") {
+		spec.Process.Args = append(spec.Process.Args, "foreground")
+		if mode == "run-foreground-exit" {
+			spec.Process.Args[1] = "foreground-exit"
+		}
+	}
 	spec.Process.Terminal = false
 	spec.Root.Readonly = true
 	spec.Hooks = nil
@@ -633,9 +641,30 @@ func testOCIRealFuseRuntime(t *testing.T, binDir, probe, runtimeEnv, security, m
 	createArgs := []string{"create", "-b", bundle, id}
 	if mode == "run-detached" {
 		createArgs = []string{"run", "-d", "-b", bundle, id}
+	} else if strings.HasPrefix(mode, "run-foreground") {
+		createArgs = []string{"run", "--keep", "-b", bundle, id}
+		if mode == "run-foreground-cleanup" {
+			createArgs = []string{"run", "-b", bundle, id}
+		}
 	}
-	if err := runLogged(createArgs...); err != nil {
+	err = runLogged(createArgs...)
+	if mode == "run-foreground-exit" {
+		if err == nil || !strings.Contains(err.Error(), "exit status 42") {
+			t.Fatalf("foreground container exit code: %v", err)
+		}
+	} else if err != nil {
 		t.Fatalf("create and mount: %v", err)
+	}
+	if strings.HasPrefix(mode, "run-foreground") {
+		data, err := os.ReadFile(filepath.Join(outputDir, "result"))
+		if err != nil || string(data) != "real-fuse-start-ok\n" {
+			t.Fatalf("foreground run did not read FUSE before exit: data=%q err=%v", data, err)
+		}
+		_, stateErr := command("state", id).Output()
+		if (stateErr == nil) == (mode == "run-foreground-cleanup") {
+			t.Fatalf("foreground container retention: mode=%s stateErr=%v", mode, stateErr)
+		}
+		return
 	}
 	stateData, err := command("state", id).Output()
 	if err != nil {

@@ -12,8 +12,9 @@ the OCI spec before the runtime reads it: FUSE device permission, seccomp
 notification, rootfs/PVC preparation, nested security settings, and hooks.
 The hook registers the container with FS in `prestart`. For OCI `create`, the
 wrapper requests FS mounts before returning, so a later `start` sees them.
-For detached OCI `run`, the wrapper executes `create → mount → start`.
-Foreground `run` still uses a `poststart` mount hook. Both tools share
+For detached and foreground OCI `run`, the wrapper executes `create → mount → start`.
+Foreground mode acts as a child subreaper, waits for the init process, returns
+its exit status, and honors `--keep`. Both tools share
 `fs/oci`; neither imports `runc/`.
 
 FS accepts the standard OCI seccomp listener handoff, including crun's exec
@@ -34,7 +35,7 @@ The real FUSE regression selects runc through `SYSRUNC_OCI_RUNTIME` and crun
 through the wrapper's adjacent `.runtime` file. Both selection methods pass
 the same full daemon scenarios.
 
-## Real FUSE result, 2026-12-03
+## Real FUSE result, 2026-12-03 to 2026-12-04
 
 Escalated execution on this host exposes a working `/dev/fuse`. The full
 `sysrunc-fs` daemon ran in a private mount namespace. An OCI bundle with a
@@ -62,11 +63,18 @@ found a read-only FUSE `/proc/cpuinfo` mount in the paused init's mountinfo
 **before** `start`, then read the four virtual files successfully after
 `start`. This removes the mount race for the CRI style `create` path.
 
-The automated real FUSE test now covers `create` and detached `run` with both
+The automated real FUSE test now covers `create`, detached `run`, and foreground
+`run` with both
 upstream runtimes, for ordinary FS containers and containers with nested
 system security settings. Detached `run` gates startup through `create →
 mount → start`; the app reads virtual files immediately and succeeds.
-Foreground `run` still has a `poststart` race and needs a gated implementation.
+The foreground test first exposed the poststart race on crun: its app exited
+with status 10 before the FUSE mount appeared. The gated foreground path now
+passes with runc and crun. The test checks immediate FUSE reads, status 42
+propagation, `--keep` retention, and default deletion after exit. The wrapper
+rejects `--no-subreaper` in foreground FS mode because it must reap init to
+return its exit status. Console terminal, extra inherited file descriptors,
+and signal forwarding have not been exercised by this regression.
 
 The same test also uses a real FS handoff for persistent special directories.
 Both runtimes passed rootfs-only and combined FS+rootfs cases with a read-only
@@ -160,18 +168,19 @@ unshare -m --propagation private go test -race -v ./seccomp \
 
 ## Work remaining for the final goal
 
-1. Remove the `poststart` race for foreground OCI `run`. The `create` and
-   detached `run` paths already gate `start` on FS mounting.
-2. Verify virtual sysctl writes and other mount, sysinfo, and read
+1. Verify virtual sysctl writes and other mount, sysinfo, and read
    interception paths; define behavior for host network namespace sharing.
-3. Validate Kubernetes PVC lifecycle, the production snapshotter handoff, and
+2. Validate Kubernetes PVC lifecycle, the production snapshotter handoff, and
    failure recovery. Temporary PVC handoff, special mount I/O, and recreation
    retention now pass with both runtimes.
-4. Verify the opt-in wrapper through installed host and nested Kubernetes
+3. Verify the opt-in wrapper through installed host and nested Kubernetes
    nodes with kubelet, CSI, and the production snapshotter. The isolated
    containerd/CRI handler and real FUSE pass with both runtimes, but the Helm
    installation, Pod lifecycle, runtime switching, and recovery have not been
    validated on a live Kubernetes node.
+4. Exercise foreground terminal, inherited descriptor, and signal behavior
+   with both runtimes. Foreground `--no-subreaper` currently returns a clear
+   error for FS containers.
 5. Recheck full daemon recovery and pidfd cleanup during real FUSE workloads.
 
 The experiment proves that the common OCI adapter can register and mount
