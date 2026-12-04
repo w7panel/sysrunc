@@ -186,6 +186,19 @@ if [ "${1:-}" = "--stop-daemons" ]; then
 	exit 0
 fi
 
+runtime_binary=$bin_dir/sysrunc
+upstream_runtime=${SYSRUNC_OCI_UPSTREAM_RUNTIME:-}
+if [ -n "$upstream_runtime" ]; then
+	case "$upstream_runtime" in
+		/*) ;;
+		*) die "SYSRUNC_OCI_UPSTREAM_RUNTIME must be an absolute path" ;;
+	esac
+	[ -x "$upstream_runtime" ] || die "upstream OCI runtime is not executable: $upstream_runtime"
+	[ "$(cat "$bin_dir/sysrunc-oci-runtime.runtime" 2>/dev/null)" = "$upstream_runtime" ] ||
+		die "OCI adapter runtime selection is missing from release"
+	runtime_binary=$bin_dir/sysrunc-oci-runtime
+fi
+
 snapshotter_is_live() {
 	# The socket and snapshotter RPC remain valid when the agent Pod is
 	# recreated. A pidfile can be stale across K3s and agent restarts.
@@ -419,7 +432,7 @@ state = "/run/k3s/containerd"
 
 [plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.sysrunc.options]
   SystemdCgroup = false
-  BinaryName = "$bin_dir/sysrunc"
+  BinaryName = "$runtime_binary"
 
 [plugins.'io.containerd.cri.v1.images'.registry]
   config_path = "/var/lib/rancher/k3s/agent/etc/containerd/certs.d"

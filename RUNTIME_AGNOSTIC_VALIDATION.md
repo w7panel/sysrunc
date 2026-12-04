@@ -22,9 +22,12 @@ the private runc deletion callback.
 
 `make build-oci-adapter` builds the three static FS-owned adapter binaries
 without building the modified `runc/` runtime. The normal `make build` also
-packages them. The production installer still selects its existing `sysrunc`
-binary; choosing the OCI adapter as the CRI BinaryName remains to be wired
-and validated.
+packages them. The Helm value `ociAdapter.upstreamRuntimePath` selects an
+absolute upstream runtime path on each node. The host and nested installers
+then stage the adapters, write the adjacent `.runtime` selection file, and
+configure their CRI handler's `BinaryName` to use the wrapper. An empty value
+keeps the bundled Sysrunc runtime. This installation path has script and Helm
+rendering tests, but has not yet run against a real Kubernetes CRI handler.
 
 The real FUSE regression selects runc through `SYSRUNC_OCI_RUNTIME` and crun
 through the wrapper's adjacent `.runtime` file. Both selection methods pass
@@ -104,6 +107,14 @@ now proves temporary PVC handoff, special mount I/O, and retention across
 container recreation with both runtimes. It does not prove Kubernetes volume
 lifecycle or the production snapshotter handoff.
 
+The host installer Bats suite covers opt-in selection, return to the bundled
+runtime, invalid paths before stopping the existing service, and same-version
+artifact replacement. The nested installer test covers release selection and
+repair of a missing `.runtime` file. Both Helm installation modes render the
+configured path. `go test -race ./...` in `fs/` and the real FUSE regression
+with upstream runc and crun passed after these installer changes. These tests
+do not exercise a live CRI handler or Kubernetes Pod.
+
 Run focused tests from `fs/`:
 
 ```sh
@@ -140,9 +151,11 @@ unshare -m --propagation private go test -race -v ./seccomp \
 3. Validate Kubernetes PVC lifecycle, the production snapshotter handoff, and
    failure recovery. Temporary PVC handoff, special mount I/O, and recreation
    retention now pass with both runtimes.
-4. Wire the wrapper into containerd/CRI and the production installer; verify
-   Kubernetes lifecycle and creation time behavior without private runc
-   callbacks.
+4. Run the opt-in wrapper through a real containerd/CRI handler in host and
+   nested installation modes. Verify Kubernetes Pod lifecycle, creation time,
+   runtime switching, and recovery without private runc callbacks. The
+   installer and Helm wiring is present, but has only script and rendering
+   tests so far.
 5. Recheck full daemon recovery and pidfd cleanup during real FUSE workloads.
 
 The experiment proves that the common OCI adapter can register and mount

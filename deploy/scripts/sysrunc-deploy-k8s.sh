@@ -37,6 +37,7 @@ sysrunc_version=$(echo "$SYSRUNC_VERSION" | sed '/-[0-9]/!s/.*/&-0/')
 
 # Optional extra arguments for the Sysrunc systemd units.
 SYSRUNC_FS_CONFIG="${SYSRUNC_FS_CONFIG:-}"
+sysrunc_upstream_runtime="${SYSRUNC_OCI_UPSTREAM_RUNTIME:-}"
 SYSRUNC_ADMISSION_NAMESPACE="${SYSRUNC_ADMISSION_NAMESPACE:-${POD_NAMESPACE:-kube-system}}"
 SYSRUNC_ADMISSION_WEBHOOK_NAME="${SYSRUNC_ADMISSION_WEBHOOK_NAME:-sysrunc-webhook-mutator}"
 SYSRUNC_ADMISSION_CA_SECRET_NAME="${SYSRUNC_ADMISSION_CA_SECRET_NAME:-sysrunc-admission-webhook-ca}"
@@ -278,19 +279,47 @@ function get_artifacts_dir() {
 function copy_sysrunc_to_host() {
 
 	local artifacts_dir=$(get_artifacts_dir)
+	local name
+	validate_upstream_runtime
 
 	# Replace binaries atomically. A direct cp can fail with ETXTBSY while the
 	# current executable is mapped by a running Sysrunc service.
 	install_host_binary "${artifacts_dir}/sysrunc-fs" "${host_bin}/sysrunc-fs"
 	install_host_binary "${artifacts_dir}/sysrunc" "${host_bin}/sysrunc"
+	for name in sysrunc-oci-runtime sysrunc-oci-prep sysrunc-oci-hook; do
+		install_host_binary "${artifacts_dir}/${name}" "${host_bin}/${name}"
+	done
 	install_host_binary "${artifacts_dir}/sysrunc-admission" "${host_bin}/sysrunc-admission"
 	if [[ "${sysrunc_snapshotter_enabled}" == "true" ]]; then
 		install_host_binary "${artifacts_dir}/sysrunc-snapshotter" "${host_bin}/sysrunc-snapshotter"
+	fi
+	if [[ -n "${sysrunc_upstream_runtime}" ]]; then
+		printf '%s\n' "${sysrunc_upstream_runtime}" >"${host_bin}/sysrunc-oci-runtime.runtime"
+	else
+		rm -f "${host_bin}/sysrunc-oci-runtime.runtime"
 	fi
 
 	# Keep track of the sysrunc version installed on the host (upgrade purposes).
 	echo "${sysrunc_version}" >${host_var_lib_sysrunc_deploy_k8s}/sysrunc_installed_version
 	echo "${sysrunc_snapshotter_enabled}" >${host_var_lib_sysrunc_deploy_k8s}/sysrunc_snapshotter_enabled
+	printf '%s\n' "${sysrunc_upstream_runtime}" >"${host_var_lib_sysrunc_deploy_k8s}/sysrunc_oci_upstream_runtime"
+}
+
+function validate_upstream_runtime() {
+	if [[ -n "${sysrunc_upstream_runtime}" ]]; then
+		[[ "${sysrunc_upstream_runtime}" == /* && "${sysrunc_upstream_runtime}" != *$'\n'* && "${sysrunc_upstream_runtime}" != *$'\r'* ]] ||
+			die "SYSRUNC_OCI_UPSTREAM_RUNTIME must be one absolute path"
+		[[ -x "${host_etc%/etc}${sysrunc_upstream_runtime}" ]] ||
+			die "upstream OCI runtime is not executable on host: ${sysrunc_upstream_runtime}"
+	fi
+}
+
+function selected_host_runtime_binary() {
+	if [[ -n "${sysrunc_upstream_runtime}" ]]; then
+		echo "${host_bin#/host}/sysrunc-oci-runtime"
+	else
+		echo "${host_bin#/host}/sysrunc"
+	fi
 }
 
 function install_host_binary() {
@@ -305,11 +334,13 @@ function install_host_binary() {
 function rm_sysrunc_from_host() {
 	rm -f "${host_bin}/sysrunc-fs"
 	rm -f "${host_bin}/sysrunc"
+	rm -f "${host_bin}/sysrunc-oci-runtime" "${host_bin}/sysrunc-oci-prep" "${host_bin}/sysrunc-oci-hook" "${host_bin}/sysrunc-oci-runtime.runtime"
 	rm -f "${host_bin}/sysrunc-snapshotter"
 	rm -f "${host_bin}/sysrunc-admission"
 
 	rm -f "${host_var_lib_sysrunc_deploy_k8s}/sysrunc_installed_version"
 	rm -f "${host_var_lib_sysrunc_deploy_k8s}/sysrunc_snapshotter_enabled"
+	rm -f "${host_var_lib_sysrunc_deploy_k8s}/sysrunc_oci_upstream_runtime"
 }
 
 function copy_sysrunc_env_config_to_host() {
@@ -413,6 +444,7 @@ EOF
 }
 
 function install_sysrunc() {
+	validate_upstream_runtime
 	# Sysrunc could potentially be already installed (during upgrades),
 	# so stop it first to ensure that copy instructions below can
 	# succeed.
@@ -615,7 +647,7 @@ function config_crio_for_sysrunc() {
 		dasel put string -f "${host_crio_conf_file}" -p toml -m 'crio.storage_option.[]' "overlay.mountopt=metacopy=on"
 	fi
 
-	local runtime_path="${host_bin#/host}/sysrunc"
+	local runtime_path=$(selected_host_runtime_binary)
 	dasel put object -f "${host_crio_conf_file}" -p toml -t string -t string -t string "crio.runtime.runtimes.sysrunc" \
 		"runtime_path=${runtime_path}" "runtime_type=oci" "monitor_path=/usr/local/bin/crio-conmon"
 	dasel put string -f "${host_crio_conf_file}" -p toml "crio.runtime.runtimes.sysrunc.allowed_annotations.[0]" \
@@ -664,7 +696,7 @@ function config_containerd_for_sysrunc() {
 	if [ ! -f "${host_containerd_conf_file_backup}" ]; then
 		cp "${host_containerd_conf_file}" "${host_containerd_conf_file_backup}"
 	fi
-	config_containerd_runtime "sysrunc" "${host_bin#/host}/sysrunc"
+	config_containerd_runtime "sysrunc" "$(selected_host_runtime_binary)"
 	if [[ "${sysrunc_snapshotter_enabled}" == "true" ]]; then
 		dasel put string -f "${host_containerd_conf_file}" -p toml -s "proxy_plugins.sysrunc.type" -v "snapshot"
 		dasel put string -f "${host_containerd_conf_file}" -p toml -s "proxy_plugins.sysrunc.address" -v "/run/sysrunc-snapshotter.sock"
@@ -766,7 +798,7 @@ ${snapshotter_config}
 
 [plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.sysrunc.options]
   SystemdCgroup = true
-  BinaryName = "${host_bin#/host}/sysrunc"
+  BinaryName = "$(selected_host_runtime_binary)"
 
 [plugins.'io.containerd.cri.v1.images'.registry]
   config_path = "/var/lib/rancher/k3s/agent/etc/containerd/certs.d"
@@ -808,7 +840,7 @@ ${snapshotter_config}
 
 [plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.sysrunc.options]
   SystemdCgroup = true
-  BinaryName = "${host_bin#/host}/sysrunc"
+  BinaryName = "$(selected_host_runtime_binary)"
 EOF
 	fi
 	if [[ "$config_before" != "$(sed '/^[[:space:]]*$/d' "${host_k3s_containerd_conf_template}" | sha256sum | cut -c1-64)" ]]; then
@@ -1040,7 +1072,7 @@ function is_sysrunc_upgraded() {
 function is_sysrunc_artifact_changed() {
 	local artifacts_dir name source installed source_hash installed_hash
 	artifacts_dir=$(get_artifacts_dir)
-	local names=(sysrunc sysrunc-fs sysrunc-admission)
+	local names=(sysrunc sysrunc-fs sysrunc-admission sysrunc-oci-runtime sysrunc-oci-prep sysrunc-oci-hook)
 	if [[ "${sysrunc_snapshotter_enabled}" == "true" ]]; then
 		names+=(sysrunc-snapshotter)
 	fi
@@ -1066,6 +1098,7 @@ function is_sysrunc_artifact_changed() {
 function is_sysrunc_config_changed() {
 	local sysrunc_fs_config=""
 	local sysrunc_snapshotter_config="true"
+	local sysrunc_upstream_runtime_config=""
 	local sysrunc_sysctl_config=""
 	local sysrunc_mod_config=""
 
@@ -1077,10 +1110,24 @@ function is_sysrunc_config_changed() {
 	if [ -f ${host_var_lib_sysrunc_deploy_k8s}/sysrunc_snapshotter_enabled ]; then
 		sysrunc_snapshotter_config=$(cat ${host_var_lib_sysrunc_deploy_k8s}/sysrunc_snapshotter_enabled)
 	fi
+	if [ -f ${host_var_lib_sysrunc_deploy_k8s}/sysrunc_oci_upstream_runtime ]; then
+		sysrunc_upstream_runtime_config=$(cat ${host_var_lib_sysrunc_deploy_k8s}/sysrunc_oci_upstream_runtime)
+	fi
 
 	if [ "$sysrunc_fs_config" != "$SYSRUNC_FS_CONFIG" ] || \
-		[ "$sysrunc_snapshotter_config" != "$sysrunc_snapshotter_enabled" ]; then
-		echo "Sysrunc operational settings have changed -- sysrunc-fs: ${SYSRUNC_FS_CONFIG}, snapshotter-enabled: ${sysrunc_snapshotter_enabled}"
+		[ "$sysrunc_snapshotter_config" != "$sysrunc_snapshotter_enabled" ] || \
+		[ "$sysrunc_upstream_runtime_config" != "$sysrunc_upstream_runtime" ]; then
+		echo "Sysrunc operational settings have changed -- sysrunc-fs: ${SYSRUNC_FS_CONFIG}, snapshotter-enabled: ${sysrunc_snapshotter_enabled}, upstream-runtime: ${sysrunc_upstream_runtime}"
+		return 0
+	fi
+	if [[ -n "${sysrunc_upstream_runtime}" ]]; then
+		if [[ ! -f "${host_bin}/sysrunc-oci-runtime.runtime" ]] ||
+			[[ "$(cat "${host_bin}/sysrunc-oci-runtime.runtime")" != "${sysrunc_upstream_runtime}" ]]; then
+			echo "Sysrunc OCI runtime selection file changed"
+			return 0
+		fi
+	elif [[ -e "${host_bin}/sysrunc-oci-runtime.runtime" ]]; then
+		echo "Sysrunc OCI runtime selection file remains after switching to the bundled runtime"
 		return 0
 	fi
 

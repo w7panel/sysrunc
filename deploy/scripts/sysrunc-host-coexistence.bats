@@ -13,13 +13,47 @@ setup() {
   host_k3s_containerd_conf_template_backup="$host_k3s_containerd_conf_template.orig"
   get_artifacts_dir() { echo "$test_root/artifacts"; }
   restart_k3s() { :; }
-  for name in sysrunc sysrunc-fs sysrunc-admission sysrunc-snapshotter; do
+  for name in sysrunc sysrunc-fs sysrunc-admission sysrunc-snapshotter sysrunc-oci-runtime sysrunc-oci-prep sysrunc-oci-hook; do
     printf '#!/bin/sh\n' > "$test_root/artifacts/$name"
     chmod +x "$test_root/artifacts/$name"
   done
   printf 'old Sysbox runtime\n' > "$host_bin/sysbox-runc"
   printf 'old Sysbox lite runtime\n' > "$host_bin/sysbox-runc-lite"
   sysrunc_snapshotter_enabled=false
+  sysrunc_upstream_runtime=""
+}
+
+@test "host installer selects the OCI adapter only with an explicit upstream runtime" {
+  mkdir -p "$test_root/usr/bin"
+  printf '#!/bin/sh\n' >"$test_root/usr/bin/runc"
+  chmod +x "$test_root/usr/bin/runc"
+  sysrunc_upstream_runtime=/usr/bin/runc
+  copy_sysrunc_to_host
+  [ "$(cat "$host_bin/sysrunc-oci-runtime.runtime")" = /usr/bin/runc ]
+  [ "$(selected_host_runtime_binary)" = "$host_bin/sysrunc-oci-runtime" ]
+  config_k3s_containerd_for_sysrunc
+  grep -Fq "BinaryName = \"$host_bin/sysrunc-oci-runtime\"" "$host_k3s_containerd_conf_template"
+  sysrunc_upstream_runtime=""
+  run is_sysrunc_config_changed
+  [ "$status" -eq 0 ]
+  rm_sysrunc_from_host
+  [ ! -e "$host_bin/sysrunc-oci-runtime.runtime" ]
+}
+
+@test "invalid upstream runtime is rejected before host binaries change" {
+  sysrunc_upstream_runtime=/missing/runc
+  run copy_sysrunc_to_host
+  [ "$status" -ne 0 ]
+  [ ! -e "$host_bin/sysrunc" ]
+  [ ! -e "$host_bin/sysrunc-oci-runtime" ]
+}
+
+@test "invalid upstream runtime is rejected before stopping the existing service" {
+  sysrunc_upstream_runtime=/missing/runc
+  stop_sysrunc() { printf 'stopped\n' >"$test_root/stopped"; }
+  run install_sysrunc
+  [ "$status" -ne 0 ]
+  [ ! -e "$test_root/stopped" ]
 }
 
 @test "host binary install and removal leave old Sysbox binaries intact" {

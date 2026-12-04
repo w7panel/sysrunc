@@ -65,6 +65,10 @@ spec:
         env:
         - name: SYSRUNC_INSTALL_MODE
           value: {{ if $nested }}nested{{ else }}host{{ end }}
+        {{- with .Values.ociAdapter.upstreamRuntimePath }}
+        - name: SYSRUNC_OCI_UPSTREAM_RUNTIME
+          value: {{ . | quote }}
+        {{- end }}
         {{- if not $nested }}
         - name: SYSRUNC_SNAPSHOTTER_ENABLED
           value: {{ .Values.snapshotter.enabled | quote }}

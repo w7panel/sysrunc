@@ -7,6 +7,11 @@ installMode: auto
 runtimeClassName: sysrunc
 # Enable after the old chart relinquishes ownership of its RuntimeClasses.
 
+# Empty keeps the bundled Sysrunc runtime. An absolute path selects an
+# unmodified OCI runtime through the FS-owned adapter.
+ociAdapter:
+  upstreamRuntimePath: ""
+
 installer:
   enabled: true
   # host mode only: set cleanup for an explicit node-level rollback.

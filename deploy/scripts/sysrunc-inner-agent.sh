@@ -18,6 +18,7 @@ original=$agent_dir/original-config-v3.toml.tmpl
 original_absent=$agent_dir/original-config-v3.toml.tmpl.absent
 image_bins=/opt/sysrunc/bin/generic
 image_script=/opt/sysrunc/scripts/sysrunc-inner-k3s.sh
+upstream_runtime=${SYSRUNC_OCI_UPSTREAM_RUNTIME:-}
 target_pid=
 
 die() { echo "sysrunc-inner-agent: $*" >&2; exit 1; }
@@ -65,7 +66,9 @@ in_node() {
 active_has_lite() {
   [ -f "$active_config" ] || return 1
   grep -Fq 'runtimes.sysrunc]' "$active_config" || return 1
-  grep -Fq "$node_bin_dir/sysrunc" "$active_config" || return 1
+  expected_runtime=$node_bin_dir/sysrunc
+  [ -z "$upstream_runtime" ] || expected_runtime=$node_bin_dir/sysrunc-oci-runtime
+  grep -Fq "BinaryName = \"$expected_runtime\"" "$active_config" || return 1
   grep -Fq 'snapshotter = "sysrunc"' "$active_config" || return 1
 }
 
@@ -95,6 +98,9 @@ status() {
 stage_payload() {
   [ -x "$image_bins/sysrunc" ] || die "missing sysrunc in image"
   [ -x "$image_bins/sysrunc-fs" ] || die "missing sysrunc-fs in image"
+  for name in sysrunc-oci-runtime sysrunc-oci-prep sysrunc-oci-hook; do
+    [ -x "$image_bins/$name" ] || die "missing $name in image"
+  done
   [ -x "$image_bins/sysrunc-snapshotter" ] || die "missing sysrunc-snapshotter in image"
 	[ -x "$image_bins/fusermount3" ] || die "missing fusermount3 in image"
   [ -x "$image_bins/fuse-overlayfs" ] || die "missing fuse-overlayfs in image"
@@ -104,15 +110,21 @@ stage_payload() {
   [ -r "$image_script" ] || die "missing sysrunc-inner-k3s.sh in image"
   # A content-derived release directory leaves running executables intact
   # while a new image is installed. The config names the exact release.
-  release=$(sha256sum "$image_bins/sysrunc" "$image_bins/sysrunc-fs" "$image_bins/sysrunc-snapshotter" "$image_bins/fusermount3" "$image_bins/fuse-overlayfs" \
-    "$image_bins/rsync" "$image_script" | sha256sum | cut -d ' ' -f 1)
+  release=$({ sha256sum "$image_bins/sysrunc" "$image_bins/sysrunc-fs" "$image_bins/sysrunc-snapshotter" "$image_bins/fusermount3" "$image_bins/fuse-overlayfs" \
+    "$image_bins/sysrunc-oci-runtime" "$image_bins/sysrunc-oci-prep" "$image_bins/sysrunc-oci-hook" "$image_bins/rsync" "$image_script"; \
+    printf 'upstream=%s\n' "$upstream_runtime"; } | sha256sum | cut -d ' ' -f 1)
   node_bin_dir=$node_agent_dir/releases/$release/bin/generic
   release_dir=$agent_dir/releases/$release
-  if [ ! -x "$release_dir/bin/generic/sysrunc" ] || [ ! -r "$release_dir/scripts/sysrunc-inner-k3s.sh" ]; then
+  if [ ! -x "$release_dir/bin/generic/sysrunc" ] || [ ! -r "$release_dir/scripts/sysrunc-inner-k3s.sh" ] ||
+    { [ -n "$upstream_runtime" ] && { [ ! -x "$release_dir/bin/generic/sysrunc-oci-runtime" ] ||
+      [ "$(cat "$release_dir/bin/generic/sysrunc-oci-runtime.runtime" 2>/dev/null)" != "$upstream_runtime" ]; }; }; then
     mkdir -p "$agent_dir/releases"
     stage=$agent_dir/releases/.stage-$$
     mkdir -p "$stage/bin/generic" "$stage/scripts"
     cp -a "$image_bins/." "$stage/bin/generic/"
+    if [ -n "$upstream_runtime" ]; then
+      printf '%s\n' "$upstream_runtime" >"$stage/bin/generic/sysrunc-oci-runtime.runtime"
+    fi
     cp "$image_script" "$stage/scripts/sysrunc-inner-k3s.sh"
     chmod 0755 "$stage/scripts/sysrunc-inner-k3s.sh"
     if [ ! -d "$release_dir" ]; then
@@ -173,6 +185,13 @@ request_restart() {
 }
 
 install_once() {
+  case "$upstream_runtime" in
+    ""|/*) ;;
+    *) die "SYSRUNC_OCI_UPSTREAM_RUNTIME must be an absolute path" ;;
+  esac
+  case "$upstream_runtime" in
+    *[![:print:]]*) die "SYSRUNC_OCI_UPSTREAM_RUNTIME must be one printable path" ;;
+  esac
   mkdir -p "$agent_dir"
   stage_payload
   save_original
