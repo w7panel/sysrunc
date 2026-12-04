@@ -36,6 +36,10 @@
   restartCount 均未变化。重启后新建 FS Pod
   `sysrunc-after-installer-publish-1204` 一次启动为 1/1 Running，OCI
   `net.ipv4.ip_unprivileged_port_start=1024` 在容器内读回 1024。
+- 同镜像重启外层 installer 后，新 Pod `w7panel-sysrunc-installer-vwhn5`
+  1/1 Running。installer 日志显示仅重载 AppArmor 规则和节点标签，未重启
+  K3s 或删除现有 Pod；Rocky 10 Pod 与专用 CKM Server 的 UID、containerID、
+  restartCount 均未改变，节点保持 Ready。
 - 本轮 `runc` 和 `fs` 的 `go test ./...` 通过。上述测试 Pod 与系统盘 PVC
   暂留专用 CKM，供复核持久数据。
 
