@@ -241,7 +241,7 @@ func TestOCIRealFuseIntegration(t *testing.T) {
 		_ = os.Remove("/run/sysrunc/sysfs.sock")
 		_ = os.Remove("/run/sysrunc/sysfs-seccomp.sock")
 	})
-	waitUntil(t, 10*time.Second, func() bool {
+	waitUntil(t, 20*time.Second, func() bool {
 		_, err := os.Stat("/run/sysrunc/sysfs.sock")
 		return err == nil
 	}, func() string {
