@@ -1,12 +1,16 @@
 ---
 name: sysrunc-in-sysrunc-test
-description: Validate Sysrunc on L0 with a systemd image and in a nested CKM K3s cluster, including L1 runtime installation and L2 workload persistence.
+description: Validate a dedicated Sysrunc-in-Sysrunc CKM K3s cluster and its L2 workloads with the historical nested acceptance matrix. For current L0/L1 systemd, Docker, or unchanged OCI runtime validation, use sysrunc-runtime-validation.
 ---
 
 # Sysrunc nested integration test
 
-Use this skill when testing Sysrunc on L0 or accepting it in an L0 Kubernetes →
-L1 CKM K3s → L2 workload topology. Read [the acceptance matrix](references/acceptance-matrix.md)
+For a current L0/L1 systemd or Docker workload, or the FS-owned OCI adapter
+with an unchanged runc or crun, use [sysrunc-runtime-validation](../sysrunc-runtime-validation/SKILL.md).
+This skill keeps the dedicated CKM and L2 acceptance history.
+
+Use this skill when accepting a dedicated L0 Kubernetes → L1 CKM K3s → L2
+workload topology. Read [the acceptance matrix](references/acceptance-matrix.md)
 before changing the cluster. Record the image digest or binary hash, chart
 revision, CKM identity, storage class, Pod names, and failed assertions.
 
