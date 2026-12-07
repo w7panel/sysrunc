@@ -1,5 +1,231 @@
 # 218 集群集成测试（2026-11-23）
 
+## 2026-12-07 `/dev/fuse` 修复版与完整嵌套复测
+
+- 本次测试镜像
+  `ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:it-218-20261207-fuse-statx-rawio`
+  的 registry digest 为
+  `sha256:4088e94d6d21917a233e54bab768d59c99a3cafee1ce79e192fd059c0809c05f`。
+  包含工作区 FS `/dev/fuse` 修复及此前已测的 userns `CAP_SYS_RAWIO` 改动。
+  外层 Helm `default/w7panel-sysrunc` revision 32 已安装，installer 的 imageID
+  与 digest 一致；宿主 `sysrunc` SHA256
+  `580c45e660064207a9578ee1a6db404b2b336eb1ad27524ba08973c2d2c5e4aa`，
+  `sysrunc-fs` SHA256
+  `93c6288fc3215193a24f68636f3d3a58a9ebd626e8c340b86869677cdfa8f2ef`，
+  均与构建产物一致，节点标签为 `sysrunc-runtime=running`。
+- 第一次测试镜像 `it-218-20261207-fuse-mount-rawio` 在外层 revision 31
+  暴露新问题：FS 挂载 helper 进入尚无 procfs 的容器挂载命名空间后，读取
+  `/proc/self/fdinfo` 比较 mount ID 失败，FS Pod 停在 `ContainerCreating`。
+  修复为对已打开的 `/dev` 和 `/dev/fuse` fd 直接调用 `statx(STATX_MNT_ID)`；
+  新增无 procfs chroot 单元测试，`go test ./fs/recovery` 通过。
+- revision 32 安装时，CKM 的旧 Failed Pod 因
+  `etcdpod.k3k.io/finalizer` 保留删除中的旧 UID，阻塞 FS 迁移；仅清理这些
+  已失败、正在删除的测试 Pod 终结器，未删除 PVC。安装器最终完成并取消
+  node cordon。新建的 L0 FS Pod `sysrunc-fuse-device-userns` 和
+  `sysrunc-fuse-device-default` 均 Ready、无 `/dev/fuse` hostPath，设备为可打开
+  的 10:229；两种 `hostUsers` 模式下 `/dev/fuse` 都恰好有一条独立 devtmpfs
+  挂载，`/proc/cpuinfo` 都恰好有一条 FUSE 挂载。TAPD 需求
+  `1162789787001016401` 的现场断言在**本测试镜像**上通过。
+- 专用 CKM `k3k-console-164315/ckm-sysrunc-fresh-1125` 当前 Server Pod
+  `k3k-ckm-sysrunc-fresh-1125-server-7b6d8cdf4f-rwhrx` UID
+  `e7661e93-d12d-419a-b48c-654f514f4e57`，外层为 `sysrunc`、
+  `hostUsers:false`，2/2 Ready；其 `/dev/fuse` 可打开且只有一条独立挂载。
+  L1 Helm 升至 revision 77，CRI `sysrunc` handler 使用 snapshotter
+  `sysrunc`，`BinaryName` 指向 release
+  `c68ee18d7529c0dbb9d3787addaf086d0ca01c4002ffef67b1658fae545550f9`，
+  内层 `sysrunc` 和 `sysrunc-fs` SHA256 与上述测试镜像一致。原生 `runc`
+  handler 保留，无旧 nested handler，`images.runtime_platforms.sysrunc`
+  指向 `sysrunc` snapshotter；FS 与 snapshotter socket 存在。
+- L1 升级重启后，新建 L2 `sysrunc-nested-fresh-1207c` UID
+  `5812010c-e840-4335-9671-9d5e7f70bc91`，CRI sandbox
+  `51cf8575611521d83f4b800faed6bd8f4d5cccbb68dae387ff04fa005a416ac7`
+  为 `SANDBOX_READY`、handler `sysrunc`，nginx HTTP 正常。FS Pod
+  `sysrunc-nested-fs-1207b` 在新二进制下取得 Ready sandbox，
+  `/dev/fuse` 可打开且恰好一条挂载；静态直接 syscall 探针 SHA256
+  `6aae068638d74d0a9c6680b05f84700f736dd2c7a59a1fbe9fe4ad03ad1b5654`
+  验证 UUID `statx`、`getdents64` 游标与回绕、相对路径安全检查、只读 memfd
+  和 FUSE 回退均通过。首次传输探针被截断导致退出 139；校验 SHA256 并
+  重传完整文件后通过，此错误不属于 Sysrunc 运行时。
+- `local-path` 两只新 PVC 挂入 L2 nginx 后，原镜像的 `index.html` 与
+  `50x.html` 出现在空 webroot，HTTP 正常。写入 webroot 和 `/srv/data`
+  标记后仅重建 Pod，UID 从
+  `89978788-201c-4676-b299-57dcc7e80595` 变为
+  `05738085-439a-4d94-9308-f80c6717fb8f`；两处标记和 HTTP 均保留。
+  内层升到新镜像后仍保留。L1 同镜像 Chart 重装至 revision 78，CKM
+  Server UID、容器 ID、重启数 2，以及三个 L2 Pod UID 和重启数未变化；
+  FS 探针、PVC 标记和 HTTP 复查通过。
+- L0 Ubuntu 26.04 与 OpenCloudOS 9 systemd 用例在本镜像下均通过；
+  OpenCloudOS 9 三个 mount unit 仍按条件跳过，三种文件系统未实际挂载。
+  L1 仅有 `local-path` StorageClass，真实 CSI 用例不适用。本次为 CCR 测试
+  镜像和源码 Chart 集成验收，尚不是正式发布制品验收。专用 PVC 保留供审查。
+
+## 2026-12-07 `/dev/fuse` 工单复测与技能验收项
+
+- TAPD 需求 `1162789787001016401` 要求 FS 负责恢复 `/dev/fuse` 的独立挂载，
+  不能仅靠 10:229 设备节点，也不能把挂载重新加到 runc。已在
+  `skills/sysrunc-in-sysrunc-test` 增加双 Pod fixture、检查脚本与验收矩阵行。
+- 218 当前外层 revision 30 测试镜像上，新建 `default/sysrunc-fuse-device-userns`
+  （UID `568acdbb-de5b-4089-b621-a4d7659ca629`）与
+  `default/sysrunc-fuse-device-default`（UID
+  `34e90b66-3bdb-4c19-a5ca-e5e0c60ad011`）。两者均 Ready，FS 注解生效，
+  `/dev/fuse` 是可打开的 10:229 字符设备，`/proc/cpuinfo` 各有一条 FUSE 挂载。
+  前者 `hostUsers:false`，`/dev/fuse` 有一条独立 devtmpfs 挂载；后者未设置
+  `hostUsers`，`/dev/fuse` 挂载数为 **0**。新检查脚本明确失败。因此该工单
+  在当前部署版本上**未通过**。CKM Server Pod 内 `/dev/fuse` 有一条独立挂载。
+- 工作区 FS 修复仍未部署到 218；`go test ./fs/recovery` 通过仅证明本地
+  单元测试，不能将工单标为通过。两个新对照 Pod 暂留现场供复核。
+
+## 2026-12-07 技能新增 OpenCloudOS 9 用例与嵌套复测
+
+- `skills/sysrunc-in-sysrunc-test` 新增 OpenCloudOS 9 fixture、检查脚本和验收矩阵行。
+  在 L0 218 应用新 fixture 后，`default/sysrunc-systemd-opencloudos-9`
+  2/2 Ready；应用容器首次等待 rootfs sidecar 后重试 1 次。检查脚本验证 PID 1
+  为 systemd、systemd `running`、无失败单元、两个 target active、三个原版
+  mount unit 的 `ConditionResult=no`，且三种文件系统未挂载。PID 1 和 exec
+  均无 `CAP_SYS_RAWIO`，30 秒内 Pod UID、容器启动时间及重启数不变。镜像 ID 为
+  `docker.io/opencloudos/opencloudos9-init@sha256:9d6e268496baf370e7b48d2e29d4eb34ca9719b499da2adbac5e62d0a5e3eb7c`。
+  专用 PVC 与 Pod 保留供审查。
+- 外层 Helm `default/w7panel-sysrunc` revision 30 仍运行
+  `it-218-20261207-userns-rawio` 测试镜像。专用 CKM
+  `k3k-console-164315/ckm-sysrunc-fresh-1125` 的新 Server Pod 使用
+  `sysrunc`、`hostUsers:false`，L1 CRI `sysrunc` handler 的 `BinaryName` 为
+  `/var/lib/rancher/k3s/sysrunc-inner/releases/ccb4860df299a3d71a0f7a4b59852cce81714029ea21a2629098ac089572cea5/bin/generic/sysrunc`，
+  SHA256 `aaa90507d4146a4a905df15f854c2c6b672287eba9c32274605b625ddaf53cc4`，
+  snapshotter 为 `sysrunc`。L1 二进制与本次 L0 新镜像版本不同。
+- 新建 L2 `default/sysrunc-nested-check-1207`，UID
+  `3453adeb-fad4-43b4-b463-6f460b5901ca`，CRI sandbox
+  `4132390b3d7900d08c70df3a749d3cc823433bdb692d7037a8c7450b41a7f0c6`
+  为 `SANDBOX_READY`、handler `sysrunc`；nginx HTTP 返回默认页面。
+  现有 FS、disk、rootfs 三个 L2 Pod 也有 Ready sandbox；FS Pod 成功读取
+  `/proc/sys/kernel/random/uuid` 和 `/proc/meminfo`，disk Pod 的 nginx
+  `index.html` 仍在。此次未重建 PVC Pod、未重测持久标记和 L1 同镜像重装；
+  不能据此判定整个验收矩阵通过。
+
+## 2026-12-07 Sysrunc 自动处理用户命名空间的 systemd mount 条件
+
+- 从干净 `1908f2e` 克隆，仅加入 `runc/lite.go`、`runc/exec.go` 和
+  `runc/lite_test.go` 的 Sysrunc 改动构建测试镜像；未包含工作区未提交的
+  FS `/dev/fuse` 修复。镜像为
+  `ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:it-218-20261207-userns-rawio`，
+  digest `sha256:36e14105ad3eebce7d813b537cca7da9c2b8c2bc72c796e61ddd5f78f34ffba8`。
+  外层 Helm `default/w7panel-sysrunc` 升至 revision 30；安装结束后节点
+  `sysrunc-runtime=running`、Ready，宿主 `/usr/bin/sysrunc` SHA256 为
+  `61065321a4f647c3c2ac02f05a0522f53503aee7f0e70699f4634c0755b93190`，
+  与构建产物一致。
+- 改动只对带用户命名空间的嵌套系统容器，在初始 OCI 能力集和后续
+  `runc exec` 能力集中去掉 `CAP_SYS_RAWIO`；未设置 `hostUsers:false` 的路径
+  保持原能力集。`go test ./runc` 通过。
+- 独立 OpenCloudOS 9 Pod 使用全新 `local-path` PVC、原版 systemd unit、
+  `hostUsers:false`，容器命令直接为 `/sbin/init`，没有 `setpriv`、Pod
+  `capabilities.drop` 或 `systemctl mask`。Pod 最终 2/2 Running，应用容器
+  首次因 sidecar OCI 元数据未就绪重试 1 次；PID 1 与 `kubectl exec` 进程的
+  `CapBnd/CapEff` 均为 `000001fffffdffff`，UID 映射为
+  `0 2914910208 65536`。systemd 为 `running`，失败单元 0，
+  `basic.target`、`multi-user.target` 均 active；三个原版 mount unit 均为
+  loaded/inactive 且 `ConditionResult=no`。这三个文件系统仍未实际挂载。
+- 测试 Pod 和专用 PVC 已删除；218 当前保留 revision 30 测试镜像。
+
+## 2026-12-07 不屏蔽 OpenCloudOS 9 三个 mount 单元的验证
+
+- 三个原版 unit 均包含 `ConditionCapability=CAP_SYS_RAWIO`。独立
+  `hostUsers:false` OpenCloudOS 9 Pod 使用新的 1Gi `local-path` PVC 和
+  sysrunc rootfs 注解，未屏蔽或修改 unit。
+- 仅在 Kubernetes 容器 `securityContext.capabilities.drop` 设置
+  `SYS_RAWIO` 未生效：Sysrunc 嵌套系统容器路径会重写 OCI 能力集，
+  PID 1 的 `CapBnd` 仍为 `000001ffffffffff`；三个 unit 仍失败，
+  systemd 为 `degraded`。
+- 改为以 `/usr/bin/setpriv --bounding-set=-sys_rawio --inh-caps=-sys_rawio
+  --ambient-caps=-sys_rawio /sbin/init` 启动并复用同一未屏蔽的 PVC。
+  PID 1 的 `CapBnd`、`CapEff` 均为 `000001fffffdffff`；Pod 2/2 Running，
+  systemd 为 `running`，`basic.target` 和 `multi-user.target` 均 active，
+  失败单元为 0。三个 unit 都是 `static`（非 masked）、`inactive`、
+  `ConditionResult=no`。因此其挂载未执行，`/sys/kernel/{debug,tracing,config}`
+  仍没有相应独立挂载。这验证了不屏蔽 unit 的启动方式，并不使这三种
+  文件系统在用户命名空间内可挂载。
+- 测试 Pod 和专用 PVC 已删除。
+
+## 2026-12-07 debugfs、tracefs、configfs 挂载权限对照
+
+- 在 218 创建两只独立 OpenCloudOS 9 Pod，均使用 `sysrunc`、非特权容器、
+  显式添加 `SYS_ADMIN`，AppArmor 与 seccomp 均为 `Unconfined`；仅
+  `hostUsers` 不同。两者首次 Ready，重启 0 次。
+- `hostUsers: false` 的 UID 映射为 `0 1986330624 65536`；默认
+  `hostUsers` 的映射为 `0 0 4294967295`。两者 `CapEff` 均为
+  `00000000a82425fb`，AppArmor 均为 `unconfined`。
+- 在容器内分别尝试挂载到 `/tmp` 独立目录：默认 `hostUsers` 组的
+  debugfs、tracefs、configfs、tmpfs 全部成功；`hostUsers: false` 组
+  只有 tmpfs 成功，前三种均为 `permission denied`（mount 退出码 32）。
+  成功的挂载已立即卸载。对照表明，这三种内核文件系统不允许从该用户
+  命名空间挂载；容器内的 `SYS_ADMIN` 无法替代初始用户命名空间中的权限。
+  这不是 AppArmor、seccomp、缺少容器内 `SYS_ADMIN` 或普通 mount 能力
+  的问题。两只临时 Pod 已删除。
+
+## 2026-12-07 从干净 main 发布到 218 并复测 OpenCloudOS 9
+
+- 本地 `main` 与 `origin/main` 均为 `1908f2e`。在独立干净克隆中执行
+  `make build-image IMAGE_TAG=it-218-20261207-main-1908f2e`，未包含工作区
+  未提交改动。镜像推送到
+  `ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:it-218-20261207-main-1908f2e`，
+  registry digest 为
+  `sha256:b46db650a644dfdabfc02f9c409dcd525049532f037b108ec011bb846d5a2983`。
+- 218 外层 `default/w7panel-sysrunc` Helm release 升至 revision 29，
+  installer 和 admission Pod 均使用该 digest 且 Ready。安装器完成后节点标签
+  回到 `sysrunc-runtime=running`，宿主 `sysrunc`、`sysrunc-fs`、snapshotter
+  的 SHA256 分别为 `83a57f9242bbd9c29237890f8349f91afa8444ec02ecad04f38d12770a626450`、
+  `6309c8b57edfc615edb6c39e40ea5575e3c1c54ade440efe6baaf6049877c3f9`、
+  `0035772df72ab08a7c6c99e1e2ddd1ecf7b6709ec609f01b075a9938daa219b5`，
+  与本次构建输出一致。Helm 的 `--wait` 先于宿主安装器结束，因此实际验收
+  以宿主哈希及 `sysrunc-runtime=running` 为准。
+- 新建独立 PVC 和 `hostUsers: false` OpenCloudOS 9 Pod，未设置 AppArmor，
+  使用未经屏蔽 systemd mount 单元的新 rootfs。Pod 最终 Ready，PID 1 为
+  systemd，`basic.target` 与 `multi-user.target` active；systemd 仍为
+  `degraded`，失败单元仍是 debugfs、tracefs、configfs 三个 mount。
+  AppArmor 实际为 `unconfined`，UID 映射 `0 264962048 65536`，
+  `CapEff=000001ffffffffff`。由此排除“218 未部署 main”是此现象的原因。
+  安装器重建的外层现有 Sysrunc Pod 与专用 CKM 的新 Server Pod 均已 Ready。
+
+## 2026-12-07 OpenCloudOS 9 systemd 非特权对照测试
+
+- TAPD 需求 1162789787001016400，镜像
+  `opencloudos/opencloudos9-init:latest` 实际解析为
+  `docker.io/opencloudos/opencloudos9-init:9.6-v20261124`。在 L0 218 的
+  `sysrunc` RuntimeClass 下，用独立 PVC 和 rootfs 注解创建三个测试 Pod，
+  均未设置 `privileged: true`。首次应用容器启动遇到
+  `sysrunc sidecar oci spec unavailable`，sidecar 启动后的重试成功；
+  三组 Pod 最终均 Ready、应用容器重启次数为 1。
+- 保持原工作负载的默认 `hostUsers` 和 AppArmor `Unconfined`，不设置
+  `persistentSpecialMounts`：PID 1 为 systemd，`systemctl is-system-running`
+  为 `running`，无失败单元，`basic.target`、`multi-user.target` 均 active，
+  `/sys/fs/cgroup` 为 cgroup2fs。由此确认该镜像在当前 Sysrunc 版本中可以
+  不开 Kubernetes `privileged` 运行。增加 `persistentSpecialMounts: true`
+  的对照结果相同。
+- 追加对照：保持默认 `hostUsers`，完全不设置 Pod 或容器的 AppArmor
+  配置，结果同样为 Pod Ready、systemd `running`、无失败单元、两个目标
+  active。容器内 `/proc/1/attr/current` 为 `unconfined`；在 218 集群的
+  当前默认策略下可以省略 AppArmor 字段，但这不证明受限 AppArmor
+  profile 也可运行。
+- 设置 `hostUsers: false` 时，默认 AppArmor 和 `Unconfined` 两组均达到
+  Pod Ready，PID 1 与两个目标正常，但 systemd 为 `degraded`。失败单元只有
+  `sys-kernel-debug.mount`、`sys-kernel-tracing.mount`、
+  `sys-kernel-config.mount`；容器日志中对应 debugfs、tracefs、configfs
+  挂载均为 `permission denied`。隔离 AppArmor 后结果不变，限制来自
+  用户命名空间下的内核文件系统挂载，而非 systemd 主流程无法启动。
+- 进一步只切换 `hostUsers: false`、完全不设置 AppArmor：容器内
+  `/proc/1/attr/current` 仍为 `unconfined`，`CapEff` 仍为
+  `000001ffffffffff`，三个挂载单元仍以 `permission denied` 失败。
+  在一次性测试 Pod 中执行 `systemctl mask --runtime` 屏蔽这三个单元并
+  `systemctl reset-failed` 后，`systemctl is-system-running` 立即变为
+  `running`，无失败单元。若需要该镜像在用户命名空间下启动后即为
+  `running`，应在镜像或持久 rootfs 中预先屏蔽这些不适用的挂载单元；
+  运行中 `--runtime` 屏蔽仅用于验证，重启后不保留。
+- 随后在测试 Pod 的持久 rootfs 中执行普通 `systemctl mask`，重建同名
+  `hostUsers: false` Pod 并复用 PVC。重建后三个单元均为 `masked`，
+  systemd 直接为 `running`，无失败单元，两个目标 active；AppArmor 仍为
+  `unconfined`。这验证了在 rootfs 启动前屏蔽三个单元的修复路径。
+- 这些 Pod 的 `/proc/1/status` 中 `CapEff` 为 `000001ffffffffff`；
+  `privileged: false` 不应被解读为容器内没有高权限。三组测试 Pod 与专用
+  PVC 在检查后均已删除，未更改原有特权工作负载。
+
 ## 2026-12-04 发布镜像与外层、内层复测
 
 - 外层 Helm `default/w7panel-sysrunc` revision 28、内层专用 CKM
@@ -2513,3 +2739,22 @@ FS 或 L0 新运行时验收。
   `sysrunc-fresh-nginx-1125` 变成 `Unknown`，已按原两个 PVC 重建为
   1/1 Running。最终专用 CKM Server 2/2 Ready、内层 installer 1/1、
   admission 1/1；原 rootfs 与特殊目录测试 Pod 均 Running。
+
+## 2026-12-07 `/dev/fuse` 独立挂载复现
+
+- 218 外层当前发布的 `main` 为 `1908f2e`。创建两个独立的
+  `runtimeClassName: sysrunc`、`sysrunc.io/fs: "true"` Pod，均使用 nginx
+  镜像执行 `sleep`，均首次 Ready、重启 0 次；仅 `hostUsers` 不同。
+- `hostUsers: false` 的 `default/sysrunc-fuse-check-218`（UID
+  `c745337d-084c-427e-87fd-389b88f82f70`）内 `/dev/fuse` 为 10:229
+  字符设备，可打开；mountinfo 中 `/dev/fuse` 恰好一条 devtmpfs 挂载，
+  `/proc/cpuinfo` 恰好一条 `sysruncfs` 挂载。
+- 未设置 `hostUsers` 的 `default/sysrunc-fuse-check-default-218`（UID
+  `6c676d06-ba39-429b-bce7-a3984b9e3a8a`）内 `/dev/fuse` 同为
+  10:229 字符设备且可打开，但 mountinfo 中 `/dev/fuse` 为零条；
+  `/proc/cpuinfo` 仍有一条 `sysruncfs` 挂载。工单所指缺少独立挂载在此复现。
+- 当前发布版 FS 的 `prepareContainerFuseDevice` 看到已有 10:229 字符设备
+  就直接返回。工作区尚未发布的修复改为比较 `/dev` 与 `/dev/fuse` 的
+  mount ID，只有后者已经独立挂载才跳过；`go test ./recovery` 通过。
+  本轮只验证已发布版复现和本地修复的单元测试，未对修复版做 218 实测。
+- 两个临时 Pod 均已删除。
