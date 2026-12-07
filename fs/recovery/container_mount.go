@@ -354,7 +354,7 @@ func applyContainerSysctls(plan containerMountPlan) error {
 }
 
 // prepareContainerFuseDevice is the pre-mount stage. It creates only the
-// missing mount target; an existing FUSE device supplied by OCI is preserved.
+// missing mount target and avoids stacking a mount over an existing one.
 func prepareContainerFuseDevice(rootfd, sourcefd int) error {
 	devfd, err := openRootPath(rootfd, "/dev")
 	if err != nil {
@@ -384,13 +384,45 @@ func prepareContainerFuseDevice(rootfd, sourcefd int) error {
 		return err
 	}
 	if stat.Mode&unix.S_IFMT == unix.S_IFCHR && unix.Major(uint64(stat.Rdev)) == 10 && unix.Minor(uint64(stat.Rdev)) == 229 {
-		return nil
+		mounted, err := fuseDeviceMounted(devfd, target)
+		if err != nil {
+			return fmt.Errorf("inspect container %s mount: %w", fuseDevicePath, err)
+		}
+		if mounted {
+			return nil
+		}
 	}
-	if stat.Mode&unix.S_IFMT != unix.S_IFREG {
+	if stat.Mode&unix.S_IFMT != unix.S_IFREG &&
+		(stat.Mode&unix.S_IFMT != unix.S_IFCHR || unix.Major(uint64(stat.Rdev)) != 10 || unix.Minor(uint64(stat.Rdev)) != 229) {
 		return fmt.Errorf("container %s is not a regular file or FUSE device", fuseDevicePath)
 	}
 	if err := unix.MoveMount(sourcefd, "", target, "", unix.MOVE_MOUNT_F_EMPTY_PATH|unix.MOVE_MOUNT_T_EMPTY_PATH); err != nil {
 		return fmt.Errorf("mount container %s: %w", fuseDevicePath, err)
 	}
 	return nil
+}
+
+func fuseDeviceMounted(devfd, targetfd int) (bool, error) {
+	devMount, err := fuseDeviceMountID(devfd)
+	if err != nil {
+		return false, err
+	}
+	targetMount, err := fuseDeviceMountID(targetfd)
+	if err != nil {
+		return false, err
+	}
+	return devMount != targetMount, nil
+}
+
+// The mount helper enters the container mount namespace before procfs exists.
+// Read the mount ID from the already-open descriptor, not /proc/self/fdinfo.
+func fuseDeviceMountID(fd int) (uint64, error) {
+	var stat unix.Statx_t
+	if err := unix.Statx(fd, "", unix.AT_EMPTY_PATH|unix.AT_STATX_SYNC_AS_STAT, unix.STATX_MNT_ID, &stat); err != nil {
+		return 0, err
+	}
+	if stat.Mask&unix.STATX_MNT_ID == 0 {
+		return 0, fmt.Errorf("statx did not return a mount ID")
+	}
+	return stat.Mnt_id, nil
 }
