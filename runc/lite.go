@@ -66,6 +66,31 @@ func prepareNestedSystemSpec(spec *specs.Spec) error {
 	return nil
 }
 
+func hasUserNamespace(namespaces []specs.LinuxNamespace) bool {
+	for _, namespace := range namespaces {
+		if namespace.Type == specs.UserNamespace {
+			return true
+		}
+	}
+	return false
+}
+
+func nestedSystemCaps(runtimeCaps []string, userNamespace bool) []string {
+	if !userNamespace {
+		return runtimeCaps
+	}
+	// Kernel debugfs, tracefs and configfs cannot be mounted from a user
+	// namespace. systemd gates their mount units on CAP_SYS_RAWIO, so omit
+	// that capability before PID 1 starts and let the units skip themselves.
+	caps := make([]string, 0, len(runtimeCaps))
+	for _, cap := range runtimeCaps {
+		if cap != "CAP_SYS_RAWIO" {
+			caps = append(caps, cap)
+		}
+	}
+	return caps
+}
+
 func nestedRuntimeCaps() ([]string, error) {
 	caps, err := capability.NewPid2(0)
 	if err != nil {
@@ -79,7 +104,7 @@ func nestedRuntimeCaps() ([]string, error) {
 }
 
 func applyNestedSystemSecurity(spec *specs.Spec, runtimeCaps []string) {
-	applyNestedSystemProcessSecurity(spec.Process, runtimeCaps)
+	applyNestedSystemProcessSecurity(spec.Process, nestedSystemCaps(runtimeCaps, hasUserNamespace(spec.Linux.Namespaces)))
 	spec.Linux.MaskedPaths = removeNestedPaths(spec.Linux.MaskedPaths, "/proc", "/proc/sys", "/proc/kcore", "/proc/kallsyms", "/proc/kmsg")
 	spec.Linux.ReadonlyPaths = removeNestedPaths(spec.Linux.ReadonlyPaths, "/proc", "/proc/sys")
 }
@@ -102,12 +127,12 @@ func applyNestedSystemProcessSecurity(process *specs.Process, runtimeCaps []stri
 	process.ApparmorProfile = ""
 }
 
-func prepareNestedSystemProcess(process *specs.Process) error {
+func prepareNestedSystemProcess(process *specs.Process, userNamespace bool) error {
 	runtimeCaps, err := nestedRuntimeCaps()
 	if err != nil {
 		return err
 	}
-	applyNestedSystemProcessSecurity(process, runtimeCaps)
+	applyNestedSystemProcessSecurity(process, nestedSystemCaps(runtimeCaps, userNamespace))
 	return nil
 }
 

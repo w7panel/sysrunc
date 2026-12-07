@@ -11,6 +11,7 @@ import (
 	"github.com/opencontainers/runtime-spec/specs-go"
 	"github.com/urfave/cli"
 	"github.com/w7panel/sysrunc/runc/libcontainer"
+	"github.com/w7panel/sysrunc/runc/libcontainer/configs"
 	"github.com/w7panel/sysrunc/runc/libcontainer/utils"
 )
 
@@ -168,7 +169,7 @@ func execProcess(context *cli.Context) (int, error) {
 		return -1, err
 	}
 	if state.Config.NestedSystemContainer {
-		if err := prepareNestedSystemProcess(p); err != nil {
+		if err := prepareNestedSystemProcess(p, state.Config.Namespaces.Contains(configs.NEWUSER)); err != nil {
 			return -1, err
 		}
 	}
