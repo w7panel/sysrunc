@@ -1,0 +1,30 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: sysrunc-fuse-device-userns
+  namespace: default
+  annotations:
+    sysrunc.io/fs: "true"
+spec:
+  runtimeClassName: sysrunc
+  hostUsers: false
+  restartPolicy: Always
+  containers:
+    - name: app
+      image: nginx:alpine
+      command: ["sleep", "36000"]
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: sysrunc-fuse-device-default
+  namespace: default
+  annotations:
+    sysrunc.io/fs: "true"
+spec:
+  runtimeClassName: sysrunc
+  restartPolicy: Always
+  containers:
+    - name: app
+      image: nginx:alpine
+      command: ["sleep", "36000"]
