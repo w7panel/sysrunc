@@ -69,11 +69,12 @@ func TestPassThrough_ReadWithNS_does_not_hold_container_lock_during_cache_miss_f
 
 	fetchStarted := make(chan struct{})
 	releaseFetch := make(chan struct{})
+	// The fake PID can belong to a real process on CI, so its UID and GID vary.
 	nss.On(
 		"NewEvent",
 		req.Pid,
-		uint32(0),
-		uint32(0),
+		mock.Anything,
+		mock.Anything,
 		&domain.AllNSs,
 		uint32(unix.CLONE_NEWNS),
 		nsenterEventReq.ReqMsg,
@@ -190,8 +191,8 @@ func TestPassThrough_ReadWithNS_coalesces_concurrent_cache_miss_fetches(t *testi
 	nss.On(
 		"NewEvent",
 		uint32(2002),
-		uint32(0),
-		uint32(0),
+		mock.Anything,
+		mock.Anything,
 		&domain.AllNSs,
 		uint32(unix.CLONE_NEWNS),
 		nsenterEventReq.ReqMsg,
