@@ -9,7 +9,7 @@ on:
         type: string
 
 permissions:
-  contents: read
+  contents: write
   packages: read
 
 jobs:
@@ -45,3 +45,12 @@ jobs:
           path: ${{ runner.temp }}/sysrunc-image.tar.gz
           compression-level: 0
           retention-days: 1
+
+      - name: Upload temporary release asset
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cp "$RUNNER_TEMP/sysrunc-image.tar.gz" "$RUNNER_TEMP/sysrunc-image-$TAG.tar.gz"
+          gh release upload "$TAG" "$RUNNER_TEMP/sysrunc-image-$TAG.tar.gz" --clobber
