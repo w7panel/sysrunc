@@ -74,11 +74,11 @@ installer tag is empty, the chart defaults it to `v{{ .Chart.AppVersion }}`.
 
 | Value | Default | Description |
 | --- | --- | --- |
-| `installer.image.repository` | `ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc` | Installer image repository. |
+| `installer.image.repository` | `ghcr.io/w7panel/sysrunc` | Installer image repository. |
 | `installer.image.tag` | `""` | Installer image tag; defaults to `v{{ .Chart.AppVersion }}`. |
 
-Images are pulled directly from the public CCR repository by default. On a
-cluster that cannot reach CCR, set `installer.image.repository` and
+Images are pulled directly from the public GHCR repository by default. On a
+cluster that cannot reach GHCR, set `installer.image.repository` and
 `installer.image.tag` to an accessible mirror containing the same build.
 
 ### Installer
