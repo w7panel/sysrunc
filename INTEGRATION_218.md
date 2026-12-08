@@ -1,5 +1,46 @@
 # 218 集群集成测试（2026-11-23）
 
+## 2026-12-08 v0.1.12 正式 GHCR Release 与 Chart 验收
+
+- GitHub Release `v0.1.12` 已发布，附件 `sysrunc-0.1.12.tgz` SHA256 为
+  `412ac055d5f26fdb2ef01876b1f3de8ec8e9a730a3dc21a423b2e592ee1e6cf5`。
+  正式镜像 `ghcr.io/w7panel/sysrunc:v0.1.12` 的 index digest 为
+  `sha256:137581b5dc6d46225f7d4c669e90bce936f43afaae668632bbfb50f503a31eb9`，
+  config ID 为 `sha256:b0c78555a5222f141bb4a4a33047b38da03e6a2af6aa4d509f2a10a52ca870d6`。
+  发布 Actions run `48024580786` 成功。
+- 218 直拉 GHCR 镜像层极慢并发生校验失败；首次 Helm `--atomic` 升级超时回退。
+  随后 GitHub runner 导出**正式发布镜像**，经代理下载归档并验证 SHA256
+  `7cf29226ffe3569f1a10fe7e5f705ee4c3b6ac7608213ea4195914b2b7c2f382`，
+  再导入 L0、L1 containerd。该归档不是本地重新构建的镜像。218 使用
+  `installer.image.pullPolicy=IfNotPresent`；GHCR 直拉在此节点尚未通过。
+- L0 `default/w7panel-sysrunc` Helm revision 35、L1 专用 CKM 内同名 release
+  revision 83 均为 `deployed`。两层 installer、admission 的 imageID 对应上述
+  正式镜像。宿主与 L1 release 目录的 `sysrunc` SHA256 均为
+  `81144b253d4958ba483d0b6f42a548c56b503f3f1b5e6c34e3b020c849779f26`，
+  `sysrunc-fs` 均为
+  `e5ae399743cc159764022ff6668dc78eac088e8a31c83f004f28ee29772d9c82`；
+  L0 节点标签 `sysrunc-runtime=running`。
+- 专用 CKM `k3k-console-164315/ckm-sysrunc-fresh-1125` Server Pod
+  `k3k-ckm-sysrunc-fresh-1125-server-7b6d8cdf4f-pjlgs`，UID
+  `71ed8a66-f391-459c-9fab-4b1c8b527e91`，L0 RuntimeClass `sysrunc`、
+  `hostUsers:false`，最终 2/2 Ready。L1 CRI handler `sysrunc` 的 BinaryName
+  指向 release `b64198ce8f3e3c42b5c10971262317ac6a29542c3d36202bd8719196b219435b`，
+  snapshotter 为 `sysrunc`。K3s 在升级时重启，复查后恢复。
+- 正式镜像复测：L0 两种 `hostUsers` FS Pod 的 `/dev/fuse` 独立挂载与
+  `/proc/cpuinfo` FUSE 挂载通过；Ubuntu 26.04、OpenCloudOS 9 systemd
+  Pod Ready 且各稳定 30 秒。OpenCloudOS 的三个 mount unit 按条件跳过，
+  debugfs、tracefs、configfs 未实际挂载。L2 普通 nginx Pod
+  `sysrunc-release-v0112-nginx` 的 CRI sandbox 为 `sysrunc`/`SANDBOX_READY`，
+  HTTP 200；FS Pod `sysrunc-release-v0112-fs` Ready，`/dev/fuse` 为独立
+  devtmpfs 挂载、`/proc/cpuinfo` 为 FUSE 挂载。L2 cgroup Pod
+  `sysrunc-release-v0112-cgroup` Ready，其 limited 容器 `cpu.max=15000 100000`、
+  `memory.max=100663296`，与 150m/96Mi 限额一致。本轮未重做动态限额恢复。
+- L1 `local-path` 两只 PVC `sysrunc-nested-webroot-1212`、
+  `sysrunc-nested-data-1212` 均 Bound；`sysrunc-nested-pvc-1212` 中镜像文件
+  `index.html`、`50x.html` 与两个标记 `v0.1.12-218-web`、
+  `v0.1.12-218-data` 在 K3s 重启后保留，HTTP 200。L1 无 CSI StorageClass，
+  CSI 用例不适用。两只 PVC 保留供复核。
+
 ## 2026-12-07 `/dev/fuse` 修复版与完整嵌套复测
 
 - 本次测试镜像
