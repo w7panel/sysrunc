@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- For `sysrunc.io/fs=true` Pods, watch local Pod changes and set pod-level CPU and memory cgroup limits to the sum of explicit container limits. Previously an unlimited sibling container could consume resources beyond the limited containers' intended aggregate; the installer DaemonSet now reconciles the parent cgroup after creation and on Pod updates, leaving a resource unlimited when no container specifies its limit.
 - Use only the `sysrunc` runtime name and `sysrunc.io/*` annotations. Remove the old runtime executable aliases, rootfs annotation and handoff fallbacks, dual gRPC service, and Chart compatibility switch. Rename the FUSE source, snapshotter plugin ID, metrics, and user-facing diagnostics to Sysrunc.
 - Remove the stale FUSE submodule declaration; the vendored `fs/bazil` sources are already tracked directly in this repository.
 - Move the remaining container-cached virtual proc/sys values into each registered proc worker's state and replay successful writes after a worker restart. Seed complete values on the first host-backed read, including when the caller requests only one byte; retain existing write validation and host-side behavior.

@@ -2758,3 +2758,13 @@ FS 或 L0 新运行时验收。
   mount ID，只有后者已经独立挂载才跳过；`go test ./recovery` 通过。
   本轮只验证已发布版复现和本地修复的单元测试，未对修复版做 218 实测。
 - 两个临时 Pod 均已删除。
+
+## 2026-12-07 Pod 级 cgroup 限额源码集成测试
+
+- `w7panel-ckm` 的 `dev-v1-token` 已执行 `git pull --ff-only`，结果为 Already up to date，提交 `91f9ea0`。Sysrunc `main` 与 `origin/main` 均为 `c4efc27`，本次 Pod cgroup 改动仍未提交。全仓 `make test` 通过，host/nested Chart lint 与模板渲染通过。
+- 测试镜像 `ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:it-218-20261207-podcgroup-1` 的 digest 为 `sha256:9f4ac124af7eb49865523b7a00ed998e113bf331d1c3ba8ca082ba319ed62022`。本地与专用 CKM 内层安装的 `sysrunc` SHA256 均为 `ee27b1bd26de01f8281efd77cc8f1a7e4a54c5f8b5b8a5293f1d7b25d034d57a`，`sysrunc-fs` 均为 `8e4276386bee097d1160e05673f99d3e58fe30546b4ff5960712ef8ce09d21ec`；本地 `sysrunc-admission` 为 `942ef5bbdb5a3402493196c693ceaa0a6c4aba9241b3794b491da99709d15ad7`。
+- L0 使用已命名的专用 CKM `k3k-console-164315/k3k-ckm-sysrunc-fresh-1125-server-7b6d8cdf4f-rwhrx`，UID `e7661e93-d12d-419a-b48c-654f514f4e57`，`hostUsers=false`、外层 `sysrunc`、最终 2/2 Ready。L0 现有 `sysrunc-systemd-ubuntu-26`、`sysrunc-systemd-opencloudos-9` 通过技能脚本的 30 秒稳定检查；OpenCloudOS 镜像 ID 为 `sha256:9d6e268496baf370e7b48d2e29d4eb34ca9719b499da2adbac5e62d0a5e3eb7c`。新建的双模式 FS Pod `sysrunc-fuse-device-userns-cgroup-1207` 和 `sysrunc-fuse-device-default-cgroup-1207` 均通过 `/dev/fuse` 独立挂载及 `/proc/cpuinfo` 单一 FUSE 挂载检查。
+- L0 未改动原 `w7panel-sysrunc` revision 32。使用同一镜像的独立测试 controller Pod 和 `sysrunc-cgroup-limited-1207` FS Pod 验证：后者一只容器设置 `200m/128Mi`，另一只不设 limit，父级 cgroup 读回 `cpu.max=20000 100000`、`memory.max=134217728`。将限额临时改为 `max 50000` 与 `max` 后修改 Pod 注解，controller 自动恢复为 `10000 50000` 与 `134217728`，保留了 50ms CPU 周期。
+- 专用 CKM 内层 Helm `w7panel-sysrunc` 从 revision 78 升级到 79（测试镜像），同镜像重装至 80。installer 的 `pod-cgroup` 与原 installer 均 Ready；新建 `default/sysrunc-cgroup-l1-1207` FS Pod 2/2 Ready，CRI sandbox 为 `sysrunc/SANDBOX_READY`，UUID 读取及 `/dev/fuse` 打开通过。内层 cgroupfs 父级读回 `cpu.max=15000 100000`、`memory.max=100663296`，对应一只容器的 `150m/96Mi` 与另一只未设置 limit。重装 revision 80 未改变 CKM Server 的 K3s 重启数、installer Pod 或新 FS Pod 身份与限额。
+- 内层 `local-path` 两块独立 1Gi PVC `sysrunc-nested-webroot-1207-cgroup`、`sysrunc-nested-data-1207-cgroup` 均 Bound。`sysrunc-nested-pvc-1207-cgroup` 首次启动有镜像自带 `index.html`、`50x.html`；写入两处标记后仅重建该 Pod，UID 从 `378c9906-a7aa-40fd-8b93-36d404b0c5cd` 变为 `3f9f2f6d-a805-46ad-a1dc-515abf2b10c7`，两处标记和 nginx HTTP 均保留。内层只有 `local-path`，真实 CSI StorageClass 门禁未运行。
+- 测试后 Helm 回滚到 revision 78 的原 Chart/镜像，形成 revision 81，installer 恢复原 `it-218-20261207-fuse-statx-rawio` 镜像且 1/1 Ready；专用 CKM Server 恢复 2/2 Ready，CRI 同时保留 `runc`、`sysrunc`，后者仍使用 sysrunc snapshotter，原有运行中的 L2 测试 Pod 最终均自动恢复 Running。测试 controller、无 PVC 的测试 Pod 与临时 RBAC 已删除；两块新 PVC、标记及验证 Pod 按技能保留。此次是 CCR 测试镜像的源码集成验证，正式发布制品验收未运行。

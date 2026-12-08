@@ -10,7 +10,8 @@ or newer and run `make build` to create the four binaries in `dist/bin/generic`.
 To publish a release, push a version tag matching the Helm chart version, such as
 `v0.1.7`. The workflow tests the Go modules, builds the complete installer image
 for Linux amd64 from `deploy/Dockerfile.sysrunc-k3s`, and pushes it to
-`ghcr.io/w7panel/sysrunc:<tag>`. It also packages the Helm chart and attaches
+`ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:<tag>`. It also packages
+the Helm chart and attaches
 only that chart package to the GitHub Release. The tag version is embedded in
 the binaries. Manual workflow dispatch validates the image build and uploads
 the chart as a workflow artifact without publishing a release or image.

@@ -12,7 +12,7 @@ installer:
   # host mode only: set cleanup for an explicit node-level rollback.
   action: install
   image:
-    repository: ghcr.io/w7panel/sysrunc
+    repository: ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc
     tag: ""
     pullPolicy: Always
   podLabels: {}
