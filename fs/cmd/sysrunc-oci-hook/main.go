@@ -8,9 +8,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
 	"github.com/w7panel/sysrunc/fs/oci"
+	"golang.org/x/sys/unix"
 )
 
 func main() {
@@ -68,6 +71,11 @@ func runWithOps(input io.Reader, ops fsOps, args ...string) error {
 	if len(args) != 0 {
 		return fmt.Errorf("unknown OCI hook arguments: %v", args)
 	}
+	if spec.Annotations["sysrunc.io/nested-system-container"] == "true" {
+		if err := delegateNestedCgroup(&spec, state.Pid); err != nil {
+			return fmt.Errorf("delegate nested cgroup: %w", err)
+		}
+	}
 	if !fsEnabled {
 		return nil
 	}
@@ -91,4 +99,82 @@ func runWithOps(input io.Reader, ops fsOps, args ...string) error {
 	}
 	registered = true
 	return nil
+}
+
+// A nested K3s process must leave the delegated cgroup before it enables
+// domain controllers below /sys/fs/cgroup. The bundled runtime does this in
+// libcontainer; the adapter performs the same operation from its prestart hook.
+func delegateNestedCgroup(spec *specs.Spec, pid int) error {
+	if spec.Linux == nil || spec.Process == nil {
+		return fmt.Errorf("nested container lacks Linux or process configuration")
+	}
+	hasCgroupNS, hasWritableCgroup := false, false
+	for _, ns := range spec.Linux.Namespaces {
+		if ns.Type == specs.CgroupNamespace {
+			hasCgroupNS = true
+		}
+	}
+	for _, mount := range spec.Mounts {
+		if mount.Type != "cgroup" || filepath.Clean(mount.Destination) != "/sys/fs/cgroup" {
+			continue
+		}
+		hasWritableCgroup = true
+		for _, option := range mount.Options {
+			if option == "ro" {
+				hasWritableCgroup = false
+			}
+		}
+	}
+	if !hasCgroupNS || !hasWritableCgroup {
+		return nil
+	}
+	var fs unix.Statfs_t
+	if err := unix.Statfs("/sys/fs/cgroup", &fs); err != nil {
+		return err
+	}
+	if fs.Type != unix.CGROUP2_SUPER_MAGIC {
+		return nil
+	}
+	owner := int(spec.Process.User.UID)
+	if len(spec.Linux.UIDMappings) != 0 {
+		mapped := false
+		for _, mapping := range spec.Linux.UIDMappings {
+			if spec.Process.User.UID >= mapping.ContainerID && spec.Process.User.UID-mapping.ContainerID < mapping.Size {
+				owner = int(mapping.HostID + spec.Process.User.UID - mapping.ContainerID)
+				mapped = true
+				break
+			}
+		}
+		if !mapped {
+			return fmt.Errorf("container UID %d has no host mapping", spec.Process.User.UID)
+		}
+	}
+	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/cgroup", pid))
+	if err != nil {
+		return err
+	}
+	path := strings.TrimSpace(string(data))
+	if !strings.HasPrefix(path, "0::/") || strings.Contains(path, "\n") {
+		return fmt.Errorf("unexpected unified cgroup %q", path)
+	}
+	rel := strings.TrimPrefix(path, "0::/")
+	if rel == "" || filepath.Clean(rel) != rel || strings.HasPrefix(rel, "../") {
+		return fmt.Errorf("invalid container cgroup %q", path)
+	}
+	return createNestedInitScope(filepath.Join("/sys/fs/cgroup", rel, "init.scope"), owner, pid)
+}
+
+func createNestedInitScope(path string, owner, pid int) error {
+	if err := os.Mkdir(path, 0o755); err != nil && !os.IsExist(err) {
+		return err
+	}
+	if err := os.Chown(path, owner, -1); err != nil {
+		return err
+	}
+	for _, name := range []string{"cgroup.procs", "cgroup.threads", "cgroup.subtree_control"} {
+		if err := os.Chown(filepath.Join(path, name), owner, -1); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
+	return os.WriteFile(filepath.Join(path, "cgroup.procs"), []byte(strconv.Itoa(pid)), 0o644)
 }

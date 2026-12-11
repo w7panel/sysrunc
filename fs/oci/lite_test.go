@@ -28,9 +28,10 @@ func TestPrepareLiteSpecSeedsPVCAndHandsSpecialMountsToFS(t *testing.T) {
 	if err := os.MkdirAll(pvc, 0755); err != nil {
 		t.Fatal(err)
 	}
+	burstableOOM := 999
 	spec := &specs.Spec{
 		Root:    &specs.Root{Path: "rootfs"},
-		Process: &specs.Process{User: specs.User{UID: 0}, ApparmorProfile: "cri-default"},
+		Process: &specs.Process{User: specs.User{UID: 0}, ApparmorProfile: "cri-default", OOMScoreAdj: &burstableOOM},
 		Linux:   &specs.Linux{MaskedPaths: []string{"/proc/kcore", "/hidden"}, ReadonlyPaths: []string{"/proc/sys", "/other"}},
 		Annotations: map[string]string{
 			liteRootfsAnnotation: `[{"name":"app","volumeName":"rootfs","path":"containers/app","persistentSpecialMounts":true,"specialPath":["/srv/data"]}]`,
@@ -70,6 +71,9 @@ func TestPrepareLiteSpecSeedsPVCAndHandsSpecialMountsToFS(t *testing.T) {
 	if spec.Process.ApparmorProfile != "" || spec.Process.Capabilities == nil || len(spec.Linux.MaskedPaths) != 1 || spec.Linux.MaskedPaths[0] != "/hidden" {
 		t.Fatalf("nested OCI security was not prepared: process=%+v linux=%+v", spec.Process, spec.Linux)
 	}
+	if spec.Process.OOMScoreAdj == nil || *spec.Process.OOMScoreAdj != -999 {
+		t.Fatalf("nested containerd cannot lower inherited oom_score_adj: %v", spec.Process.OOMScoreAdj)
+	}
 	var kmsg, cgroup int
 	for _, mount := range spec.Mounts {
 		if mount.Destination == "/dev/kmsg" && mount.Source == "/dev/null" {
@@ -101,5 +105,24 @@ func TestEnsureLiteMountTargetRejectsSymlink(t *testing.T) {
 	}
 	if err := ensureLiteMountTarget(root, "/var/lib/docker"); err == nil {
 		t.Fatal("special target followed a symlink in the image")
+	}
+}
+
+func TestNestedUserNamespaceReceivesK3sCapabilities(t *testing.T) {
+	spec := &specs.Spec{
+		Process: &specs.Process{User: specs.User{UID: 0}},
+		Linux:   &specs.Linux{Namespaces: []specs.LinuxNamespace{{Type: specs.UserNamespace}}},
+	}
+	applyNestedSystemSecurity(spec, []string{"CAP_CHOWN"})
+	for _, required := range []string{"CAP_SYS_ADMIN", "CAP_NET_ADMIN", "CAP_SYS_RESOURCE"} {
+		found := false
+		for _, got := range spec.Process.Capabilities.Effective {
+			if got == required {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("nested K3s lacks %s", required)
+		}
 	}
 }

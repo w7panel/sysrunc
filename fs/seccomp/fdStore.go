@@ -35,6 +35,10 @@ type storedFD struct {
 	Flags     uint32
 }
 
+// systemd can take several seconds to service D-Bus and notify barriers on a
+// busy host, particularly while the installer restarts K3s and Sysrunc.
+const fdStoreOperationTimeout = 30 * time.Second
+
 func newFDStore() (*fdStore, error) {
 	address := os.Getenv("NOTIFY_SOCKET")
 	if address == "" {
@@ -53,7 +57,7 @@ func newFDStore() (*fdStore, error) {
 		return nil, err
 	}
 	var path dbus.ObjectPath
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), fdStoreOperationTimeout)
 	defer cancel()
 	err = bus.Object("org.freedesktop.systemd1", "/org/freedesktop/systemd1").CallWithContext(ctx, "org.freedesktop.systemd1.Manager.GetUnitByPID", 0, uint32(os.Getpid())).Store(&path)
 	if err != nil {
@@ -88,7 +92,7 @@ func newFDStore() (*fdStore, error) {
 }
 
 func (s *fdStore) entries() ([]storedFD, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), fdStoreOperationTimeout)
 	defer cancel()
 	var entries []storedFD
 	err := s.unit.CallWithContext(ctx, "org.freedesktop.systemd1.Service.DumpFileDescriptorStore", 0).Store(&entries)
@@ -101,7 +105,7 @@ func notifyWithBarrier(address, message string, fd int) error {
 		return err
 	}
 	defer conn.Close()
-	if err := conn.SetWriteDeadline(time.Now().Add(5 * time.Second)); err != nil {
+	if err := conn.SetWriteDeadline(time.Now().Add(fdStoreOperationTimeout)); err != nil {
 		return err
 	}
 	raw, err := conn.SyscallConn()
@@ -137,7 +141,7 @@ func notifyWithBarrier(address, message string, fd int) error {
 		return err
 	}
 	poll := []unix.PollFd{{Fd: int32(pipe[0]), Events: unix.POLLIN}}
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(fdStoreOperationTimeout)
 	for {
 		left := time.Until(deadline)
 		if left <= 0 {

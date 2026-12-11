@@ -187,6 +187,7 @@ if [ "${1:-}" = "--stop-daemons" ]; then
 fi
 
 runtime_binary=$bin_dir/sysrunc
+default_runtime_binary_line=
 upstream_runtime=${SYSRUNC_OCI_UPSTREAM_RUNTIME:-}
 if [ -n "$upstream_runtime" ]; then
 	case "$upstream_runtime" in
@@ -197,6 +198,9 @@ if [ -n "$upstream_runtime" ]; then
 	[ "$(cat "$bin_dir/sysrunc-oci-runtime.runtime" 2>/dev/null)" = "$upstream_runtime" ] ||
 		die "OCI adapter runtime selection is missing from release"
 	runtime_binary=$bin_dir/sysrunc-oci-runtime
+	# Privileged L1 sandboxes need the adapter's nested sysfs bind fallback.
+	# They retain overlayfs and the unchanged upstream OCI runtime.
+	default_runtime_binary_line="  BinaryName = \"$runtime_binary\""
 fi
 
 snapshotter_is_live() {
@@ -424,6 +428,7 @@ state = "/run/k3s/containerd"
 
 [plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.runc.options]
   SystemdCgroup = false
+$default_runtime_binary_line
 
 [plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.sysrunc]
   runtime_type = "io.containerd.runc.v2"

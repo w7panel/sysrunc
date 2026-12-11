@@ -188,10 +188,10 @@ unshare -m --propagation private go test -race -v ./seccomp \
 2. Validate Kubernetes PVC lifecycle, the production snapshotter handoff, and
    failure recovery. Temporary PVC handoff, special mount I/O, and recreation
    retention now pass with both runtimes.
-3. Diagnose the installed host Kubernetes sandbox failure recorded below,
-   then recheck the opt-in wrapper on the host and with crun. The isolated
+3. Recheck the opt-in wrapper on the host with crun and investigate the
+   systemd FD store barrier delays under heavy Pod recreation. The isolated
    containerd/CRI handler and real FUSE pass with both runtimes; the dedicated
-   218 CKM L1 Kubernetes case with upstream runc passed.
+   218 CKM L1 and outer host Kubernetes cases with upstream runc passed.
 4. Foreground `--no-subreaper` currently returns a clear error for FS
    containers. Exercise interactive console input and terminal resizing.
 5. Recheck full daemon recovery and pidfd cleanup during real FUSE workloads.
@@ -303,3 +303,56 @@ deleted by the installer were recreated from their checked-in fixture YAMLs
 using their existing PVCs, and all became Ready. The paired `/dev/fuse`
 checker passed for both `hostUsers: false` and unset modes, with one device
 mount and one FUSE `/proc/cpuinfo` mount each. No PVC was deleted.
+
+### Outer host retest with the OCI adapter
+
+The later local image `docker.io/library/sysrunc-seccomp:it-218-host-timeout`
+(image ID `sha256:5c4d66a90055f36184a359837a7ba4aa4d99df60fda1363342ffc854009b383c`)
+was imported into the outer `server1` containerd, not published. It includes
+the nested runtime fixes and a 30-second timeout for systemd FD store calls
+and barriers. The installer initially failed when `sysrunc-fs` startup exceeded
+its former 5-second D-Bus timeout. A manual `sysrunc-fs` restart restored the
+service, and the installer later completed with the new image, logging
+`Sysrunc update completed`; the node returned to `sysrunc-runtime=running`.
+The installed `sysrunc-fs`, hook, and prep SHA256 hashes matched the local
+build: `ed3ac935c3521377ae3c9fd90f5d2e4bd9ca27ddef72801a12ebed76dd2c48d6`,
+`9444c0fde8d8cfd6a2faa0690a1f21eee376f5ebe88692c9783225d61e4b9563`,
+and `24004ead51bb1ea0eed9facbed57d30cc49c9e19bc08c38fca5dda20bed72daa`.
+The loaded `sysrunc` handler selected `/usr/bin/sysrunc-oci-runtime`, whose
+`.runtime` file selected the unchanged K3s runc above. The generated kubelet
+seccomp profile had listener path `/run/sysrunc/sysfs-seccomp.sock`.
+
+Fresh outer Pod `default/sysrunc-seccomp-l0-host-timeout-218`, UID
+`7579751b-ae7d-46b9-819b-206c299450da`, used `runtimeClassName: sysrunc`,
+`hostUsers: false`, and both FS and seccomp annotations. Admission injected
+`Localhost/sysrunc-fs.json`. Its CRI sandbox
+`8bff0dd45fd3c283c4871fa19b2cb99391e0bb1df2fd5a9e711a442b42bac353`
+reported `runtimeHandler: sysrunc`. The Pod reached Ready with zero restarts.
+Two successive exec checks found `Seccomp: 2`, real `fuse sysruncfs` mounts,
+readable virtual `/proc/cpuinfo` and `/proc/sys/kernel/cap_last_cap`, an
+independent `/dev/fuse` mount, and working local nginx HTTP. The paired
+`check-fuse-device.sh` fixture passed for both `hostUsers: false` and unset,
+with exactly one independent `/dev/fuse` and one FUSE `/proc/cpuinfo` mount
+per Pod. Initial fixture starts hit `openat2: resource temporarily unavailable`
+under host load, then retried and became Ready.
+
+During concurrent Pod recreation, the host FS still logged a 30-second
+`systemd fd store barrier timed out` for another container. This is an
+unresolved load-sensitive reliability issue; the successful new Pod and
+paired FUSE fixtures do not establish that every concurrent start succeeds.
+
+After the host upgrade, the dedicated CKM Server Pod was replaced by
+`k3k-ckm-sysrunc-fresh-1125-server-7b6d8cdf4f-m67k8`, UID
+`a0cad1ad-070c-4e26-9d52-34c9021e607b`. It reached 2/2 Ready with
+`hostUsers: false`, and its outer CRI sandbox reported `runtimeHandler:
+sysrunc`. Its inner installer and admission were Ready. The inner
+`sysrunc-seccomp-inner-final-1211` Pod was Ready; its sandbox reported
+`runtimeHandler: sysrunc`, both loaded `runc` and `sysrunc` handlers used the
+OCI adapter with unchanged `/bin/runc`, and an exec found `Seccomp: 2`, a
+real `sysruncfs` mount, readable virtual sysctl, and working HTTP. The
+existing `sysrunc-l2-rootfs-1125` Pod returned to 2/2 Ready, `/root` remained
+writable, both PVC markers (`rootfs-1125-persist` and
+`ckm-218-pod-recreate-20261201-unique-6f8c`) were readable, and HTTP
+returned 200. The inner workload used the previous local
+`it-218-nested-sysfs` build; the host timeout-only rebuild was installed on
+the outer node. No PVC was deleted.

@@ -88,7 +88,35 @@ func nestedRuntimeCaps() ([]string, error) {
 }
 
 func applyNestedSystemSecurity(spec *specs.Spec, runtimeCaps []string) {
+	for _, ns := range spec.Linux.Namespaces {
+		if ns.Type == specs.UserNamespace {
+			// These capabilities are valid inside the Pod user namespace even
+			// when the host-side prep process does not hold them. Nested K3s
+			// needs them for sysfs mounts, CNI and resource management.
+			for _, required := range []string{"CAP_SYS_ADMIN", "CAP_NET_ADMIN", "CAP_SYS_RESOURCE"} {
+				found := false
+				for _, existing := range runtimeCaps {
+					if existing == required {
+						found = true
+						break
+					}
+				}
+				if !found {
+					runtimeCaps = append(runtimeCaps, required)
+				}
+			}
+			break
+		}
+	}
 	applyNestedSystemProcessSecurity(spec.Process, runtimeCaps)
+	// The nested containerd must be able to lower oom_score_adj for its Pods.
+	// A process in the CKM user namespace cannot lower the kubelet's Burstable
+	// score (typically 999), so establish a low inherited score before runc
+	// enters that namespace. The bundled runtime did this during nsexec.
+	if spec.Process.OOMScoreAdj != nil {
+		lowScore := -999
+		spec.Process.OOMScoreAdj = &lowScore
+	}
 	spec.Linux.MaskedPaths = removeNestedPaths(spec.Linux.MaskedPaths, "/proc", "/proc/sys", "/proc/kcore", "/proc/kallsyms", "/proc/kmsg")
 	spec.Linux.ReadonlyPaths = removeNestedPaths(spec.Linux.ReadonlyPaths, "/proc", "/proc/sys")
 }

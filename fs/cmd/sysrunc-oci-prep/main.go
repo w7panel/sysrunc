@@ -85,7 +85,11 @@ func prepareWithFuseAndMountMode(bundle, hook, fuseSource string, poststartMount
 	}
 	fsEnabled := oci.Enabled(&spec)
 	rootfsEnabled := oci.RootfsEnabled(&spec)
-	if !fsEnabled && !rootfsEnabled && spec.Annotations["sysrunc.io/nested-system-container"] != "true" {
+	nestedSysfs, err := oci.PrepareNestedSysfs(&spec)
+	if err != nil {
+		return err
+	}
+	if !fsEnabled && !rootfsEnabled && spec.Annotations["sysrunc.io/nested-system-container"] != "true" && !nestedSysfs {
 		return nil
 	}
 	if rootfsEnabled && !fsEnabled {
