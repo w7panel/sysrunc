@@ -369,6 +369,30 @@ func prepareContainerFuseDevice(rootfd, sourcefd int) error {
 		return fmt.Errorf("container /dev is not a directory")
 	}
 	fd, err := unix.Openat(devfd, "fuse", unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_WRONLY, 0o666)
+	if err == unix.EOVERFLOW {
+		// A container /dev may be owned by a high host UID from its user
+		// namespace. Host fsuid 0 is unmapped on that filesystem, so creating
+		// the mount target fails with EOVERFLOW. Use /dev's mapped owner for
+		// this one create, then restore the helper's filesystem credentials.
+		oldGID, gidErr := unix.SetfsgidRetGid(int(devstat.Gid))
+		if gidErr != nil {
+			return fmt.Errorf("set container /dev fsgid: %w", gidErr)
+		}
+		oldUID, uidErr := unix.SetfsuidRetUid(int(devstat.Uid))
+		if uidErr != nil {
+			_ = unix.Setfsgid(oldGID)
+			return fmt.Errorf("set container /dev fsuid: %w", uidErr)
+		}
+		fd, err = unix.Openat(devfd, "fuse", unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_WRONLY, 0o666)
+		uidRestoreErr := unix.Setfsuid(oldUID)
+		gidRestoreErr := unix.Setfsgid(oldGID)
+		if uidRestoreErr != nil || gidRestoreErr != nil {
+			if fd >= 0 {
+				_ = unix.Close(fd)
+			}
+			return fmt.Errorf("restore FUSE helper filesystem credentials: uid: %v, gid: %v", uidRestoreErr, gidRestoreErr)
+		}
+	}
 	if err == nil {
 		_ = unix.Close(fd)
 	} else if err != unix.EEXIST {
