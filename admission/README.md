@@ -3,6 +3,35 @@
 The webhook handles Pods using the `sysrunc` RuntimeClass and leaves
 `hostUsers` unchanged.
 
+## Opt-in FS seccomp profile
+
+Set both `sysrunc.io/fs: "true"` and `sysrunc.io/seccomp-profile: "true"` on a
+`sysrunc` Pod (or its controller's Pod template). The Pod webhook sets
+`securityContext.seccompProfile` on each application and init container to
+`{type: Localhost, localhostProfile: sysrunc-fs.json}`. It does not set a Pod
+level profile, because that would also affect the sandbox before FS registers
+it. It does not change the injected rootfs sidecar. The switch is off by
+default and accepts only `true` or `false`. The webhook rejects a conflicting
+Pod or container seccomp profile and privileged application containers when
+the switch is on; these cannot safely receive the generated profile.
+
+At startup, `sysrunc-fs` writes this OCI JSON profile to the `seccomp`
+directory under any existing standard kubelet root (`/var/lib/kubelet`) and
+K3s kubelet root (`/var/lib/rancher/k3s/agent/kubelet`). For a custom kubelet
+root, start FS with `--seccomp-profile-root=<kubelet-root>`. The relative
+`localhostProfile` value resolves beneath that kubelet root's `seccomp`
+directory. FS must be running and the file must be present on every node that
+can run an opted-in Pod.
+
+The generated profile has a fixed FS listener socket and notifications for
+`mount`, `umount2`, `sysinfo`, `openat`, `openat2`, `statx`, and `getdents64`.
+It uses `SCMP_ACT_ALLOW` as the default action, so opting in replaces any
+runtime default seccomp restrictions. The OCI adapter and bundled runtime
+recognize this exact profile and do not add a second listener. The profile
+provides the syscall handoff; the OCI adapter is still needed when using an
+unmodified upstream runtime to prepare the bundle, register the container,
+and mount FS before the application starts.
+
 `sysrunc-admission` validates the `sysrunc.io/rootfs-rw-layer` Pod annotation
 and injects a canonical `sysrunc-rootfs` sidecar so `sysrunc-snapshotter` can
 resolve PVC-backed rootfs upper/work directories safely. Application containers

@@ -6,6 +6,21 @@ import (
 	specs "github.com/opencontainers/runtime-spec/specs-go"
 )
 
+func TestAddSeccompTrapsAcceptsGeneratedFSProfile(t *testing.T) {
+	profile := &specs.LinuxSeccomp{DefaultAction: specs.ActAllow, ListenerPath: "/run/sysrunc/sysfs-seccomp.sock"}
+	for _, name := range []string{"mount", "umount2", "sysinfo", "openat", "openat2", "statx", "getdents64"} {
+		profile.Syscalls = append(profile.Syscalls, specs.LinuxSyscall{Names: []string{name}, Action: specs.ActNotify})
+	}
+	spec := &specs.Spec{Linux: &specs.Linux{Seccomp: profile}}
+	if err := AddSeccompTraps(spec); err != nil {
+		t.Fatal(err)
+	}
+	profile.Syscalls[0].Action = specs.ActErrno
+	if err := AddSeccompTraps(spec); err == nil {
+		t.Fatal("accepted a foreign listener profile")
+	}
+}
+
 func TestAddSeccompTrapsPreservesOtherRules(t *testing.T) {
 	spec := &specs.Spec{Linux: &specs.Linux{Seccomp: &specs.LinuxSeccomp{
 		DefaultAction: specs.ActErrno,

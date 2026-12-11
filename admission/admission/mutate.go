@@ -19,8 +19,10 @@ const (
 	AnnotationRootfsDiskVolume    = "sysrunc.io/rootfs-disk-volume"
 	AnnotationRootfsSpecialMounts = "sysrunc.io/rootfs-specialmounts"
 	AnnotationFS                  = "sysrunc.io/fs"
+	AnnotationSeccompProfile      = "sysrunc.io/seccomp-profile"
 	AnnotationTicker              = "sysrunc.io/ticker"
 	RuntimeClassSysrunc           = "sysrunc"
+	FSProfileName                 = "sysrunc-fs.json"
 )
 
 type Config struct {
@@ -83,6 +85,18 @@ func (m *Mutator) mutatePod(ctx context.Context, pod *corev1.Pod) ([]RootfsRwLay
 			return nil, false, fmt.Errorf("%s requires %s=true", AnnotationTicker, AnnotationFS)
 		}
 	}
+	useSeccompProfile := false
+	if raw, ok := pod.Annotations[AnnotationSeccompProfile]; ok {
+		if raw != "true" && raw != "false" {
+			return nil, false, fmt.Errorf("%s must be true or false", AnnotationSeccompProfile)
+		}
+		if raw == "true" {
+			if !fs {
+				return nil, false, fmt.Errorf("%s requires %s=true", AnnotationSeccompProfile, AnnotationFS)
+			}
+			useSeccompProfile = true
+		}
+	}
 	entries, enabled, err := parseRootfsAnnotation(pod.Annotations, spec)
 	if err != nil {
 		return nil, false, err
@@ -95,6 +109,11 @@ func (m *Mutator) mutatePod(ctx context.Context, pod *corev1.Pod) ([]RootfsRwLay
 			return nil, false, err
 		}
 		if err := ensureSidecar(spec, entries, m.sandboxImage); err != nil {
+			return nil, false, err
+		}
+	}
+	if useSeccompProfile {
+		if err := injectFSProfile(spec, enabled); err != nil {
 			return nil, false, err
 		}
 	}

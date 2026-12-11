@@ -230,6 +230,7 @@ func main() {
 	app.Version = version
 
 	app.Flags = []cli.Flag{
+		cli.StringFlag{Name: "seccomp-profile-root", Usage: "kubelet root directory for the generated localhost seccomp profile (default: existing standard and K3s roots)"},
 		cli.DurationFlag{Name: "resource-cache-ttl", Value: 200 * time.Millisecond, Usage: "resource snapshot TTL (explicit setting also overrides uptime default)"},
 		cli.BoolFlag{Name: "session-recovery", Usage: "enable same-boot recovery (requires systemd FD store or a Sysrunc FD broker, plus kernel BPF/BTF)"},
 		cli.StringFlag{
@@ -382,6 +383,9 @@ func main() {
 		}
 
 		logrus.Info("Starting sysrunc-fs")
+		if err := writeSeccompProfiles(ctx.GlobalString("seccomp-profile-root")); err != nil {
+			return fmt.Errorf("write FS seccomp profile: %w", err)
+		}
 		logrus.Infof("Edition: %s", edition)
 		logrus.Infof("Version: %s", version)
 

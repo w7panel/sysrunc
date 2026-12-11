@@ -2,10 +2,26 @@ package oci
 
 import (
 	"os"
+	"reflect"
 	"testing"
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
 )
+
+func TestAddSeccompTrapsAcceptsGeneratedFSProfile(t *testing.T) {
+	profile := FSNotifyProfile()
+	spec := &specs.Spec{Linux: &specs.Linux{Seccomp: profile}}
+	if err := AddSeccompTraps(spec); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(profile, FSNotifyProfile()) {
+		t.Fatalf("generated profile changed: %+v", profile)
+	}
+	profile.Syscalls[0].Action = specs.ActErrno
+	if err := AddSeccompTraps(spec); err == nil {
+		t.Fatal("accepted a foreign listener profile")
+	}
+}
 
 func TestAddSeccompTrapsKeepsRestrictedReadRule(t *testing.T) {
 	spec := &specs.Spec{Linux: &specs.Linux{Seccomp: &specs.LinuxSeccomp{

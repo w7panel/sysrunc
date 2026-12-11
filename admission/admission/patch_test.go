@@ -60,6 +60,19 @@ func TestPatchForPod_addsLabels_whenOriginalLabelsNil(t *testing.T) {
 	]`, string(patch))
 }
 
+func TestPatchForPod_patchesInitContainerSeccompProfile(t *testing.T) {
+	original := testPatchPod()
+	original.Spec.InitContainers = []corev1.Container{{Name: "init", Image: "registry.example/init:v1"}}
+	mutated := original.DeepCopy()
+	path := FSProfileName
+	mutated.Spec.InitContainers[0].SecurityContext = &corev1.SecurityContext{SeccompProfile: &corev1.SeccompProfile{
+		Type: corev1.SeccompProfileTypeLocalhost, LocalhostProfile: &path,
+	}}
+	patch, err := patchForPod(original, mutated)
+	require.NoError(t, err)
+	require.JSONEq(t, `[{"op":"replace","path":"/spec/initContainers","value":[{"name":"init","image":"registry.example/init:v1","resources":{},"securityContext":{"seccompProfile":{"type":"Localhost","localhostProfile":"sysrunc-fs.json"}}}]}]`, string(patch))
+}
+
 func testPatchPod() *corev1.Pod {
 	return &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{

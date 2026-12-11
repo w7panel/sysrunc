@@ -32,6 +32,9 @@ func patchForPod(original *corev1.Pod, mutated *corev1.Pod) ([]byte, error) {
 	if !reflect.DeepEqual(original.Spec.Containers, mutated.Spec.Containers) {
 		patches = append(patches, jsonPatch{Op: "replace", Path: "/spec/containers", Value: mutated.Spec.Containers})
 	}
+	if !reflect.DeepEqual(original.Spec.InitContainers, mutated.Spec.InitContainers) {
+		patches = append(patches, jsonPatch{Op: "replace", Path: "/spec/initContainers", Value: mutated.Spec.InitContainers})
+	}
 	if !reflect.DeepEqual(original.Spec.Volumes, mutated.Spec.Volumes) {
 		patches = append(patches, jsonPatch{Op: "add", Path: "/spec/volumes", Value: mutated.Spec.Volumes})
 	}

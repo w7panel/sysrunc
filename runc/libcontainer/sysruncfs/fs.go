@@ -45,6 +45,9 @@ func AddSeccompTraps(spec *specs.Spec) error {
 		spec.Linux.Seccomp = &specs.LinuxSeccomp{DefaultAction: specs.ActAllow}
 	}
 	if spec.Linux.Seccomp.ListenerPath != "" {
+		if isGeneratedFSProfile(spec.Linux.Seccomp) {
+			return nil
+		}
 		return fmt.Errorf("sysrunc-fs conflicts with OCI seccomp listener %q", spec.Linux.Seccomp.ListenerPath)
 	}
 	// The FS worker emulates these syscalls. Remove earlier rules for the same
@@ -79,6 +82,26 @@ func AddSeccompTraps(spec *specs.Spec) error {
 	spec.Linux.Seccomp.Syscalls = rules
 	spec.Linux.Seccomp.ListenerPath = "/run/sysrunc/sysfs-seccomp.sock"
 	return nil
+}
+
+func isGeneratedFSProfile(profile *specs.LinuxSeccomp) bool {
+	if profile.ListenerPath != "/run/sysrunc/sysfs-seccomp.sock" ||
+		profile.DefaultAction != specs.ActAllow || profile.ListenerMetadata != "" ||
+		len(profile.Architectures) != 0 || len(profile.Flags) != 0 || len(profile.Syscalls) != 7 {
+		return false
+	}
+	want := map[string]bool{"mount": true, "umount2": true, "sysinfo": true, "openat": true, "openat2": true, "statx": true, "getdents64": true}
+	for _, rule := range profile.Syscalls {
+		if len(rule.Names) != 1 || rule.Action != specs.ActNotify || len(rule.Args) != 0 || rule.ErrnoRet != nil {
+			return false
+		}
+		name := rule.Names[0]
+		if !want[name] {
+			return false
+		}
+		delete(want, name)
+	}
+	return len(want) == 0
 }
 
 func canNotifyReadSyscall(profile *specs.LinuxSeccomp, name string) bool {

@@ -196,6 +196,11 @@ unshare -m --propagation private go test -race -v ./seccomp \
 4. Foreground `--no-subreaper` currently returns a clear error for FS
    containers. Exercise interactive console input and terminal resizing.
 5. Recheck full daemon recovery and pidfd cleanup during real FUSE workloads.
+6. Validate the opt-in `sysrunc.io/seccomp-profile` webhook path on live
+   Kubernetes nodes. The generated `sysrunc-fs.json` profile and adapter
+   recognition have unit coverage, but kubelet profile loading and listener
+   handoff from a mutated Pod have not been verified end to end. This profile
+   uses an allow default and replaces runtime default seccomp restrictions.
 
 The experiment proves that the common OCI adapter can register and mount
 Sysrunc FS with two upstream runtimes. It is not yet a production replacement

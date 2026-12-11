@@ -5,6 +5,7 @@ package oci
 import (
 	"fmt"
 	"os"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -14,10 +15,23 @@ import (
 )
 
 const (
-	FSAnnotation     = "sysrunc.io/fs"
-	TickerAnnotation = "sysrunc.io/ticker"
-	ListenerPath     = "/run/sysrunc/sysfs-seccomp.sock"
+	FSAnnotation       = "sysrunc.io/fs"
+	TickerAnnotation   = "sysrunc.io/ticker"
+	ListenerPath       = "/run/sysrunc/sysfs-seccomp.sock"
+	SeccompProfileName = "sysrunc-fs.json"
 )
+
+var fsTrapNames = []string{"mount", "umount2", "sysinfo", "openat", "openat2", "statx", "getdents64"}
+
+// FSNotifyProfile is the opt-in localhost profile written by sysrunc-fs.
+// Its allow default makes every read-path syscall safe to notify.
+func FSNotifyProfile() *specs.LinuxSeccomp {
+	profile := &specs.LinuxSeccomp{DefaultAction: specs.ActAllow, ListenerPath: ListenerPath}
+	for _, name := range fsTrapNames {
+		profile.Syscalls = append(profile.Syscalls, specs.LinuxSyscall{Names: []string{name}, Action: specs.ActNotify})
+	}
+	return profile
+}
 
 func Enabled(spec *specs.Spec) bool { return spec.Annotations[FSAnnotation] == "true" }
 
@@ -54,6 +68,9 @@ func AddSeccompTraps(spec *specs.Spec) error {
 	}
 	profile := spec.Linux.Seccomp
 	if profile.ListenerPath != "" {
+		if reflect.DeepEqual(profile, FSNotifyProfile()) {
+			return nil
+		}
 		return fmt.Errorf("FS conflicts with OCI seccomp listener %q", profile.ListenerPath)
 	}
 	traps := map[string]bool{"mount": true, "umount2": true, "sysinfo": true}
@@ -73,7 +90,8 @@ func AddSeccompTraps(spec *specs.Spec) error {
 			rules = append(rules, rule)
 		}
 	}
-	for name, enabled := range traps {
+	for _, name := range fsTrapNames {
+		enabled := traps[name]
 		if enabled {
 			rules = append(rules, specs.LinuxSyscall{Names: []string{name}, Action: specs.ActNotify})
 		}
