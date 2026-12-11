@@ -1,0 +1,32 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: sysrunc-systemd-opencloudos-9-rootfs
+  namespace: default
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: sysrunc-systemd-opencloudos-9
+  namespace: default
+  annotations:
+    sysrunc.io/rootfs-rw-layer: '[{"name":"opencloudos","volumeName":"system-rootfs","path":"system-rootfs/sysrunc-systemd-opencloudos-9/system"}]'
+spec:
+  runtimeClassName: sysrunc
+  hostUsers: false
+  restartPolicy: Always
+  containers:
+    - name: opencloudos
+      image: opencloudos/opencloudos9-init:latest
+      imagePullPolicy: IfNotPresent
+      command: ["/sbin/init"]
+  volumes:
+    - name: system-rootfs
+      persistentVolumeClaim:
+        claimName: sysrunc-systemd-opencloudos-9-rootfs

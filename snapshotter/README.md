@@ -33,8 +33,7 @@ The `sysrunc` CRI handler uses this snapshotter. The global CRI image
 snapshotter remains the host default, for example `overlayfs`.
 
 Configure containerd so the `sysrunc` runtime uses this snapshotter. Forward
-`sysrunc.io/rootfs-rw-layer` into each container OCI spec. A matching entry
-with `persistentSpecialMounts: true` makes the snapshotter write a root-only
+`sysrunc.io/rootfs-rw-layer` into each container OCI spec. A matching rootfs entry makes the snapshotter write a root-only
 PVC handoff under `/run/sysrunc/rootfs-pvc-handoff`; `sysrunc-fs` consumes it to
 prepare and bind-mount PVC-backed special directories without adding a PVC mount to the
 application Pod. Empty or `false` annotations create no special mounts.
@@ -100,9 +99,7 @@ metadata:
         {
           "name": "c1",
           "volumeName": "rootfs",
-          "path": "containers/c1",
-          "persistentSpecialMounts": true,
-          "specialPath": ["/srv/data"]
+          "path": "containers/c1"
         }
       ]
 spec:
@@ -123,8 +120,7 @@ Each annotation entry has this meaning:
 | `name` | Target app container name. |
 | `volumeName` | Name of a PVC-backed `spec.volumes[]` entry. |
 | `path` | Persistent rootfs rw-layer directory inside that PVC. |
-| `persistentSpecialMounts` | Optional per-container switch for PVC-backed special directories. |
-| `specialPath` | Optional extra absolute paths; requires the switch and may not overlap other special paths. |
+| `persistentSpecialMounts` / `specialPath` | Legacy fields accepted for existing Pods. New Pods use `sysrunc.io/rootfs-specialmounts` for extra paths. |
 
 At runtime, `sysrunc-snapshotter` reads the current container OCI annotation
 `sysrunc.io/rootfs-rw-layer` to find the matching container entry. It uses

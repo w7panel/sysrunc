@@ -53,7 +53,7 @@ func TestServer_doesNotPatchHostUsersForSysruncFSPod(t *testing.T) {
 	require.NotContains(t, string(review.Response.Patch), `"path":"/spec/hostUsers"`)
 }
 
-func TestServer_rejectsMutationRequest_whenResourceIsNotPod(t *testing.T) {
+func TestServer_acceptsWorkloadWithoutDiskAnnotations(t *testing.T) {
 	// Given
 	server := NewServer(NewMutator(Config{SandboxImage: "registry.example/pause:9.9"}))
 	req := httptest.NewRequest(http.MethodPost, "/mutate", bytes.NewReader(admissionReviewBody(t, "deployments", serverTestPod())))
@@ -67,8 +67,8 @@ func TestServer_rejectsMutationRequest_whenResourceIsNotPod(t *testing.T) {
 	var review admissionv1.AdmissionReview
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &review))
 	require.NotNil(t, review.Response)
-	require.False(t, review.Response.Allowed)
-	require.Contains(t, review.Response.Result.Message, "unsupported resource deployments")
+	require.True(t, review.Response.Allowed)
+	require.JSONEq(t, `[]`, string(review.Response.Patch))
 }
 
 func TestServer_rejectsMutationRequest_whenBodyExceedsLimit(t *testing.T) {

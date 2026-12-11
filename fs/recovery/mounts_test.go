@@ -166,6 +166,15 @@ func TestMountRecoveryPrivileged(t *testing.T) {
 	if err := unix.Mount(filepath.Join(oldPath, "value"), target, "", unix.MS_BIND, ""); err != nil {
 		t.Fatal(err)
 	}
+	oldTargetFD, err := unix.Open(target, unix.O_PATH|unix.O_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldTargetID, err := mountID(oldTargetFD)
+	unix.Close(oldTargetFD)
+	if err != nil {
+		t.Fatal(err)
+	}
 	secondTarget := filepath.Join(dir, "second-target")
 	if err := os.WriteFile(secondTarget, nil, 0600); err != nil {
 		t.Fatal(err)
@@ -344,6 +353,15 @@ func TestMountRecoveryPrivileged(t *testing.T) {
 	if data, err := os.ReadFile(secondTarget); err != nil || string(data) != "new" {
 		t.Fatalf("second recovered open: %q %v", data, err)
 	}
+	mountsAfter, err := mountinfo.GetMounts(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mount := range mountsAfter {
+		if mount.ID == oldTargetID {
+			t.Fatalf("covered old mount %d remains after recovery", oldTargetID)
+		}
+	}
 	if _, err := unix.Read(oldFD, make([]byte, 16)); err == nil {
 		t.Fatal("old descriptor unexpectedly repaired")
 	}
@@ -393,6 +411,63 @@ func TestMountRecoveryPrivileged(t *testing.T) {
 	paths, err = RepairMounts(ctx, os.Getpid(), filepath.Join(dir, "new"), "container", []Device{silentDevice})
 	if err != nil || len(paths) != 0 {
 		t.Fatalf("silent recovery repeated paths=%v err=%v", paths, err)
+	}
+}
+
+func TestCoveredFileMountDetachesByPinnedFD(t *testing.T) {
+	if os.Getenv("SYSRUNC_MOUNT_DETACH_CHILD") == "" {
+		if os.Getenv("SYSRUNC_RECOVERY_PRIVILEGED") != "1" {
+			t.Skip("requires isolated mount namespace")
+		}
+		cmd := exec.Command(os.Args[0], "-test.run=^TestCoveredFileMountDetachesByPinnedFD$", "-test.v")
+		cmd.Env = append(os.Environ(), "SYSRUNC_MOUNT_DETACH_CHILD=1", "SYSRUNC_MOUNT_DETACH_DIR="+t.TempDir())
+		cmd.SysProcAttr = &syscall.SysProcAttr{Cloneflags: unix.CLONE_NEWNS}
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("isolated mount test: %v: %s", err, output)
+		}
+		return
+	}
+	if err := unix.Mount("", "/", "", unix.MS_REC|unix.MS_PRIVATE, ""); err != nil {
+		t.Fatal(err)
+	}
+	dir := os.Getenv("SYSRUNC_MOUNT_DETACH_DIR")
+	old, replacement, target := filepath.Join(dir, "old"), filepath.Join(dir, "replacement"), filepath.Join(dir, "target")
+	for _, path := range []string{old, replacement, target} {
+		if err := os.WriteFile(path, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := unix.Mount(old, target, "", unix.MS_BIND, ""); err != nil {
+		t.Fatal(err)
+	}
+	oldFD, err := unix.Open(target, unix.O_PATH|unix.O_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(oldFD)
+	oldID, err := mountID(oldFD)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newFD, err := unix.OpenTree(unix.AT_FDCWD, replacement, unix.OPEN_TREE_CLONE|unix.OPEN_TREE_CLOEXEC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(newFD)
+	if err := unix.Unmount(fmt.Sprintf("/proc/self/fd/%d", oldFD), unix.MNT_DETACH); err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.MoveMount(newFD, "", unix.AT_FDCWD, target, unix.MOVE_MOUNT_F_EMPTY_PATH); err != nil {
+		t.Fatal(err)
+	}
+	mounts, err := mountinfo.GetMounts(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mount := range mounts {
+		if mount.ID == oldID {
+			t.Fatalf("old mount %d remains", oldID)
+		}
 	}
 }
 

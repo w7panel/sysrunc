@@ -33,6 +33,7 @@ type containerMountPlan struct {
 	SpecialStartFD int
 	Readonly       bool
 	Sysctl         map[string]string
+	KernelSysctlFD int
 	NetNSFD        int
 	IPCNSFD        int
 	UTSNSFD        int
@@ -150,6 +151,17 @@ func MountContainerResources(ctx context.Context, mountpoint, id string, pid int
 		}
 	}
 	if len(sysctl) != 0 {
+		kernelSysctl, err := openFile("/proc/sys", unix.O_PATH|unix.O_DIRECTORY)
+		if err != nil {
+			return fmt.Errorf("open kernel sysctl directory: %w", err)
+		}
+		var statfs unix.Statfs_t
+		if err := unix.Fstatfs(int(kernelSysctl.Fd()), &statfs); err != nil || statfs.Type != unix.PROC_SUPER_MAGIC {
+			_ = kernelSysctl.Close()
+			return fmt.Errorf("kernel sysctl directory is not procfs: %v", err)
+		}
+		plan.KernelSysctlFD = 3 + len(files)
+		files = append(files, kernelSysctl)
 		for _, item := range []struct {
 			name string
 			fd   *int
@@ -266,7 +278,7 @@ func RunContainerMountHelper() error {
 		}
 	}
 	if len(plan.Sysctl) != 0 {
-		if err := applyContainerSysctls(4, plan); err != nil {
+		if err := applyContainerSysctls(plan); err != nil {
 			return err
 		}
 	}
@@ -296,7 +308,10 @@ func ensureContainerDirectory(rootfd int, path string) (int, error) {
 	return fd, nil
 }
 
-func applyContainerSysctls(rootfd int, plan containerMountPlan) error {
+func applyContainerSysctls(plan containerMountPlan) error {
+	if plan.KernelSysctlFD < 3 {
+		return fmt.Errorf("missing kernel sysctl directory")
+	}
 	for _, ns := range []struct {
 		fd   int
 		kind int
@@ -309,13 +324,16 @@ func applyContainerSysctls(rootfd int, plan containerMountPlan) error {
 		}
 	}
 	for key, value := range plan.Sysctl {
-		path := "proc/sys/" + strings.ReplaceAll(key, ".", "/")
-		if key == "" || strings.ContainsRune(key, 0) || filepath.Clean(path) != path {
+		path := strings.ReplaceAll(key, ".", "/")
+		if key == "" || strings.ContainsRune(key, 0) || filepath.Clean(path) != path || filepath.IsAbs(path) || path == "." {
 			return fmt.Errorf("invalid sysctl key %q", key)
 		}
-		fd, err := unix.Openat2(rootfd, path, &unix.OpenHow{
+		// The parent opened procfs before this helper joined the container's
+		// mount namespace. Resolve through that fd to bypass its FUSE view,
+		// while the current net, IPC, and UTS namespaces select the values.
+		fd, err := unix.Openat2(plan.KernelSysctlFD, path, &unix.OpenHow{
 			Flags:   unix.O_WRONLY | unix.O_CLOEXEC,
-			Resolve: unix.RESOLVE_IN_ROOT | unix.RESOLVE_NO_MAGICLINKS,
+			Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_MAGICLINKS,
 		})
 		if err != nil {
 			return fmt.Errorf("open sysctl %q: %w", key, err)
@@ -336,7 +354,7 @@ func applyContainerSysctls(rootfd int, plan containerMountPlan) error {
 }
 
 // prepareContainerFuseDevice is the pre-mount stage. It creates only the
-// missing mount target; an existing FUSE device supplied by OCI is preserved.
+// missing mount target and avoids stacking a mount over an existing one.
 func prepareContainerFuseDevice(rootfd, sourcefd int) error {
 	devfd, err := openRootPath(rootfd, "/dev")
 	if err != nil {
@@ -366,13 +384,45 @@ func prepareContainerFuseDevice(rootfd, sourcefd int) error {
 		return err
 	}
 	if stat.Mode&unix.S_IFMT == unix.S_IFCHR && unix.Major(uint64(stat.Rdev)) == 10 && unix.Minor(uint64(stat.Rdev)) == 229 {
-		return nil
+		mounted, err := fuseDeviceMounted(devfd, target)
+		if err != nil {
+			return fmt.Errorf("inspect container %s mount: %w", fuseDevicePath, err)
+		}
+		if mounted {
+			return nil
+		}
 	}
-	if stat.Mode&unix.S_IFMT != unix.S_IFREG {
+	if stat.Mode&unix.S_IFMT != unix.S_IFREG &&
+		(stat.Mode&unix.S_IFMT != unix.S_IFCHR || unix.Major(uint64(stat.Rdev)) != 10 || unix.Minor(uint64(stat.Rdev)) != 229) {
 		return fmt.Errorf("container %s is not a regular file or FUSE device", fuseDevicePath)
 	}
 	if err := unix.MoveMount(sourcefd, "", target, "", unix.MOVE_MOUNT_F_EMPTY_PATH|unix.MOVE_MOUNT_T_EMPTY_PATH); err != nil {
 		return fmt.Errorf("mount container %s: %w", fuseDevicePath, err)
 	}
 	return nil
+}
+
+func fuseDeviceMounted(devfd, targetfd int) (bool, error) {
+	devMount, err := fuseDeviceMountID(devfd)
+	if err != nil {
+		return false, err
+	}
+	targetMount, err := fuseDeviceMountID(targetfd)
+	if err != nil {
+		return false, err
+	}
+	return devMount != targetMount, nil
+}
+
+// The mount helper enters the container mount namespace before procfs exists.
+// Read the mount ID from the already-open descriptor, not /proc/self/fdinfo.
+func fuseDeviceMountID(fd int) (uint64, error) {
+	var stat unix.Statx_t
+	if err := unix.Statx(fd, "", unix.AT_EMPTY_PATH|unix.AT_STATX_SYNC_AS_STAT, unix.STATX_MNT_ID, &stat); err != nil {
+		return 0, err
+	}
+	if stat.Mask&unix.STATX_MNT_ID == 0 {
+		return 0, fmt.Errorf("statx did not return a mount ID")
+	}
+	return stat.Mnt_id, nil
 }

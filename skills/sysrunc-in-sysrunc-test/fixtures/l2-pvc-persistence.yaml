@@ -1,0 +1,47 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: sysrunc-nested-webroot-1207
+  namespace: default
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: sysrunc-nested-data-1207
+  namespace: default
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: sysrunc-nested-pvc-1207
+  namespace: default
+spec:
+  runtimeClassName: sysrunc
+  restartPolicy: Always
+  containers:
+    - name: nginx
+      image: nginx:alpine
+      volumeMounts:
+        - name: webroot
+          mountPath: /usr/share/nginx/html
+        - name: data
+          mountPath: /srv/data
+  volumes:
+    - name: webroot
+      persistentVolumeClaim:
+        claimName: sysrunc-nested-webroot-1207
+    - name: data
+      persistentVolumeClaim:
+        claimName: sysrunc-nested-data-1207

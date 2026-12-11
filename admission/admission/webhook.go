@@ -34,6 +34,7 @@ func BuildMutatingWebhookConfiguration(config WebhookConfig) (*admissionregistra
 	failurePolicy := admissionregistrationv1.Fail
 	reinvocationPolicy := admissionregistrationv1.IfNeededReinvocationPolicy
 	sideEffects := admissionregistrationv1.SideEffectClassNone
+	workloadSideEffects := admissionregistrationv1.SideEffectClassNoneOnDryRun
 	timeoutSeconds := int32(10)
 	return &admissionregistrationv1.MutatingWebhookConfiguration{
 		ObjectMeta: metav1ObjectMeta(config.Name),
@@ -67,6 +68,19 @@ func BuildMutatingWebhookConfiguration(config WebhookConfig) (*admissionregistra
 				MatchConditions: []admissionregistrationv1.MatchCondition{
 					{Name: "uses-sysrunc-runtime", Expression: SysruncPodMatchConditionExpression},
 				},
+			},
+			{
+				Name:                    "workload.sysrunc.io",
+				AdmissionReviewVersions: []string{"v1"},
+				ClientConfig: admissionregistrationv1.WebhookClientConfig{Service: &admissionregistrationv1.ServiceReference{
+					Namespace: config.Namespace, Name: config.ServiceName, Path: &path, Port: &port,
+				}, CABundle: config.CABundle},
+				Rules: []admissionregistrationv1.RuleWithOperations{
+					{Operations: []admissionregistrationv1.OperationType{admissionregistrationv1.Create, admissionregistrationv1.Update}, Rule: admissionregistrationv1.Rule{APIGroups: []string{"apps"}, APIVersions: []string{"v1"}, Resources: []string{"deployments", "statefulsets", "daemonsets"}}},
+					{Operations: []admissionregistrationv1.OperationType{admissionregistrationv1.Create, admissionregistrationv1.Update}, Rule: admissionregistrationv1.Rule{APIGroups: []string{""}, APIVersions: []string{"v1"}, Resources: []string{"replicationcontrollers"}}},
+					{Operations: []admissionregistrationv1.OperationType{admissionregistrationv1.Create, admissionregistrationv1.Update}, Rule: admissionregistrationv1.Rule{APIGroups: []string{"batch"}, APIVersions: []string{"v1"}, Resources: []string{"jobs", "cronjobs"}}},
+				},
+				FailurePolicy: &failurePolicy, ReinvocationPolicy: &reinvocationPolicy, SideEffects: &workloadSideEffects, TimeoutSeconds: &timeoutSeconds,
 			},
 		},
 	}, nil

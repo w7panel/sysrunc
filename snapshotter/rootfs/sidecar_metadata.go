@@ -51,7 +51,7 @@ func (r *SidecarMetadataResolver) ResolveRootfsRwLayer(ctx context.Context, requ
 		return RootfsRwLayerSpec{
 			VolumeName:              entry.VolumeName,
 			Path:                    entry.Path,
-			PersistentSpecialMounts: entry.PersistentSpecialMounts,
+			PersistentSpecialMounts: true,
 			SpecialPath:             append([]string(nil), entry.SpecialPath...),
 			sidecarSpec:             sidecarSpec,
 		}, nil

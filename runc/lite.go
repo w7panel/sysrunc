@@ -14,6 +14,7 @@ import (
 
 const (
 	liteRootfsAnnotation          = "sysrunc.io/rootfs-rw-layer"
+	liteSpecialMountsAnnotation   = "sysrunc.io/rootfs-specialmounts"
 	liteNestedContainerAnnotation = "sysrunc.io/nested-system-container"
 	liteContainerName             = "io.kubernetes.cri.container-name"
 	liteSandboxUID                = "io.kubernetes.cri.sandbox-uid"
@@ -65,6 +66,31 @@ func prepareNestedSystemSpec(spec *specs.Spec) error {
 	return nil
 }
 
+func hasUserNamespace(namespaces []specs.LinuxNamespace) bool {
+	for _, namespace := range namespaces {
+		if namespace.Type == specs.UserNamespace {
+			return true
+		}
+	}
+	return false
+}
+
+func nestedSystemCaps(runtimeCaps []string, userNamespace bool) []string {
+	if !userNamespace {
+		return runtimeCaps
+	}
+	// Kernel debugfs, tracefs and configfs cannot be mounted from a user
+	// namespace. systemd gates their mount units on CAP_SYS_RAWIO, so omit
+	// that capability before PID 1 starts and let the units skip themselves.
+	caps := make([]string, 0, len(runtimeCaps))
+	for _, cap := range runtimeCaps {
+		if cap != "CAP_SYS_RAWIO" {
+			caps = append(caps, cap)
+		}
+	}
+	return caps
+}
+
 func nestedRuntimeCaps() ([]string, error) {
 	caps, err := capability.NewPid2(0)
 	if err != nil {
@@ -78,7 +104,7 @@ func nestedRuntimeCaps() ([]string, error) {
 }
 
 func applyNestedSystemSecurity(spec *specs.Spec, runtimeCaps []string) {
-	applyNestedSystemProcessSecurity(spec.Process, runtimeCaps)
+	applyNestedSystemProcessSecurity(spec.Process, nestedSystemCaps(runtimeCaps, hasUserNamespace(spec.Linux.Namespaces)))
 	spec.Linux.MaskedPaths = removeNestedPaths(spec.Linux.MaskedPaths, "/proc", "/proc/sys", "/proc/kcore", "/proc/kallsyms", "/proc/kmsg")
 	spec.Linux.ReadonlyPaths = removeNestedPaths(spec.Linux.ReadonlyPaths, "/proc", "/proc/sys")
 }
@@ -101,12 +127,12 @@ func applyNestedSystemProcessSecurity(process *specs.Process, runtimeCaps []stri
 	process.ApparmorProfile = ""
 }
 
-func prepareNestedSystemProcess(process *specs.Process) error {
+func prepareNestedSystemProcess(process *specs.Process, userNamespace bool) error {
 	runtimeCaps, err := nestedRuntimeCaps()
 	if err != nil {
 		return err
 	}
-	applyNestedSystemProcessSecurity(process, runtimeCaps)
+	applyNestedSystemProcessSecurity(process, nestedSystemCaps(runtimeCaps, userNamespace))
 	return nil
 }
 
@@ -256,8 +282,14 @@ func addLiteSpecialMounts(spec *specs.Spec) error {
 		return fmt.Errorf("decode %s: %w", annotation, err)
 	}
 	name := spec.Annotations[liteContainerName]
+	var extraPaths []string
+	if value := strings.TrimSpace(spec.Annotations[liteSpecialMountsAnnotation]); value != "" {
+		if err := json.Unmarshal([]byte(value), &extraPaths); err != nil {
+			return fmt.Errorf("decode %s: %w", liteSpecialMountsAnnotation, err)
+		}
+	}
 	for _, entry := range entries {
-		if entry.Name != name || !entry.PersistentSpecialMounts {
+		if entry.Name != name {
 			continue
 		}
 		if filepath.IsAbs(entry.Path) || entry.Path == ".." || strings.HasPrefix(entry.Path, "../") || strings.Contains("/"+entry.Path+"/", "/../") {
@@ -273,6 +305,7 @@ func addLiteSpecialMounts(spec *specs.Spec) error {
 		spec.Annotations[liteNestedContainerAnnotation] = "true"
 		liteWritableCgroup(spec)
 		paths := []string{"/var/lib/docker", "/var/lib/kubelet", "/var/lib/k0s", "/var/lib/rancher/k3s", "/var/lib/rancher/rke2", "/var/lib/buildkit", "/var/lib/containerd/io.containerd.snapshotter.v1.overlayfs"}
+		paths = append(paths, extraPaths...)
 		paths = append(paths, entry.SpecialPath...)
 		for _, dest := range paths {
 			if !filepath.IsAbs(dest) || dest == "/" || strings.Contains("/"+strings.Trim(dest, "/")+"/", "/../") || strings.Contains("/"+strings.Trim(dest, "/")+"/", "/./") {

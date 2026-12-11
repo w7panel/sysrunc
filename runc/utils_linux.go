@@ -398,7 +398,9 @@ func startContainer(context *cli.Context, action CtAct, criuOpts *libcontainer.C
 	registered := false
 	rootfsEnabled := liteRootfsEnabled(spec)
 	if features.fs {
-		allowFuseDevice(spec)
+		if err := ensureFuseDevice(spec, fuseDevicePath); err != nil {
+			return -1, err
+		}
 	} else if rootfsEnabled {
 		if err := ensureFuseDevice(spec, fuseDevicePath); err != nil {
 			return -1, err

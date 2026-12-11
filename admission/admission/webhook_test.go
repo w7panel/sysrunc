@@ -23,7 +23,7 @@ func TestBuildMutatingWebhookConfiguration_setsExpectedMetadataAndClient(t *test
 	// Then: metadata and clientConfig point apiserver at the Service backend.
 	require.NoError(t, err)
 	require.Equal(t, "sysrunc-webhook-mutator", webhook.Name)
-	require.Len(t, webhook.Webhooks, 1)
+	require.Len(t, webhook.Webhooks, 2)
 	client := webhook.Webhooks[0].ClientConfig
 	require.NotNil(t, client.Service)
 	require.Equal(t, "sysbox-admission", client.Service.Name)

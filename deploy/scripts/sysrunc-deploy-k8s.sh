@@ -679,7 +679,7 @@ function config_containerd_runtime() {
 		dasel delete -f "${host_containerd_conf_file}" -p toml -s "${cri_path}.pod_annotations" >/dev/null 2>&1 || true
 		local annotation
 		local index=0
-		for annotation in sysrunc.io/rootfs-rw-layer sysrunc.io/fs sysrunc.io/ticker; do
+		for annotation in sysrunc.io/rootfs-rw-layer sysrunc.io/rootfs-specialmounts sysrunc.io/fs sysrunc.io/ticker; do
 			dasel put string -f "${host_containerd_conf_file}" -p toml -s "${cri_path}.pod_annotations.[${index}]" -v "${annotation}"
 			index=$((index + 1))
 		done
@@ -793,7 +793,7 @@ ${proxy_config}
 
 [plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.sysrunc]
   runtime_type = "io.containerd.runc.v2"
-  pod_annotations = ["sysrunc.io/rootfs-rw-layer", "sysrunc.io/fs", "sysrunc.io/ticker"]
+  pod_annotations = ["sysrunc.io/rootfs-rw-layer", "sysrunc.io/rootfs-specialmounts", "sysrunc.io/fs", "sysrunc.io/ticker"]
 ${snapshotter_config}
 
 [plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.sysrunc.options]
@@ -835,7 +835,7 @@ EOF
 
 [plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.sysrunc]
   runtime_type = "io.containerd.runc.v2"
-  pod_annotations = ["sysrunc.io/rootfs-rw-layer", "sysrunc.io/fs", "sysrunc.io/ticker"]
+  pod_annotations = ["sysrunc.io/rootfs-rw-layer", "sysrunc.io/rootfs-specialmounts", "sysrunc.io/fs", "sysrunc.io/ticker"]
 ${snapshotter_config}
 
 [plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.sysrunc.options]

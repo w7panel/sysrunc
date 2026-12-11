@@ -8,14 +8,14 @@ import (
 	"github.com/opencontainers/runtime-spec/specs-go"
 )
 
-func TestEnsureFuseDeviceAddsMountAndAccess(t *testing.T) {
+func TestEnsureFuseDeviceAddsAccessWithoutDuplicateMount(t *testing.T) {
 	spec := &specs.Spec{}
 	for i := 0; i < 2; i++ {
 		if err := ensureFuseDevice(spec, "/dev/null"); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if len(spec.Mounts) != 1 || spec.Mounts[0].Destination != fuseDevicePath || spec.Mounts[0].Source != "/dev/null" {
+	if len(spec.Mounts) != 0 {
 		t.Fatalf("unexpected FUSE mount: %+v", spec.Mounts)
 	}
 	if spec.Linux == nil || len(spec.Linux.Devices) != 1 || len(spec.Linux.Resources.Devices) != 1 {

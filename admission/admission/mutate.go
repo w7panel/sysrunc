@@ -9,21 +9,28 @@ import (
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
+	coreclient "k8s.io/client-go/kubernetes/typed/core/v1"
 )
 
 const (
-	AnnotationRootfsRwLayer = "sysrunc.io/rootfs-rw-layer"
-	AnnotationFS            = "sysrunc.io/fs"
-	AnnotationTicker        = "sysrunc.io/ticker"
-	RuntimeClassSysrunc     = "sysrunc"
+	AnnotationRootfsRwLayer       = "sysrunc.io/rootfs-rw-layer"
+	AnnotationRootfsDiskSize      = "sysrunc.io/rootfs-disk-size"
+	AnnotationRootfsDiskStorage   = "sysrunc.io/rootfs-disk-storage"
+	AnnotationRootfsDiskVolume    = "sysrunc.io/rootfs-disk-volume"
+	AnnotationRootfsSpecialMounts = "sysrunc.io/rootfs-specialmounts"
+	AnnotationFS                  = "sysrunc.io/fs"
+	AnnotationTicker              = "sysrunc.io/ticker"
+	RuntimeClassSysrunc           = "sysrunc"
 )
 
 type Config struct {
 	SandboxImage string
+	PVCs         coreclient.PersistentVolumeClaimsGetter
 }
 
 type Mutator struct {
 	sandboxImage string
+	pvcs         coreclient.PersistentVolumeClaimsGetter
 }
 
 type RootfsRwLayerEntry struct {
@@ -35,7 +42,7 @@ type RootfsRwLayerEntry struct {
 }
 
 func NewMutator(config Config) *Mutator {
-	return &Mutator{sandboxImage: config.SandboxImage}
+	return &Mutator{sandboxImage: config.SandboxImage, pvcs: config.PVCs}
 }
 
 func (m *Mutator) Mutate(ctx context.Context, pod *corev1.Pod) (*corev1.Pod, error) {
@@ -49,6 +56,9 @@ func (m *Mutator) Mutate(ctx context.Context, pod *corev1.Pod) (*corev1.Pod, err
 
 func (m *Mutator) mutatePod(ctx context.Context, pod *corev1.Pod) ([]RootfsRwLayerEntry, bool, error) {
 	spec := &pod.Spec
+	if err := applyDiskPodAnnotations(pod); err != nil {
+		return nil, false, err
+	}
 	rootfs := strings.TrimSpace(pod.Annotations[AnnotationRootfsRwLayer])
 	if rootfs != "" && rootfs != "false" {
 		if spec.RuntimeClassName == nil || !isManagedRuntime(*spec.RuntimeClassName) {
@@ -81,6 +91,9 @@ func (m *Mutator) mutatePod(ctx context.Context, pod *corev1.Pod) ([]RootfsRwLay
 		return nil, false, err
 	}
 	if enabled {
+		if _, err := parseSpecialMounts(pod.Annotations); err != nil {
+			return nil, false, err
+		}
 		if err := ensureSidecar(spec, entries, m.sandboxImage); err != nil {
 			return nil, false, err
 		}

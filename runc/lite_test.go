@@ -52,6 +52,44 @@ func TestNestedSystemSpecRestoresSysboxSecurity(t *testing.T) {
 	}
 }
 
+func TestNestedSystemUserNamespaceOmitsSysRawIO(t *testing.T) {
+	runtimeCaps := []string{"CAP_SYS_ADMIN", "CAP_SYS_RAWIO", "CAP_NET_ADMIN"}
+	for _, tc := range []struct {
+		name      string
+		userNS    bool
+		wantRawIO bool
+		wantCaps  int
+	}{
+		{name: "host users", wantRawIO: true, wantCaps: 3},
+		{name: "user namespace", userNS: true, wantCaps: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := &specs.Spec{Process: &specs.Process{}, Linux: &specs.Linux{}}
+			if tc.userNS {
+				spec.Linux.Namespaces = []specs.LinuxNamespace{{Type: specs.UserNamespace}}
+			}
+			applyNestedSystemSecurity(spec, runtimeCaps)
+			for _, caps := range [][]string{
+				spec.Process.Capabilities.Bounding,
+				spec.Process.Capabilities.Effective,
+				spec.Process.Capabilities.Inheritable,
+				spec.Process.Capabilities.Permitted,
+				spec.Process.Capabilities.Ambient,
+			} {
+				if got := strings.Contains(strings.Join(caps, ","), "CAP_SYS_RAWIO"); got != tc.wantRawIO {
+					t.Fatalf("CAP_SYS_RAWIO present = %t in %v; want %t", got, caps, tc.wantRawIO)
+				}
+				if len(caps) != tc.wantCaps {
+					t.Fatalf("unexpected capabilities: %v", caps)
+				}
+			}
+		})
+	}
+	if runtimeCaps[1] != "CAP_SYS_RAWIO" {
+		t.Fatalf("runtime capabilities changed: %v", runtimeCaps)
+	}
+}
+
 func TestDisabledRootfsAnnotationDoesNotCreateSpecialMounts(t *testing.T) {
 	for _, raw := range []string{"", "false"} {
 		spec := &specs.Spec{Annotations: map[string]string{liteRootfsAnnotation: raw}}

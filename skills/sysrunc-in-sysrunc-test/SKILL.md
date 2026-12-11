@@ -32,9 +32,14 @@ revision, CKM identity, storage class, Pod names, and failed assertions.
   and kubelet reports that the handler lacks user namespace support, mark FS,
   seccomp notify, and FS-dependent rootfs cases **failed**. Do not infer their
   success from the ordinary nginx case or from a live FS socket.
-- The Ubuntu systemd image is an **L0 workload test**. It does not run K3s.
-  Run it with the L0 `sysrunc` handler, `hostUsers: false`, and its own rootfs
-  PVC. An image `VOLUME /sys/fs/cgroup` must not hide cgroup2.
+- The `/dev/fuse` regression is a separate L0 FS gate. Test both
+  `hostUsers:false` and unset `hostUsers`: a usable 10:229 character device
+  alone is insufficient. Each FS Pod needs exactly one independent
+  `/dev/fuse` mount, installed by FS without a Pod hostPath volume. The fix
+  belongs in FS; do not add an OCI mount back to runc.
+- The Ubuntu and OpenCloudOS 9 systemd images are **L0 workload tests**. They
+  do not run K3s. Run each with the L0 `sysrunc` handler, `hostUsers: false`,
+  and its own rootfs PVC. An image `VOLUME /sys/fs/cgroup` must not hide cgroup2.
 
 ## Safe execution
 
@@ -59,11 +64,38 @@ The checker runs `/bin/kubectl` and `/bin/crictl` inside the CKM Server's
 `k3s-server` container. Set `CKM_SERVER_CONTAINER` only if the container has a
 different name. No external L1 kubeconfig or L1 Helm binary is needed.
 
+## L0 `/dev/fuse` mount regression test
+
+Apply [the paired FS fixture](fixtures/fuse-device.yaml) on L0 with unique Pod
+names, then run the checker against those names. It requires Ready Pods, the
+`sysrunc` runtime, `sysrunc.io/fs`, no `/dev/fuse` hostPath, an openable 10:229
+character device, exactly one separate `/dev/fuse` mount, and exactly one
+FUSE `/proc/cpuinfo` mount in **both** user namespace modes.
+
+```bash
+kubectl --kubeconfig "$L0_KUBECONFIG" apply -f skills/sysrunc-in-sysrunc-test/fixtures/fuse-device.yaml
+L0_KUBECONFIG=/path/to/host.config \
+  bash skills/sysrunc-in-sysrunc-test/scripts/check-fuse-device.sh
+```
+
+Set `FUSE_NAMESPACE`, `FUSE_USERNS_POD`, and `FUSE_DEFAULT_POD` for renamed
+fixtures. Also inspect `/dev/fuse` in the named CKM Server Pod and a fresh
+L2 FS Pod. Record the FS binary hash and deployed image digest: a local unit
+test of the FS mount logic does not close the live 218 gate.
+
 Then follow the functional cases in the matrix. A failed case remains failed
 until the cause is fixed and the same assertion is rerun. Keep the test PVCs
 and their markers for review; delete only named disposable resources when
 cleanup is requested, and require explicit storage cleanup authorization before
 deleting PVCs.
+
+For the L2 storage gates, apply
+[the two-PVC fixture](fixtures/l2-pvc-persistence.yaml) inside the named CKM
+Server with `/bin/kubectl --kubeconfig /etc/rancher/k3s/k3s.yaml`. Change its
+three names together for a fresh run. After checking image-file initialization,
+write distinct markers in `/usr/share/nginx/html` and `/srv/data`, record the
+Pod UID, delete and recreate **only that Pod**, and verify a new UID, both
+markers, and HTTP. Keep both PVCs.
 
 ## L0 systemd image test
 
@@ -85,3 +117,27 @@ The checker requires systemd as PID 1, a writable cgroup2 `init.scope`, active
 or Pod replacement during the 30-second stability window. Set
 `SYSTEMD_NAMESPACE`, `SYSTEMD_POD`, and `SYSTEMD_CONTAINER` when checking a
 different named test Pod. Preserve its PVC and rootfs path for review.
+
+## L0 OpenCloudOS 9 systemd image test
+
+Apply [the OpenCloudOS fixture](fixtures/systemd-opencloudos-9.yaml) to L0
+with a dedicated PVC and unique rootfs path. The admission webhook injects the
+`sysrunc-rootfs` pause sidecar from the rootfs annotation. The app runs the
+unmodified `opencloudos/opencloudos9-init:latest` image via `/sbin/init`,
+without privileged mode, `setpriv`, or masked systemd units. Record the
+resolved image ID because the `latest` tag can change.
+
+```bash
+kubectl --kubeconfig "$L0_KUBECONFIG" apply -f skills/sysrunc-in-sysrunc-test/fixtures/systemd-opencloudos-9.yaml
+L0_KUBECONFIG=/path/to/host.config \
+  bash skills/sysrunc-in-sysrunc-test/scripts/check-opencloudos-systemd.sh
+```
+
+The checker verifies a Ready Pod, systemd `running`, no failed units, active
+targets, and stable app identity for 30 seconds. For `hostUsers:false`, Sysrunc
+must remove `CAP_SYS_RAWIO` from PID 1 and `kubectl exec`; the original
+debugfs, tracefs, and configfs mount units then have `ConditionResult=no` and
+remain inactive. Check that none of the three filesystems was mounted. This is
+systemd startup acceptance, **not** acceptance of those mounts. Preserve the
+test PVC and rootfs path for review. As with the Ubuntu fixture, the first app
+start can retry while the sidecar is created; judge the stable Ready state.
