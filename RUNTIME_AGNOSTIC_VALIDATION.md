@@ -188,10 +188,10 @@ unshare -m --propagation private go test -race -v ./seccomp \
 2. Validate Kubernetes PVC lifecycle, the production snapshotter handoff, and
    failure recovery. Temporary PVC handoff, special mount I/O, and recreation
    retention now pass with both runtimes.
-3. Verify the opt-in wrapper on an installed host Kubernetes node and with
-   crun. The isolated containerd/CRI handler and real FUSE pass with both
-   runtimes; the dedicated 218 CKM L1 Kubernetes case with upstream runc is
-   recorded below.
+3. Diagnose the installed host Kubernetes sandbox failure recorded below,
+   then recheck the opt-in wrapper on the host and with crun. The isolated
+   containerd/CRI handler and real FUSE pass with both runtimes; the dedicated
+   218 CKM L1 Kubernetes case with upstream runc passed.
 4. Foreground `--no-subreaper` currently returns a clear error for FS
    containers. Exercise interactive console input and terminal resizing.
 5. Recheck full daemon recovery and pidfd cleanup during real FUSE workloads.
@@ -256,3 +256,50 @@ Pod, `/root` remained writable and the PVC-backed markers
 still readable. The original installer and admission
 images and bundled `sysrunc` handler path were restored after the test. The
 outer Helm release and all existing PVCs remained intact.
+
+## 218 outer node: seccompProfile integration (2026-12-11)
+
+**Fail.** The same locally built image was imported into the outer
+`server1` containerd and temporarily used by the host installer and
+admission. The host Helm release was `default/w7panel-sysrunc` revision 35,
+originally `ghcr.io/w7panel/sysrunc:v0.1.12`. The installer selected the
+unchanged K3s runc 1.4.2 at
+`/var/lib/rancher/k3s/data/18fd43a317b2366d41914bc17e9effe1cf7af9d12a97fcf5ec8909cb9cc4fdeb/bin/runc`,
+SHA256 `d8f59265a83f7c411df82d81e2d073568d6c50c0478a12af9038d3e759b723e3`.
+After the host K3s restart, its loaded `sysrunc` handler had
+`BinaryName = "/usr/bin/sysrunc-oci-runtime"`; that wrapper had SHA256
+`9283adb8f9041df3eeb82e1f962a067bdcbb9ade0ef3878bf3fd46345556738c`
+and its adjacent `.runtime` selected the above runc. Host FS generated
+`/var/lib/kubelet/seccomp/sysrunc-fs.json` with the expected listener path
+and seven notify syscalls.
+
+New outer Pod `default/sysrunc-seccomp-l0-218-1211`, UID
+`5f50220e-aea8-48d1-8d1f-6946db368bf4`, used `runtimeClassName:
+sysrunc`, `hostUsers: false`, and both FS and seccomp annotations. Admission
+injected container level `Localhost/sysrunc-fs.json`. It never became Ready:
+the kubelet event was `FailedCreatePodSandBox`, ending with `OCI runtime
+create failed: /usr/bin/sysrunc-oci-runtime did not terminate successfully:
+exit status 1`. Other newly recreated outer `sysrunc` Pods hit the same
+sandbox error. The available kubelet error does not contain the wrapper's
+stderr, so the exact internal failure remains undetermined. The host FS
+journal also reported `Remove retained seccomp listener: systemd fd store
+barrier timed out` while old containers were being removed; its relationship
+to the sandbox failure is unproven.
+
+The host installer restarts K3s and deletes existing outer `sysrunc` Pods
+during an upgrade, including the dedicated CKM Server Pod. The failed test
+Pod was deleted, then installer and admission were returned to
+`ghcr.io/w7panel/sysrunc:v0.1.12`, with loaded `BinaryName` restored to
+`/usr/bin/sysrunc` and its original SHA256
+`81144b253d4958ba483d0b6f42a548c56b503f3b5e6c34e3b020c849779f26`.
+The temporary `.runtime` selection and kubelet seccomp profile were removed.
+The outer node returned to Ready. The replacement dedicated CKM Server Pod,
+`k3k-ckm-sysrunc-fresh-1125-server-7b6d8cdf4f-7bscv`, UID
+`e726cfba-7473-47ec-90cc-13c880ea96b9`, became 2/2 Ready; its current
+CRI sandbox reported `runtimeHandler: sysrunc`. Its inner Running test Pods
+recovered, and the existing rootfs PVC still contained both historical
+markers with `/root` writable. Four standalone outer FS/systemd fixture Pods
+deleted by the installer were recreated from their checked-in fixture YAMLs
+using their existing PVCs, and all became Ready. The paired `/dev/fuse`
+checker passed for both `hostUsers: false` and unset modes, with one device
+mount and one FUSE `/proc/cpuinfo` mount each. No PVC was deleted.
