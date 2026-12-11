@@ -13,14 +13,16 @@ import (
 )
 
 // systemd owns a duplicate of each seccomp listener across daemon replacement.
-// A notify barrier alone does not report a full/disabled store; enumerate it
-// afterwards and verify the submitted descriptor before acknowledging runc.
+// Confirm added descriptors through D-Bus before acknowledging runc. Removal
+// is best effort after sending systemd the remove notification: waiting for a
+// busy manager would block cleanup of other listeners.
 type fdStore struct {
-	mu     sync.Mutex
-	notify string
-	bus    *dbus.Conn
-	unit   dbus.BusObject
-	names  map[int]string
+	mu      sync.Mutex
+	notify  string
+	bus     *dbus.Conn
+	unit    dbus.BusObject
+	names   map[int]string
+	timeout time.Duration
 }
 
 type storedFD struct {
@@ -38,6 +40,7 @@ type storedFD struct {
 // systemd can take several seconds to service D-Bus and notify barriers on a
 // busy host, particularly while the installer restarts K3s and Sysrunc.
 const fdStoreOperationTimeout = 30 * time.Second
+const fdStoreConfirmationTimeout = 90 * time.Second
 
 func newFDStore() (*fdStore, error) {
 	address := os.Getenv("NOTIFY_SOCKET")
@@ -92,14 +95,18 @@ func newFDStore() (*fdStore, error) {
 }
 
 func (s *fdStore) entries() ([]storedFD, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), fdStoreOperationTimeout)
+	return s.entriesWithTimeout(fdStoreOperationTimeout)
+}
+
+func (s *fdStore) entriesWithTimeout(timeout time.Duration) ([]storedFD, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	var entries []storedFD
 	err := s.unit.CallWithContext(ctx, "org.freedesktop.systemd1.Service.DumpFileDescriptorStore", 0).Store(&entries)
 	return entries, err
 }
 
-func notifyWithBarrier(address, message string, fd int) error {
+func notifyStore(address, message string, fd int) error {
 	conn, err := net.DialUnix("unixgram", nil, &net.UnixAddr{Name: address, Net: "unixgram"})
 	if err != nil {
 		return err
@@ -112,77 +119,81 @@ func notifyWithBarrier(address, message string, fd int) error {
 	if err != nil {
 		return err
 	}
-	send := func(message string, rights []byte) error {
-		var sendErr error
-		err := raw.Write(func(socket uintptr) bool {
-			_, sendErr = unix.SendmsgN(int(socket), []byte(message), rights, nil, 0)
-			return sendErr != unix.EAGAIN && sendErr != unix.EWOULDBLOCK
-		})
-		if err != nil {
-			return err
-		}
-		return sendErr
-	}
 	var rights []byte
 	if fd >= 0 {
 		rights = unix.UnixRights(fd)
 	}
-	if err := send(message, rights); err != nil {
+	var sendErr error
+	if err := raw.Write(func(socket uintptr) bool {
+		_, sendErr = unix.SendmsgN(int(socket), []byte(message), rights, nil, 0)
+		return sendErr != unix.EAGAIN && sendErr != unix.EWOULDBLOCK
+	}); err != nil {
 		return err
 	}
-	var pipe [2]int
-	if err := unix.Pipe2(pipe[:], unix.O_CLOEXEC|unix.O_NONBLOCK); err != nil {
-		return err
-	}
-	defer unix.Close(pipe[0])
-	err = send("BARRIER=1", unix.UnixRights(pipe[1]))
-	unix.Close(pipe[1])
-	if err != nil {
-		return err
-	}
-	poll := []unix.PollFd{{Fd: int32(pipe[0]), Events: unix.POLLIN}}
-	deadline := time.Now().Add(fdStoreOperationTimeout)
-	for {
-		left := time.Until(deadline)
-		if left <= 0 {
-			return fmt.Errorf("systemd fd store barrier timed out")
-		}
-		_, err := unix.Poll(poll, int(left.Milliseconds())+1)
-		if err == unix.EINTR {
-			continue
-		}
-		if err != nil {
+	return sendErr
+}
+
+func (s *fdStore) waitForEntry(name string, fd int, present bool) error {
+	var stat unix.Stat_t
+	if present {
+		if err := unix.Fstat(fd, &stat); err != nil {
 			return err
 		}
-		if poll[0].Revents&unix.POLLHUP != 0 {
-			return nil
-		}
 	}
+	timeout := s.timeout
+	if timeout == 0 {
+		timeout = fdStoreConfirmationTimeout
+	}
+	deadline := time.Now().Add(timeout)
+	var lastErr error
+	for {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			break
+		}
+		queryTimeout := fdStoreOperationTimeout
+		if remaining < queryTimeout {
+			queryTimeout = remaining
+		}
+		entries, err := s.entriesWithTimeout(queryTimeout)
+		if err != nil {
+			lastErr = err
+		} else {
+			found := false
+			for _, entry := range entries {
+				if entry.Name != name {
+					continue
+				}
+				if !present || entry.Inode == stat.Ino && entry.DevMajor == unix.Major(uint64(stat.Dev)) && entry.DevMinor == unix.Minor(uint64(stat.Dev)) {
+					found = true
+					break
+				}
+			}
+			if found == present {
+				return nil
+			}
+		}
+		if time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if lastErr != nil {
+		return fmt.Errorf("systemd fd store did not confirm %s: %w", name, lastErr)
+	}
+	return fmt.Errorf("systemd fd store did not confirm %s (present=%t)", name, present)
 }
 
 func (s *fdStore) add(fd int, name string) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	// Track even a failed/uncertain send so the rejected registration can
 	// remove a descriptor the manager may already have accepted.
 	s.names[fd] = name
-	if err := notifyWithBarrier(s.notify, "FDSTORE=1\nFDPOLL=0\nFDNAME="+name, fd); err != nil {
+	s.mu.Unlock()
+	if err := notifyStore(s.notify, "FDSTORE=1\nFDPOLL=0\nFDNAME="+name, fd); err != nil {
 		return err
 	}
-	var stat unix.Stat_t
-	if err := unix.Fstat(fd, &stat); err != nil {
-		return err
-	}
-	entries, err := s.entries()
-	if err != nil {
-		return err
-	}
-	for _, entry := range entries {
-		if entry.Name == name && entry.Inode == stat.Ino && entry.DevMajor == unix.Major(uint64(stat.Dev)) && entry.DevMinor == unix.Minor(uint64(stat.Dev)) {
-			return nil
-		}
-	}
-	return fmt.Errorf("systemd did not retain seccomp listener %s", name)
+	return s.waitForEntry(name, fd, true)
 }
 
 func (s *fdStore) remove(fd int) error {
@@ -192,17 +203,8 @@ func (s *fdStore) remove(fd int) error {
 	if !ok {
 		return nil
 	}
-	if err := notifyWithBarrier(s.notify, "FDSTOREREMOVE=1\nFDNAME="+name, -1); err != nil {
+	if err := notifyStore(s.notify, "FDSTOREREMOVE=1\nFDNAME="+name, -1); err != nil {
 		return err
-	}
-	entries, err := s.entries()
-	if err != nil {
-		return err
-	}
-	for _, entry := range entries {
-		if entry.Name == name {
-			return fmt.Errorf("systemd retained removed listener %s", name)
-		}
 	}
 	delete(s.names, fd)
 	return nil

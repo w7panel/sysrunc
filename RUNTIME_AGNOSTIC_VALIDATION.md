@@ -356,3 +356,99 @@ writable, both PVC markers (`rootfs-1125-persist` and
 returned 200. The inner workload used the previous local
 `it-218-nested-sysfs` build; the host timeout-only rebuild was installed on
 the outer node. No PVC was deleted.
+
+### Host FD store confirmation retest (2026-12-11)
+
+A later local host image, `docker.io/library/sysrunc-seccomp:it-218-fdstore-query`
+(`sha256:5bc56b5fe694cde2c8998c17d04ea2353390be4356f11e888a6a7b75ac220ef2`),
+replaced the systemd FD store barrier with a D-Bus query that verifies the
+specific retained descriptor before allowing container startup. It was imported
+into the outer node's containerd and installed by the host DaemonSet; it was
+not published. The installed `/usr/bin/sysrunc-fs` SHA256 was
+`a994ee2165b0fed7c36d505182549fc45533f4c12b848ac5bcc835b230e960fc`,
+matching the local build. The installer logged `Sysrunc update completed` and
+the node returned to `sysrunc-runtime=running`. The loaded handler used
+`/usr/bin/sysrunc-oci-runtime`, and its `.runtime` selected unchanged K3s runc
+SHA256 `d8f59265a83f7c411df82d81e2d073568d6c50c0478a12af9038d3e759b723e3`.
+
+Fresh outer Pod `default/sysrunc-seccomp-l0-fdstore-218`, UID
+`515a3de2-c4d9-4d31-a0f1-bc1a5519ec38`, was Ready with zero restarts.
+Admission injected `Localhost/sysrunc-fs.json`; its matching CRI sandbox
+`66a48d1da11ef4b93c050751aa1096cf55e3314c143e1697190bf7b92a6c9248`
+reported `runtimeHandler: sysrunc`. Inside the container, `Seccomp: 2`, real
+`fuse sysruncfs`, virtual `/proc/sys/kernel/cap_last_cap`, an independent
+`/dev/fuse` mount, and nginx HTTP 200 all passed. The paired FUSE fixture
+passed in both `hostUsers:false` and unset modes, with exactly one independent
+`/dev/fuse` and one FUSE `/proc/cpuinfo` mount each.
+
+The installer recreated the dedicated CKM Server as
+`k3k-ckm-sysrunc-fresh-1125-server-7b6d8cdf4f-67ct6`, UID
+`06ea597f-3b19-4084-8776-d78fd145e7a0`. It reached 2/2 Ready with
+`hostUsers:false`, and its matching outer CRI sandbox reported `sysrunc`.
+The inner `sysrunc-seccomp-inner-final-1211` Pod was Ready; its current CRI
+sandbox reported `sysrunc`, and the container showed `Seccomp: 2`, real
+`sysruncfs`, virtual sysctl, and HTTP 200. The rootfs Pod was 2/2 Ready,
+`/root` was writable, both historical PVC marker contents remained readable,
+and HTTP returned 200. No PVC was deleted.
+
+The host FS nevertheless logged one `Remove retained seccomp listener:
+systemd fd store did not confirm ...: context deadline exceeded` during the
+concurrent cleanup of older containers. This cleanup query blocked on systemd
+D-Bus despite successful new Pod startup. A follow-up local image,
+`it-218-fdstore-cleanup`, sends `FDSTOREREMOVE` without synchronously querying
+systemd; added descriptors still require positive D-Bus confirmation. The
+follow-up build passed `go test ./seccomp ./cmd/sysrunc-fs -count=1` and
+`go test -race ./seccomp -count=1`. Its live host retest is recorded below.
+
+The `it-218-fdstore-cleanup` image ID was
+`sha256:78179014e6563855dcdd48377220bebe549e218443bd3bf498e365580f2da513`.
+The second host installer completed and restored the node's `running` label;
+its installed FS SHA256 `b065a7729e4c0df2ab4c98de3963142424ea46fbc4b8767950c30d6a6647b8e9`
+matched the local build. Fresh outer Pod `sysrunc-seccomp-l0-cleanup-218`, UID
+`2a0ed618-4c98-420c-b459-fca23a38e7aa`, was Ready with zero restarts and
+injected `Localhost/sysrunc-fs.json`. Its current sandbox
+`df7adc261cca5e5631f62946274e1b45317b9b6d5e0398eeef023a413e2126d2`
+used `sysrunc`; `Seccomp: 2`, FUSE, `/dev/fuse`, virtual sysctl, and HTTP 200
+passed. However, host FS logged `Cannot retain seccomp listener ...: systemd
+fd store did not confirm ...: context deadline exceeded` for another
+concurrently created container. The second image therefore did not close the
+busy-host registration failure.
+
+The next candidate, `it-218-fdstore-retry`, keeps the descriptor identity
+check but allows up to 90 seconds of D-Bus retries. It also avoids holding
+the FD store map mutex while awaiting systemd, so one slow registration does
+not serialize all other registrations. Unit and race tests passed. Its live
+host result follows.
+
+The `it-218-fdstore-retry` image ID was
+`sha256:53c2eaeebb3b062331c9d18d4d708448fba52e25cd80098dcdfc56d99b399dc0`.
+The third host installer logged `Sysrunc update completed`, the node returned
+to `sysrunc-runtime=running`, and installed `/usr/bin/sysrunc-fs` SHA256
+`aceed8c8f12f2c1ae086ff087f490a276c3f834b588b279ebae09714713c2450`
+matched the local build. The image was imported into outer containerd and
+used by the installer and admission, not published.
+
+Fresh outer Pod `sysrunc-seccomp-l0-retry-218`, UID
+`7d23f62b-e3a7-4962-ad9b-1a077c1506b5`, became Ready. Its first container
+start hit a host systemd cgroup scope timeout and retried once; this happened
+before seccomp listener registration. The running container then passed
+`Seccomp: 2`, real `sysruncfs`, independent `/dev/fuse`, virtual
+`/proc/sys/kernel/cap_last_cap`, and HTTP 200. A second fresh outer Pod,
+`sysrunc-seccomp-l0-retry-stable-218`, UID
+`794bb35e-8276-494b-980f-756be502c4e9`, reached Ready with zero restarts.
+Admission injected `Localhost/sysrunc-fs.json`, its current CRI sandbox
+`faa68607e553deddc67072be9e95f9abc4f13c764e61672613981e0e5dd15f27`
+used `sysrunc`, and the same seccomp, FUSE, device, sysctl, and HTTP probes
+passed. The paired FUSE fixture passed for both `hostUsers:false` and unset
+modes, each with exactly one `/dev/fuse` and one FUSE `/proc/cpuinfo` mount.
+No FD store or retained listener error appeared in the host FS journal from
+the third service start at 07:42 UTC through the final checks around 07:52 UTC.
+
+The third installer recreated dedicated CKM Server Pod
+`k3k-ckm-sysrunc-fresh-1125-server-7b6d8cdf4f-xsk28`, UID
+`8fd5497e-07bb-478a-8706-1fc1b83110f9`. It reached 2/2 Ready with
+`hostUsers:false`; its matching outer CRI sandbox used `sysrunc`. The inner
+seccomp Pod's current sandbox also used `sysrunc`; its container passed
+`Seccomp: 2`, real FUSE, virtual sysctl, and HTTP 200. The inner rootfs Pod
+was 2/2 Ready, `/root` remained writable, both historical PVC markers were
+readable, and HTTP returned 200. No PVC was deleted.

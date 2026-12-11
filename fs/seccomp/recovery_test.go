@@ -66,7 +66,7 @@ func TestListenerIdentityRoundTrip(t *testing.T) {
 	}
 }
 
-func TestNotifyBarrierWaitsForManager(t *testing.T) {
+func TestNotifyStoreSendsDescriptor(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "notify")
 	server, err := net.ListenUnixgram("unixgram", &net.UnixAddr{Name: path, Net: "unixgram"})
 	if err != nil {
@@ -101,40 +101,39 @@ func TestNotifyBarrierWaitsForManager(t *testing.T) {
 	}
 	defer unix.Close(pipe[0])
 	defer unix.Close(pipe[1])
-	done := make(chan error, 1)
-	go func() {
-		err := notifyWithBarrier(path, "FDSTORE=1\nFDPOLL=0\nFDNAME=test", pipe[0])
-		if err != nil {
-			t.Log(err)
-		}
-		done <- err
-	}()
+	if err := notifyStore(path, "FDSTORE=1\nFDPOLL=0\nFDNAME=test", pipe[1]); err != nil {
+		t.Fatal(err)
+	}
 	message, fds := receive()
 	if message != "FDSTORE=1\nFDPOLL=0\nFDNAME=test" || len(fds) != 1 {
 		t.Fatalf("store message %q, %v", message, fds)
 	}
 	defer unix.Close(fds[0])
-	message, barrier := receive()
-	if message != "BARRIER=1" || len(barrier) != 1 {
-		t.Fatalf("barrier message %q, %v", message, barrier)
-	}
-	select {
-	case err := <-done:
-		t.Fatalf("returned before manager ack: %v", err)
-	default:
-	}
-	unix.Close(barrier[0])
-	if err := <-done; err != nil {
+	if _, err := unix.Write(fds[0], []byte("x")); err != nil {
 		t.Fatal(err)
+	}
+	var data [1]byte
+	if _, err := unix.Read(pipe[0], data[:]); err != nil || data[0] != 'x' {
+		t.Fatalf("received descriptor is not the sent pipe: %q, %v", data, err)
 	}
 }
 
 type storeTestUnit struct {
 	dbus.BusObject
 	entries []storedFD
+	hideFor int
+	errFor  int
+	calls   int
 }
 
 func (u *storeTestUnit) CallWithContext(_ context.Context, _ string, _ dbus.Flags, _ ...interface{}) *dbus.Call {
+	u.calls++
+	if u.calls <= u.errFor {
+		return &dbus.Call{Err: context.DeadlineExceeded}
+	}
+	if u.calls <= u.hideFor {
+		return &dbus.Call{Body: []interface{}{[][]interface{}{}}}
+	}
 	entries := make([][]interface{}, 0, len(u.entries))
 	for _, e := range u.entries {
 		entries = append(entries, []interface{}{e.Name, e.Mode, e.DevMajor, e.DevMinor, e.Inode, e.RdevMajor, e.RdevMinor, e.Path, e.Flags})
@@ -152,11 +151,11 @@ func TestFDStoreRequiresActualRetention(t *testing.T) {
 			}
 			defer server.Close()
 			server.SetReadDeadline(time.Now().Add(2 * time.Second))
-			// The manager processes both datagrams and closes the barrier. This is
-			// deliberately insufficient proof of successful storage (e.g. store full).
+			// Receiving the datagram alone is insufficient proof of successful
+			// storage (e.g. when the manager's store is full).
 			done := make(chan error, 1)
 			go func() {
-				for i := 0; i < 2; i++ {
+				for i := 0; i < 1; i++ {
 					data, oob := make([]byte, 1024), make([]byte, unix.CmsgSpace(4))
 					_, n, _, _, err := server.ReadMsgUnix(data, oob)
 					if err != nil {
@@ -194,16 +193,46 @@ func TestFDStoreRequiresActualRetention(t *testing.T) {
 			unit := &storeTestUnit{}
 			if retained {
 				unit.entries = []storedFD{{Name: "listener", Inode: stat.Ino, DevMajor: unix.Major(uint64(stat.Dev)), DevMinor: unix.Minor(uint64(stat.Dev))}}
+				unit.errFor = 1  // systemd may miss an individual D-Bus deadline.
+				unit.hideFor = 2 // systemd may process D-Bus before its notify socket.
 			}
-			store := &fdStore{notify: path, unit: unit, names: make(map[int]string)}
+			store := &fdStore{notify: path, unit: unit, names: make(map[int]string), timeout: 500 * time.Millisecond}
 			err = store.add(pipe[0], "listener")
 			if (err == nil) != retained {
 				t.Fatalf("retain=%v: %v", retained, err)
+			}
+			if retained && unit.calls < 3 {
+				t.Fatalf("did not wait for delayed store visibility: %d queries", unit.calls)
 			}
 			if err := <-done; err != nil {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+func TestFDStoreRemoveDoesNotWaitForManager(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "notify")
+	server, err := net.ListenUnixgram("unixgram", &net.UnixAddr{Name: path, Net: "unixgram"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	store := &fdStore{notify: path, names: map[int]string{42: "listener"}}
+	if err := store.remove(42); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := store.names[42]; ok {
+		t.Fatal("removed listener remains tracked")
+	}
+	server.SetReadDeadline(time.Now().Add(time.Second))
+	buf := make([]byte, 128)
+	n, _, err := server.ReadFromUnix(buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(buf[:n]); got != "FDSTOREREMOVE=1\nFDNAME=listener" {
+		t.Fatalf("remove notification = %q", got)
 	}
 }
 

@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
+	libseccomp "github.com/seccomp/libseccomp-golang"
 	unixIpc "github.com/w7panel/sysrunc/ipc/unix"
 	"github.com/w7panel/sysrunc/runc/libcontainer/system"
-	libseccomp "github.com/seccomp/libseccomp-golang"
 	"golang.org/x/sys/unix"
 )
 
@@ -116,9 +116,16 @@ func TestSystemdFDStoreRestart(t *testing.T) {
 	if err := store.remove(fd); err != nil {
 		t.Fatal(err)
 	}
-	entries, err := store.entries()
-	if err != nil || len(entries) != 0 {
-		t.Fatalf("store not empty after cleanup: %v %v", entries, err)
+	deadline = time.Now().Add(10 * time.Second)
+	for {
+		entries, err := store.entries()
+		if err == nil && len(entries) == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("store not empty after cleanup: %v %v", entries, err)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "passed"), []byte("pending seccomp request survived service restart; store cleaned\n"), 0600); err != nil {
 		t.Fatal(err)
