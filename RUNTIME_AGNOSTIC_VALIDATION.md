@@ -452,3 +452,30 @@ seccomp Pod's current sandbox also used `sysrunc`; its container passed
 `Seccomp: 2`, real FUSE, virtual sysctl, and HTTP 200. The inner rootfs Pod
 was 2/2 Ready, `/root` remained writable, both historical PVC markers were
 readable, and HTTP returned 200. No PVC was deleted.
+
+### Same build in the dedicated CKM inner K3s (2026-12-11)
+
+The final `it-218-fdstore-retry` image was also imported into the dedicated
+CKM's inner containerd, then selected by its installer DaemonSet and admission
+Deployment. The inner installer replaced the release with
+`4aeb403f6e60672bdb03a48c1c0f79589fbb9dabcc2f857139d533e326675412`.
+Its running `sysrunc-fs` binary had SHA256
+`aceed8c8f12f2c1ae086ff087f490a276c3f834b588b279ebae09714713c2450`,
+matching the outer host and local build. The loaded inner `sysrunc` handler
+points to that release's OCI adapter, whose `.runtime` file selects the
+unchanged `/bin/runc` 1.4.2 (SHA256
+`a31400938497ed9697be9fec1323acdac4f5fc5340d98ee893fc99c27148c0e3`).
+
+The inner installer initially logged `Sysrunc daemon exited` during K3s and
+FS replacement; the CKM Server's `k3s-server` container restarted. The
+current Server Pod returned to 2/2 Ready, the installer was 2/2 Running, and
+the new FS process, state socket, seccomp listener socket, and snapshotter
+socket were present. Its FS log contained no error entries after recovery.
+The inner `sysrunc-seccomp-inner-final-1211` Pod returned to 1/1 Ready with
+current sandbox attempt 6 using `runtimeHandler: sysrunc`; an exec showed
+`Seccomp: 2`, real `sysruncfs`, virtual sysctl, and HTTP 200. The existing
+`sysrunc-l2-rootfs-1125` Pod was 2/2 Ready, `/root` remained writable, both
+historical PVC markers remained readable, and HTTP returned 200. No PVC was
+deleted. Admission tests (`go test ./... -count=1` in `admission/`) and FS
+profile and OCI tests (`go test ./cmd/sysrunc-fs ./oci -count=1` in `fs/`)
+passed.
