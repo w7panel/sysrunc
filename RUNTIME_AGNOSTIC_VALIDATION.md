@@ -188,20 +188,71 @@ unshare -m --propagation private go test -race -v ./seccomp \
 2. Validate Kubernetes PVC lifecycle, the production snapshotter handoff, and
    failure recovery. Temporary PVC handoff, special mount I/O, and recreation
    retention now pass with both runtimes.
-3. Verify the opt-in wrapper through installed host and nested Kubernetes
-   nodes with kubelet, CSI, and the production snapshotter. The isolated
-   containerd/CRI handler and real FUSE pass with both runtimes, but the Helm
-   installation, Pod lifecycle, runtime switching, and recovery have not been
-   validated on a live Kubernetes node.
+3. Verify the opt-in wrapper on an installed host Kubernetes node and with
+   crun. The isolated containerd/CRI handler and real FUSE pass with both
+   runtimes; the dedicated 218 CKM L1 Kubernetes case with upstream runc is
+   recorded below.
 4. Foreground `--no-subreaper` currently returns a clear error for FS
    containers. Exercise interactive console input and terminal resizing.
 5. Recheck full daemon recovery and pidfd cleanup during real FUSE workloads.
-6. Validate the opt-in `sysrunc.io/seccomp-profile` webhook path on live
-   Kubernetes nodes. The generated `sysrunc-fs.json` profile and adapter
-   recognition have unit coverage, but kubelet profile loading and listener
-   handoff from a mutated Pod have not been verified end to end. This profile
-   uses an allow default and replaces runtime default seccomp restrictions.
+6. Validate the opt-in `sysrunc.io/seccomp-profile` webhook path on other
+   Kubernetes nodes and runtimes. The dedicated 218 CKM L1 runc case passed
+   below. This profile uses an allow default and replaces runtime default
+   seccomp restrictions.
 
 The experiment proves that the common OCI adapter can register and mount
 Sysrunc FS with two upstream runtimes. It is not yet a production replacement
 for the current runtime integration.
+
+## 218 dedicated CKM: seccompProfile integration (2026-12-11)
+
+Source commit `65a1ab9` was built locally as
+`docker.io/library/sysrunc-seccomp:it-218-65a1ab9` (image ID
+`sha256:dbccdc1984cb1467eca550d19e878ce4388d613c138b3c285aaddf5b628e9fe2`)
+and imported into the dedicated CKM's inner containerd. This was not a
+published image. The host cluster context was `default` at
+`https://218.23.2.48:6443`. The dedicated outer Server Pod was
+`k3k-console-164315/k3k-ckm-sysrunc-fresh-1125-server-7b6d8cdf4f-pjlgs`,
+UID `71ed8a66-f391-459c-9fab-4b1c8b527e91`, with
+`runtimeClassName: sysrunc` and `hostUsers: false`. The inner Helm release
+was `default/w7panel-sysrunc` revision 83, with installer and admission on
+`ghcr.io/w7panel/sysrunc:v0.1.12` before the test. The outer Helm release
+was not changed. Existing test PVCs were retained.
+
+The inner installer was temporarily switched to the local image with
+`SYSRUNC_OCI_UPSTREAM_RUNTIME=/bin/runc`; admission used the same local
+image. The loaded `sysrunc` CRI handler selected
+`.../releases/d60eca700a9da1ada7610911df4d86dd160a8202a2806b5367069ec3fd2dd6e9/bin/generic/sysrunc-oci-runtime`,
+whose adjacent `.runtime` file contained `/bin/runc`. The upstream K3s
+`/bin/runc` was version 1.4.2, SHA256
+`a31400938497ed9697be9fec1323acdac4f5fc5340d98ee893fc99c27148c0e3`.
+FS generated `/var/lib/kubelet/seccomp/sysrunc-fs.json` with listener path
+`/run/sysrunc/sysfs-seccomp.sock` and notify rules for `mount`, `umount2`,
+`sysinfo`, `openat`, `openat2`, `statx`, and `getdents64`. The FS state check
+`sysrunc-oci-prep --check-fs` passed.
+
+Disposable inner Pod `default/sysrunc-seccomp-218-1211` had both
+`sysrunc.io/fs: "true"` and `sysrunc.io/seccomp-profile: "true"`,
+`runtimeClassName: sysrunc`, and `restartPolicy: Always`. Admission set its
+application container `securityContext.seccompProfile` to
+`Localhost/sysrunc-fs.json`; the Pod UID was
+`b1cdab6d-e5c6-4b6a-ac99-dc3b62a476e9`. It became Ready with zero
+restarts. Its CRI sandbox `46964093bb40e98a04fe4f482ca21d64d5cfa2c947f1744da388c6f9ad309777`
+reported `runtimeHandler: sysrunc`. Inside the container, `/proc/self/status`
+reported `Seccomp: 2`, `/proc/self/mountinfo` listed `fuse sysruncfs` mounts,
+virtual `/proc/cpuinfo`, `/proc/meminfo`, and `/proc/sys/kernel/hostname` were
+readable, and local nginx HTTP returned 200. FS logged `getdents64 fast path
+served /proc/sys/kernel through seccomp notify` after the container listed
+that virtual directory. The new Pod had no PVC and was deleted after testing.
+
+The installer switch restarted inner K3s and briefly interrupted the outer
+Server Pod's readiness. The installer logged one snapshotter exit while
+restarting; the snapshotter process and socket recovered. Restoring the
+original installer triggered another inner K3s restart and existing inner
+Pods restarted. The outer Server Pod returned to 2/2 Ready and the existing
+Running test Pods returned to Ready. In the existing `sysrunc-l2-rootfs-1125`
+Pod, `/root` remained writable and the PVC-backed markers
+`rootfs-1125-persist` and `ckm-218-pod-recreate-20261201-unique-6f8c` were
+still readable. The original installer and admission
+images and bundled `sysrunc` handler path were restored after the test. The
+outer Helm release and all existing PVCs remained intact.
