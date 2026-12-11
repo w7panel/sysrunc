@@ -1,5 +1,19 @@
 # Sysrunc workspace notes
 
+## Branches
+
+- `main` is the release branch. Its default CRI handler uses the bundled
+  Sysrunc runtime, which is based on runc. Keep release and production changes
+  here.
+- `experiment/runtime-agnostic-fs` explores removing Sysrunc FS's dependency
+  on the modified, bundled runc runtime. Its optional OCI adapter prepares the
+  bundle and coordinates FS mounts, then runs an unmodified upstream OCI
+  runtime such as runc or crun. This still requires an OCI runtime; the goal is
+  to avoid depending on a particular runc fork. An empty
+  `ociAdapter.upstreamRuntimePath` keeps the bundled Sysrunc runtime. See
+  `RUNTIME_AGNOSTIC_VALIDATION.md` on that branch for tested behavior and
+  remaining validation gaps.
+
 ## L2 rootfs startup
 
 For a Pod using `sysrunc.io/rootfs-rw-layer`, the first app container start can
