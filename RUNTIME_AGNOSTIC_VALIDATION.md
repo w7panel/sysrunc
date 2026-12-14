@@ -1170,3 +1170,27 @@ containers, so HTTP was tested with Bash `/dev/tcp` instead. Docker Hub pull
 remains unverified. After the probes, all four test Pods remained 2/2 Ready
 with zero restarts; each nested Docker service stayed active. No business Pod
 or host Docker daemon was changed.
+
+### 218 CCR Nginx pull and child port 80 (2026-12-14)
+
+Each of the same four dedicated Oowy Pods pulled
+`ccr.ccs.tencentyun.com/afan-public/nginx:latest` through its **own** Docker
+daemon. All pulls completed with registry digest
+`sha256:29cf9892ca1103e0b8c97db86f819fac1d9457b176bc77dd4f18ed2da4dd159f`.
+Each daemon then started a named `sysrunc-nginx-netcheck` child on its default
+bridge with `-p 18080:80`; all four remained running at `172.17.0.2`, with
+`0.0.0.0:18080->80/tcp` published in `docker ps`.
+
+| Image | `hostUsers` | `curl` path to child port 80 | Result |
+| --- | --- | --- | --- |
+| Ubuntu 22.04 | `false` | local `curl` → Kubernetes port-forward → outer Pod `18080` → child `80` | HTTP 200 |
+| Ubuntu 22.04 | omitted | local `curl` → Kubernetes port-forward → outer Pod `18080` → child `80` | HTTP 200 |
+| Rocky Linux 10 | `false` | outer Pod `curl http://172.17.0.2:80/` and `curl http://127.0.0.1:18080/` | HTTP 200 for both |
+| Rocky Linux 10 | omitted | outer Pod `curl http://172.17.0.2:80/` and `curl http://127.0.0.1:18080/` | HTTP 200 for both |
+
+The Ubuntu outer images have no `curl` binary, so their HTTP checks used a
+temporary Kubernetes port-forward and local `curl`; both port-forwards were
+stopped afterward. This verifies CCR pull, child startup, port 80 response,
+and published-port routing. All four outer Pods remained 2/2 Ready with zero
+restarts. The named Nginx children remain running in the dedicated test Pods
+for inspection.
