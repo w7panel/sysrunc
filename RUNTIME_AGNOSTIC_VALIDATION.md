@@ -1106,3 +1106,39 @@ container when it inserts a rootfs sidecar, while preserving an explicit
 selection. Admission tests pass. This source change is not yet installed in
 the 218 admission webhook; the four test Deployment templates carry the
 live-cluster fix until a future admission image rollout.
+
+### 218 Docker service inside the four Oowy rootfs Pods
+
+The four dedicated Oowy Deployment Pods initially had no `docker` or
+`dockerd` binary. Docker was installed **inside these test containers**:
+Ubuntu 22.04 used Ubuntu `docker.io` 29.1.3 and Rocky Linux 10 used Docker
+CE 29.10.2. No host Docker socket was mounted. Each Pod retained its own
+PVC-backed rootfs. On Ubuntu with `hostUsers: false`, `apt-get` could not
+create `/var/lib/apt/lists/partial` or a new directory under `/tmp` on the
+FUSE rootfs (`File exists` despite the path being absent); putting apt's
+list directory on the Pod's `/run` tmpfs allowed installation.
+
+For all four Pods, `systemctl start docker.service` succeeded, `pidof
+dockerd` returned a process inside the app, and `docker version` returned
+both client and server. The default Docker 29 `overlayfs` snapshotter could
+start the service, but a local child image failed at `docker run` with
+`failed to mount ... fstype: overlay ... invalid argument` on the outer
+FUSE overlay rootfs. Each **test** daemon was then configured with an
+independent `/var/lib/docker-vfs` data root, `vfs` storage, the legacy
+image store (`containerd-snapshotter: false`), and disabled bridge/iptables.
+After restart, `docker info` reported `driver=vfs` and that data root.
+
+| Image | `hostUsers` | Docker service | Local `docker run --network none` |
+| --- | --- | --- | --- |
+| Ubuntu 22.04 | `false` | active, 29.1.3 | `nested-docker-ok` |
+| Ubuntu 22.04 | omitted | active, 29.1.3 | `nested-docker-ok` |
+| Rocky Linux 10 | `false` | active, 29.10.2 | `nested-docker-ok` |
+| Rocky Linux 10 | omitted | active, 29.10.2 | `nested-docker-ok` |
+
+The child image was imported from a minimal local shell and shared
+libraries, avoiding an external image registry. Docker Hub's BusyBox pull
+timed out, so pull and child-container networking remain untested. All four
+Pods stayed 2/2 Ready with zero restarts and readable virtual `boot_id`
+after the Docker test. The Docker packages and daemon configuration remain
+inside these dedicated test rootfs layers for inspection; no business Pod
+or host Docker daemon was changed.

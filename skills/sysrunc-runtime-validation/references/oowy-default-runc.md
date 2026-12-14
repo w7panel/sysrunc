@@ -166,6 +166,16 @@ named test Pod. Require the Deployment's new Pod UID, the retained marker,
 and all runtime and workload checks again. Keep the two dedicated PVCs
 for review.
 
+When Docker is requested inside these rootfs-backed systemd Pods, install
+the daemon inside each dedicated test workload and use its own data root.
+Require `docker.service` active, a local `dockerd` PID, both client and
+server versions, and a successful child `docker run`. Docker 29's default
+overlayfs image store can start its daemon but fail the child mount on the
+outer FUSE rootfs; test `vfs` with an independent data root and report that
+configuration explicitly. A local imported shell image can distinguish
+nested runtime failure from registry access failure. If bridge/iptables are
+disabled for the test, use `--network none` and report networking as untested.
+
 Repeat the complete Deployment and rootfs path with `hostUsers` omitted for
 both images, using two **new** Deployment names and PVCs. Do not reuse a
 claim already mounted by a `hostUsers: false` Deployment. Require the
