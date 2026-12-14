@@ -1125,7 +1125,7 @@ start the service, but a local child image failed at `docker run` with
 `failed to mount ... fstype: overlay ... invalid argument` on the outer
 FUSE overlay rootfs. Each **test** daemon was then configured with an
 independent `/var/lib/docker-vfs` data root, `vfs` storage, the legacy
-image store (`containerd-snapshotter: false`), and disabled bridge/iptables.
+image store (`containerd-snapshotter: false`), and initially disabled bridge/iptables.
 After restart, `docker info` reported `driver=vfs` and that data root.
 
 | Image | `hostUsers` | Docker service | Local `docker run --network none` |
@@ -1137,8 +1137,36 @@ After restart, `docker info` reported `driver=vfs` and that data root.
 
 The child image was imported from a minimal local shell and shared
 libraries, avoiding an external image registry. Docker Hub's BusyBox pull
-timed out, so pull and child-container networking remain untested. All four
+timed out, so registry pulls remain untested. All four
 Pods stayed 2/2 Ready with zero restarts and readable virtual `boot_id`
 after the Docker test. The Docker packages and daemon configuration remain
 inside these dedicated test rootfs layers for inspection; no business Pod
+or host Docker daemon was changed.
+
+### 218 nested Docker default-bridge networking (2026-12-14)
+
+In the four dedicated Pods above, the test daemons were reconfigured to use
+the default bridge and iptables while retaining `data-root=/var/lib/docker-vfs`,
+`storage-driver=vfs`, and `containerd-snapshotter=false`. `dockerd --validate`
+passed before each restart, `docker.service` returned active, and `docker info`
+still reported the independent `vfs` root. Local BusyBox and Bash images were
+imported into each daemon, so these checks did not depend on Docker Hub.
+
+| Image | `hostUsers` | Child bridge route | DNS `example.com` via `10.43.0.10` | External HTTP from child |
+| --- | --- | --- | --- | --- |
+| Ubuntu 22.04 | `false` | `172.17.0.2` via `172.17.0.1` | passed | `archive.ubuntu.com:80`, HTTP 403 |
+| Ubuntu 22.04 | omitted | `172.17.0.2` via `172.17.0.1` | passed | `archive.ubuntu.com:80`, HTTP 403 on retry |
+| Rocky Linux 10 | `false` | `172.17.0.2` via `172.17.0.1` | passed | `archive.ubuntu.com:80`, HTTP 403 |
+| Rocky Linux 10 | omitted | `172.17.0.2` via `172.17.0.1` | passed | `archive.ubuntu.com:80`, HTTP 403 |
+
+The first Ubuntu `hostUsers: false` probe also received HTTP 404 using a
+different URL. The first Ubuntu omitted-field request returned HTTP 408; a
+subsequent HTTP/1.1 request returned 403. These status lines confirm a remote
+HTTP response and working child DNS, TCP, and bridge/NAT paths, but do not
+establish access to specific URL content. `1.1.1.1:443` timed out from both
+an outer test Pod and a host-network Docker child, so it was excluded as a
+network acceptance target. BusyBox `wget` exited 139 in both outer and child
+containers, so HTTP was tested with Bash `/dev/tcp` instead. Docker Hub pull
+remains unverified. After the probes, all four test Pods remained 2/2 Ready
+with zero restarts; each nested Docker service stayed active. No business Pod
 or host Docker daemon was changed.

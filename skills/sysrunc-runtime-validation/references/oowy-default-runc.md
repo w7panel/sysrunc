@@ -175,6 +175,19 @@ outer FUSE rootfs; test `vfs` with an independent data root and report that
 configuration explicitly. A local imported shell image can distinguish
 nested runtime failure from registry access failure. If bridge/iptables are
 disabled for the test, use `--network none` and report networking as untested.
+When networking is requested, enable Docker's default bridge while retaining
+the independent `vfs` data root and legacy image store. Validate the daemon
+configuration before restarting it. In each of the four image/`hostUsers`
+combinations, require a child container with a default route through
+`docker0`, a successful DNS lookup through the cluster DNS, and an external
+TCP connection that receives an HTTP status line. For example, run a locally
+imported BusyBox image with `busybox ip route` and `busybox nslookup
+example.com`, then use a local Bash image with `/dev/tcp/archive.ubuntu.com/80`
+to send a minimal HTTP request. Record the actual status code; a 403 or 404
+still proves the request reached an HTTP server, but does not prove the URL's
+content was retrievable. Check the same destination from the outer Pod if a
+child probe fails. Test registry pulls separately from child networking, and
+recheck Docker service state and Pod readiness/restarts afterward.
 
 Repeat the complete Deployment and rootfs path with `hostUsers` omitted for
 both images, using two **new** Deployment names and PVCs. Do not reuse a
