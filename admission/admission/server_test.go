@@ -102,12 +102,12 @@ func assertRootfsSidecarPatch(t *testing.T, rawPatch []byte) {
 			continue
 		}
 		require.Len(t, patch.Value, 2)
-		sidecar := patch.Value[1]
+		sidecar := patch.Value[0]
 		require.Equal(t, SidecarContainerName, sidecar.Name)
 		require.Equal(t, "registry.example/pause:9.9", sidecar.Image)
 		require.Empty(t, sidecar.Env)
 		require.Equal(t, []corev1.VolumeMount{{Name: "rootfs", MountPath: "/var/lib/sysrunc/rootfs-rw-volume/rootfs"}}, sidecar.VolumeMounts)
-		require.Equal(t, "app", patch.Value[0].Name)
+		require.Equal(t, "app", patch.Value[1].Name)
 		return
 	}
 	require.Failf(t, "patch path missing", "path /spec/containers not found in %s", string(rawPatch))

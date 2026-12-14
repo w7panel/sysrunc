@@ -21,6 +21,176 @@ setup() {
   printf 'old Sysbox lite runtime\n' > "$host_bin/sysbox-runc-lite"
   sysrunc_snapshotter_enabled=false
   sysrunc_upstream_runtime=""
+  sysrunc_default_runc_systemd=false
+  sysrunc_default_runc_rootfs=false
+}
+
+@test "optional default runc adapter is scoped and reversible" {
+  cat > "$host_k3s_containerd_conf_template" <<'EOF'
+version = 3
+
+[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.runc]
+  runtime_type = "io.containerd.runc.v2"
+
+[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.runc.options]
+  SystemdCgroup = true
+
+EOF
+  sysrunc_upstream_runtime=/usr/bin/runc
+  sysrunc_default_runc_systemd=true
+  config_k3s_containerd_for_sysrunc
+  grep -Fq 'BinaryName = ' "$host_k3s_containerd_conf_template"
+  grep -Fq 'pod_annotations = ["sysrunc.io/rootfs-rw-layer"' "$host_k3s_containerd_conf_template"
+  grep -Fq '# sysrunc-default-runc-systemd' "$host_k3s_containerd_conf_template"
+  local template_inode
+  template_inode=$(stat -c %i "$host_k3s_containerd_conf_template")
+  config_k3s_containerd_for_sysrunc
+  [ "$(stat -c %i "$host_k3s_containerd_conf_template")" = "$template_inode" ]
+  [ "$(grep -c '# sysrunc-default-runc-systemd' "$host_k3s_containerd_conf_template")" -eq 2 ]
+  sysrunc_default_runc_systemd=false
+  config_k3s_containerd_for_sysrunc
+  ! grep -Fq '# sysrunc-default-runc-systemd' "$host_k3s_containerd_conf_template"
+  grep -Fq 'SystemdCgroup = true' "$host_k3s_containerd_conf_template"
+}
+
+@test "fresh K3s template enables default runc adapter and snapshotter" {
+  restart_k3s() { printf 'restart\n' >> "$test_root/restarts"; }
+  sysrunc_upstream_runtime=/usr/bin/runc
+  sysrunc_snapshotter_enabled=true
+  sysrunc_default_runc_systemd=true
+  sysrunc_default_runc_rootfs=true
+
+  [ ! -e "$host_k3s_containerd_conf_template" ]
+  config_k3s_containerd_for_sysrunc
+  [ -f "$host_k3s_containerd_conf_template" ]
+  [ ! -e "$host_k3s_containerd_conf_template_backup" ]
+  grep -Fq '[proxy_plugins."sysrunc"]' "$host_k3s_containerd_conf_template"
+  grep -Fq '[plugins.'"'"'io.containerd.cri.v1.runtime'"'"'.containerd.runtimes.sysrunc]' "$host_k3s_containerd_conf_template"
+  grep -Fq 'snapshotter = "sysrunc" # sysrunc-default-runc-systemd' "$host_k3s_containerd_conf_template"
+  grep -Fq "BinaryName = \"$host_bin/sysrunc-oci-runtime\" # sysrunc-default-runc-systemd" "$host_k3s_containerd_conf_template"
+  [ "$(wc -l < "$test_root/restarts")" -eq 1 ]
+
+  config_k3s_containerd_for_sysrunc
+  [ "$(wc -l < "$test_root/restarts")" -eq 1 ]
+}
+
+@test "fresh K3s template retains the bundled Sysrunc handler by default" {
+  restart_k3s() { printf 'restart\n' >> "$test_root/restarts"; }
+  sysrunc_snapshotter_enabled=true
+
+  config_k3s_containerd_for_sysrunc
+  grep -Fq '[proxy_plugins."sysrunc"]' "$host_k3s_containerd_conf_template"
+  grep -Fq '[plugins.'"'"'io.containerd.cri.v1.runtime'"'"'.containerd.runtimes.sysrunc]' "$host_k3s_containerd_conf_template"
+  grep -Fq "BinaryName = \"$host_bin/sysrunc\"" "$host_k3s_containerd_conf_template"
+  ! grep -Fq '# sysrunc-default-runc-systemd' "$host_k3s_containerd_conf_template"
+  [ "$(wc -l < "$test_root/restarts")" -eq 1 ]
+
+  config_k3s_containerd_for_sysrunc
+  [ "$(wc -l < "$test_root/restarts")" -eq 1 ]
+}
+
+@test "removing only the default runc adapter restarts K3s" {
+  restart_k3s() { printf 'restart\n' >> "$test_root/restarts"; }
+  cat > "$host_k3s_containerd_conf_template" <<'EOF'
+version = 3
+
+[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.runc.options]
+  BinaryName = "/usr/bin/sysrunc-oci-runtime" # sysrunc-default-runc-systemd
+  SystemdCgroup = true
+
+EOF
+  unconfig_k3s_containerd_for_sysrunc
+  [ "$(wc -l < "$test_root/restarts")" -eq 1 ]
+  ! grep -Fq 'sysrunc-default-runc-systemd' "$host_k3s_containerd_conf_template"
+  unconfig_k3s_containerd_for_sysrunc
+  [ "$(wc -l < "$test_root/restarts")" -eq 1 ]
+}
+
+@test "default runc adapter refuses an incompatible annotation allowlist" {
+  cat > "$host_k3s_containerd_conf_template" <<'EOF'
+version = 3
+
+[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.runc]
+  runtime_type = "io.containerd.runc.v2"
+  pod_annotations = ["other.io/key"]
+
+[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.runc.options]
+  SystemdCgroup = true
+EOF
+  sysrunc_upstream_runtime=/usr/bin/runc
+  sysrunc_default_runc_systemd=true
+  cp "$host_k3s_containerd_conf_template" "$test_root/before.toml"
+  run config_k3s_containerd_for_sysrunc
+  [ "$status" -ne 0 ]
+  [[ "$output" == *'pod_annotations lacks sysrunc.io/rootfs-rw-layer'* ]]
+  cmp -s "$test_root/before.toml" "$host_k3s_containerd_conf_template"
+}
+
+@test "default runc adapter conflict leaves template byte-for-byte unchanged" {
+  cat > "$host_k3s_containerd_conf_template" <<'EOF'
+version = 3
+
+[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.runc]
+  runtime_type = "io.containerd.runc.v2"
+  pod_annotations = ["sysrunc.io/rootfs-rw-layer", "sysrunc.io/rootfs-specialmounts", "sysrunc.io/fs", "sysrunc.io/ticker"]
+  snapshotter = "overlayfs"
+
+[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.runc.options]
+  BinaryName = "/usr/bin/other-runc"
+  SystemdCgroup = true
+EOF
+  sysrunc_upstream_runtime=/usr/bin/runc
+  sysrunc_default_runc_systemd=true
+  cp "$host_k3s_containerd_conf_template" "$test_root/before.toml"
+  run config_k3s_containerd_for_sysrunc
+  [ "$status" -ne 0 ]
+  [[ "$output" == *'custom BinaryName'* ]]
+  cmp -s "$test_root/before.toml" "$host_k3s_containerd_conf_template"
+
+  sed -i '/BinaryName =/d' "$host_k3s_containerd_conf_template"
+  sysrunc_default_runc_rootfs=true
+  sysrunc_snapshotter_enabled=true
+  cp "$host_k3s_containerd_conf_template" "$test_root/before.toml"
+  run config_k3s_containerd_for_sysrunc
+  [ "$status" -ne 0 ]
+  [[ "$output" == *'custom snapshotter'* ]]
+  cmp -s "$test_root/before.toml" "$host_k3s_containerd_conf_template"
+}
+
+@test "default runc rootfs snapshotter is separately enabled and reversible" {
+  cat > "$host_k3s_containerd_conf_template" <<'EOF'
+version = 3
+
+[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.runc]
+  runtime_type = "io.containerd.runc.v2"
+
+[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.runc.options]
+  SystemdCgroup = true
+EOF
+  sysrunc_upstream_runtime=/usr/bin/runc
+  sysrunc_default_runc_systemd=true
+  sysrunc_default_runc_rootfs=true
+  sysrunc_snapshotter_enabled=true
+  config_k3s_containerd_for_sysrunc
+  grep -Fq 'snapshotter = "sysrunc" # sysrunc-default-runc-systemd' "$host_k3s_containerd_conf_template"
+  config_k3s_containerd_for_sysrunc
+  [ "$(grep -c 'snapshotter = "sysrunc" # sysrunc-default-runc-systemd' "$host_k3s_containerd_conf_template")" -eq 1 ]
+  sysrunc_default_runc_rootfs=false
+  config_k3s_containerd_for_sysrunc
+  ! grep -Fq 'snapshotter = "sysrunc" # sysrunc-default-runc-systemd' "$host_k3s_containerd_conf_template"
+  grep -Fq 'runtimes.sysrunc]' "$host_k3s_containerd_conf_template"
+}
+
+@test "default runc rootfs requires its adapter and snapshotter" {
+  sysrunc_default_runc_rootfs=true
+  run config_k3s_containerd_for_sysrunc
+  [ "$status" -ne 0 ]
+  [[ "$output" == *'requires the default runc OCI adapter'* ]]
+  sysrunc_default_runc_systemd=true
+  sysrunc_upstream_runtime=/usr/bin/runc
+  run config_k3s_containerd_for_sysrunc
+  [ "$status" -ne 0 ]
+  [[ "$output" == *'requires the Sysrunc snapshotter'* ]]
 }
 
 @test "host installer selects the OCI adapter only with an explicit upstream runtime" {

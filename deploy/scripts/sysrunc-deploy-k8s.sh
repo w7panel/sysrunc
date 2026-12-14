@@ -38,6 +38,8 @@ sysrunc_version=$(echo "$SYSRUNC_VERSION" | sed '/-[0-9]/!s/.*/&-0/')
 # Optional extra arguments for the Sysrunc systemd units.
 SYSRUNC_FS_CONFIG="${SYSRUNC_FS_CONFIG:-}"
 sysrunc_upstream_runtime="${SYSRUNC_OCI_UPSTREAM_RUNTIME:-}"
+sysrunc_default_runc_systemd="${SYSRUNC_DEFAULT_RUNC_SYSTEMD:-false}"
+sysrunc_default_runc_rootfs="${SYSRUNC_DEFAULT_RUNC_ROOTFS:-false}"
 SYSRUNC_ADMISSION_NAMESPACE="${SYSRUNC_ADMISSION_NAMESPACE:-${POD_NAMESPACE:-kube-system}}"
 SYSRUNC_ADMISSION_WEBHOOK_NAME="${SYSRUNC_ADMISSION_WEBHOOK_NAME:-sysrunc-webhook-mutator}"
 SYSRUNC_ADMISSION_CA_SECRET_NAME="${SYSRUNC_ADMISSION_CA_SECRET_NAME:-sysrunc-admission-webhook-ca}"
@@ -303,6 +305,8 @@ function copy_sysrunc_to_host() {
 	echo "${sysrunc_version}" >${host_var_lib_sysrunc_deploy_k8s}/sysrunc_installed_version
 	echo "${sysrunc_snapshotter_enabled}" >${host_var_lib_sysrunc_deploy_k8s}/sysrunc_snapshotter_enabled
 	printf '%s\n' "${sysrunc_upstream_runtime}" >"${host_var_lib_sysrunc_deploy_k8s}/sysrunc_oci_upstream_runtime"
+	printf '%s\n' "${sysrunc_default_runc_systemd}" >"${host_var_lib_sysrunc_deploy_k8s}/sysrunc_default_runc_systemd"
+	printf '%s\n' "${sysrunc_default_runc_rootfs}" >"${host_var_lib_sysrunc_deploy_k8s}/sysrunc_default_runc_rootfs"
 }
 
 function validate_upstream_runtime() {
@@ -341,6 +345,8 @@ function rm_sysrunc_from_host() {
 	rm -f "${host_var_lib_sysrunc_deploy_k8s}/sysrunc_installed_version"
 	rm -f "${host_var_lib_sysrunc_deploy_k8s}/sysrunc_snapshotter_enabled"
 	rm -f "${host_var_lib_sysrunc_deploy_k8s}/sysrunc_oci_upstream_runtime"
+	rm -f "${host_var_lib_sysrunc_deploy_k8s}/sysrunc_default_runc_systemd"
+	rm -f "${host_var_lib_sysrunc_deploy_k8s}/sysrunc_default_runc_rootfs"
 }
 
 function copy_sysrunc_env_config_to_host() {
@@ -692,6 +698,9 @@ function config_containerd_runtime() {
 }
 
 function config_containerd_for_sysrunc() {
+	if [[ "${sysrunc_default_runc_systemd}" == "true" ]]; then
+		die "SYSRUNC_DEFAULT_RUNC_SYSTEMD currently requires K3s containerd"
+	fi
 	echo "Adding Sysrunc to containerd config ..."
 	if [ ! -f "${host_containerd_conf_file_backup}" ]; then
 		cp "${host_containerd_conf_file}" "${host_containerd_conf_file_backup}"
@@ -706,6 +715,63 @@ function config_containerd_for_sysrunc() {
 		dasel delete -f "${host_containerd_conf_file}" -p toml -s "proxy_plugins.sysrunc" >/dev/null 2>&1 || true
 	fi
 	systemctl restart containerd
+}
+
+function config_k3s_default_runc_systemd() {
+	local marker='# sysrunc-default-runc-systemd'
+	if [[ "${sysrunc_default_runc_rootfs}" == "true" ]] && [[ "${sysrunc_default_runc_systemd}" != "true" ]]; then
+		die "default runc rootfs requires the default runc OCI adapter"
+	fi
+	if [[ "${sysrunc_default_runc_systemd}" != "true" ]]; then
+		sed -i "/${marker}$/d" "${host_k3s_containerd_conf_template}"
+		return 0
+	fi
+	[[ -n "${sysrunc_upstream_runtime}" ]] || die "default runc systemd requires an upstream OCI runtime"
+	if [[ "${sysrunc_default_runc_rootfs}" == "true" ]] && [[ "${sysrunc_snapshotter_enabled}" != "true" ]]; then
+		die "default runc rootfs requires the Sysrunc snapshotter"
+	fi
+	local runtime_section="[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.runc]"
+	local section="[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.runc.options]"
+	# Inspect only settings owned by another installer. Do all conflict checks
+	# before editing the template, so a rejected installation leaves it intact.
+	if sed -n '/runtimes.runc.options]/,/^\[/p' "${host_k3s_containerd_conf_template}" | grep -vF "${marker}" | grep -q 'BinaryName[[:space:]]*='; then
+		die "default runc handler already has a custom BinaryName"
+	fi
+	local existing_annotations
+	existing_annotations=$(sed -n '/runtimes.runc]$/,/^\[/p' "${host_k3s_containerd_conf_template}" | grep -vF "${marker}" | grep 'pod_annotations[[:space:]]*=' || true)
+	if [[ -n "${existing_annotations}" ]]; then
+		for annotation in sysrunc.io/rootfs-rw-layer sysrunc.io/rootfs-specialmounts sysrunc.io/fs sysrunc.io/ticker; do
+			[[ "${existing_annotations}" == *"\"${annotation}\""* ]] || die "default runc handler pod_annotations lacks ${annotation}"
+		done
+	fi
+	if [[ "${sysrunc_default_runc_rootfs}" == "true" ]] && sed -n '/runtimes.runc]$/,/^\[/p' "${host_k3s_containerd_conf_template}" | grep -vF "${marker}" | grep -q 'snapshotter[[:space:]]*='; then
+		die "default runc handler already has a custom snapshotter"
+	fi
+	# Remove only our own prior setting. A pre-existing BinaryName belongs to
+	# another installer and must never be replaced implicitly.
+	sed -i "/${marker}$/d" "${host_k3s_containerd_conf_template}"
+	if ! grep -Fq "${runtime_section}" "${host_k3s_containerd_conf_template}"; then
+		cat >>"${host_k3s_containerd_conf_template}" <<EOF
+
+${runtime_section}
+  runtime_type = "io.containerd.runc.v2"
+EOF
+	fi
+	if ! grep -Fq "${section}" "${host_k3s_containerd_conf_template}"; then
+		cat >>"${host_k3s_containerd_conf_template}" <<EOF
+
+${section}
+  SystemdCgroup = true
+EOF
+	fi
+	local annotations='["sysrunc.io/rootfs-rw-layer", "sysrunc.io/rootfs-specialmounts", "sysrunc.io/fs", "sysrunc.io/ticker"]'
+	if [[ -z "${existing_annotations}" ]]; then
+		sed -i "/runtimes.runc]$/a\\  pod_annotations = ${annotations} ${marker}" "${host_k3s_containerd_conf_template}"
+	fi
+	if [[ "${sysrunc_default_runc_rootfs}" == "true" ]]; then
+		sed -i "/runtimes.runc]$/a\\  snapshotter = \"sysrunc\" ${marker}" "${host_k3s_containerd_conf_template}"
+	fi
+	sed -i "/runtimes.runc.options]/a\\  BinaryName = \"${host_bin#/host}/sysrunc-oci-runtime\" ${marker}" "${host_k3s_containerd_conf_template}"
 }
 
 function unconfig_containerd_for_sysrunc() {
@@ -742,24 +808,11 @@ function restart_k3s() {
 }
 
 function write_default_k3s_containerd_template() {
-	local snapshotter_config=""
-	local proxy_config=""
-	if [[ "${sysrunc_snapshotter_enabled}" == "true" ]]; then
-		snapshotter_config='  snapshotter = "sysrunc"'
-		proxy_config='[proxy_plugins."sysrunc"]
-  type = "snapshot"
-  address = "/run/sysrunc-snapshotter.sock"
-  capabilities = ["remap-ids"]
-'
-	fi
-
 	cat >"${host_k3s_containerd_conf_template}" <<EOF
 version = 3
 imports = ["/var/lib/rancher/k3s/agent/etc/containerd/config-v3.toml.d/*.toml"]
 root = "/var/lib/rancher/k3s/agent/containerd"
 state = "/run/k3s/containerd"
-
-${proxy_config}
 
 [grpc]
   address = "/run/k3s/containerd/containerd.sock"
@@ -791,15 +844,6 @@ ${proxy_config}
 [plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.runc.options]
   SystemdCgroup = true
 
-[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.sysrunc]
-  runtime_type = "io.containerd.runc.v2"
-  pod_annotations = ["sysrunc.io/rootfs-rw-layer", "sysrunc.io/rootfs-specialmounts", "sysrunc.io/fs", "sysrunc.io/ticker"]
-${snapshotter_config}
-
-[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.sysrunc.options]
-  SystemdCgroup = true
-  BinaryName = "$(selected_host_runtime_binary)"
-
 [plugins.'io.containerd.cri.v1.images'.registry]
   config_path = "/var/lib/rancher/k3s/agent/etc/containerd/certs.d"
 EOF
@@ -812,18 +856,22 @@ function config_k3s_containerd_for_sysrunc() {
 	if [[ -f "${host_k3s_containerd_conf_template}" ]]; then
 		config_before=$(sed '/^[[:space:]]*$/d' "${host_k3s_containerd_conf_template}" | sha256sum | cut -c1-64)
 	fi
-	if [ -f "${host_k3s_containerd_conf_template}" ] && [ ! -f "${host_k3s_containerd_conf_template_backup}" ]; then
-		cp "${host_k3s_containerd_conf_template}" "${host_k3s_containerd_conf_template_backup}"
-	fi
-	if [ ! -f "${host_k3s_containerd_conf_template}" ]; then
-		write_default_k3s_containerd_template
-	else
+	local staged_template
+	staged_template=$(mktemp "${host_k3s_containerd_conf_template}.XXXXXX") || die "cannot stage K3s containerd template"
+	if ! (
+		if [[ -f "${host_k3s_containerd_conf_template}" ]]; then
+			cp "${host_k3s_containerd_conf_template}" "${staged_template}" || exit 1
+		else
+			host_k3s_containerd_conf_template="${staged_template}"
+			write_default_k3s_containerd_template || exit 1
+		fi
+		host_k3s_containerd_conf_template="${staged_template}"
 		# Replace only sections owned by Sysrunc. Existing Sysbox handlers stay intact.
-		sed -i '/runtimes.sysrunc.options]/,/^$/d; /runtimes.sysrunc]/,/^$/d; /^\[proxy_plugins\."sysrunc"\]/,/^$/d' "${host_k3s_containerd_conf_template}"
+		sed -i '/runtimes.sysrunc.options]/,/^$/d; /runtimes.sysrunc]/,/^$/d; /^\[proxy_plugins\."sysrunc"\]/,/^$/d' "${host_k3s_containerd_conf_template}" || exit 1
 		local snapshotter_config=""
 		if [[ "${sysrunc_snapshotter_enabled}" == "true" ]]; then
 			snapshotter_config='  snapshotter = "sysrunc"'
-			cat >>"${host_k3s_containerd_conf_template}" <<EOF
+			cat >>"${host_k3s_containerd_conf_template}" <<EOF || exit 1
 
 [proxy_plugins."sysrunc"]
   type = "snapshot"
@@ -831,7 +879,7 @@ function config_k3s_containerd_for_sysrunc() {
   capabilities = ["remap-ids"]
 EOF
 		fi
-		cat >>"${host_k3s_containerd_conf_template}" <<EOF
+		cat >>"${host_k3s_containerd_conf_template}" <<EOF || exit 1
 
 [plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.sysrunc]
   runtime_type = "io.containerd.runc.v2"
@@ -840,9 +888,27 @@ ${snapshotter_config}
 
 [plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.sysrunc.options]
   SystemdCgroup = true
-  BinaryName = "$(selected_host_runtime_binary)"
+	  BinaryName = "$(selected_host_runtime_binary)"
 EOF
+		config_k3s_default_runc_systemd || exit 1
+	); then
+		rm -f "${staged_template}"
+		die "K3s containerd template validation failed"
 	fi
+	if [[ -n "${config_before}" ]] && [[ "${config_before}" == "$(sed '/^[[:space:]]*$/d' "${staged_template}" | sha256sum | cut -c1-64)" ]]; then
+		rm -f "${staged_template}"
+		echo "K3s containerd config unchanged; no K3s restart needed."
+		return 0
+	fi
+	if [ -f "${host_k3s_containerd_conf_template}" ] && [ ! -f "${host_k3s_containerd_conf_template_backup}" ]; then
+		cp "${host_k3s_containerd_conf_template}" "${host_k3s_containerd_conf_template_backup}"
+	fi
+	if [ -f "${host_k3s_containerd_conf_template}" ]; then
+		chmod --reference="${host_k3s_containerd_conf_template}" "${staged_template}"
+	else
+		chmod 0644 "${staged_template}"
+	fi
+	mv "${staged_template}" "${host_k3s_containerd_conf_template}"
 	if [[ "$config_before" != "$(sed '/^[[:space:]]*$/d' "${host_k3s_containerd_conf_template}" | sha256sum | cut -c1-64)" ]]; then
 		restart_k3s
 	else
@@ -851,9 +917,16 @@ EOF
 }
 
 function unconfig_k3s_containerd_for_sysrunc() {
+	local config_before=""
+	if [[ -f "${host_k3s_containerd_conf_template}" ]]; then
+		config_before=$(sed '/^[[:space:]]*$/d' "${host_k3s_containerd_conf_template}" | sha256sum | cut -c1-64)
+		sed -i '/# sysrunc-default-runc-systemd$/d' "${host_k3s_containerd_conf_template}"
+	fi
 	echo "Removing Sysrunc from K3s containerd config ..."
 	if [ -f "${host_k3s_containerd_conf_template}" ] && grep -q "runtimes.sysrunc]" "${host_k3s_containerd_conf_template}"; then
 		sed -i '/runtimes.sysrunc.options]/,/^$/d; /runtimes.sysrunc]/,/^$/d; /^\[proxy_plugins\."sysrunc"\]/,/^$/d' "${host_k3s_containerd_conf_template}"
+	fi
+	if [[ -f "${host_k3s_containerd_conf_template}" ]] && [[ "$config_before" != "$(sed '/^[[:space:]]*$/d' "${host_k3s_containerd_conf_template}" | sha256sum | cut -c1-64)" ]]; then
 		restart_k3s
 	fi
 }
@@ -1099,6 +1172,8 @@ function is_sysrunc_config_changed() {
 	local sysrunc_fs_config=""
 	local sysrunc_snapshotter_config="true"
 	local sysrunc_upstream_runtime_config=""
+	local sysrunc_default_runc_systemd_config="false"
+	local sysrunc_default_runc_rootfs_config="false"
 	local sysrunc_sysctl_config=""
 	local sysrunc_mod_config=""
 
@@ -1113,10 +1188,18 @@ function is_sysrunc_config_changed() {
 	if [ -f ${host_var_lib_sysrunc_deploy_k8s}/sysrunc_oci_upstream_runtime ]; then
 		sysrunc_upstream_runtime_config=$(cat ${host_var_lib_sysrunc_deploy_k8s}/sysrunc_oci_upstream_runtime)
 	fi
+	if [ -f ${host_var_lib_sysrunc_deploy_k8s}/sysrunc_default_runc_systemd ]; then
+		sysrunc_default_runc_systemd_config=$(cat ${host_var_lib_sysrunc_deploy_k8s}/sysrunc_default_runc_systemd)
+	fi
+	if [ -f ${host_var_lib_sysrunc_deploy_k8s}/sysrunc_default_runc_rootfs ]; then
+		sysrunc_default_runc_rootfs_config=$(cat ${host_var_lib_sysrunc_deploy_k8s}/sysrunc_default_runc_rootfs)
+	fi
 
 	if [ "$sysrunc_fs_config" != "$SYSRUNC_FS_CONFIG" ] || \
 		[ "$sysrunc_snapshotter_config" != "$sysrunc_snapshotter_enabled" ] || \
-		[ "$sysrunc_upstream_runtime_config" != "$sysrunc_upstream_runtime" ]; then
+		[ "$sysrunc_upstream_runtime_config" != "$sysrunc_upstream_runtime" ] || \
+		[ "$sysrunc_default_runc_systemd_config" != "$sysrunc_default_runc_systemd" ] || \
+		[ "$sysrunc_default_runc_rootfs_config" != "$sysrunc_default_runc_rootfs" ]; then
 		echo "Sysrunc operational settings have changed -- sysrunc-fs: ${SYSRUNC_FS_CONFIG}, snapshotter-enabled: ${sysrunc_snapshotter_enabled}, upstream-runtime: ${sysrunc_upstream_runtime}"
 		return 0
 	fi

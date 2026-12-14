@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
@@ -83,13 +84,18 @@ func prepareWithFuseAndMountMode(bundle, hook, fuseSource string, poststartMount
 	if err := json.Unmarshal(data, &spec); err != nil {
 		return fmt.Errorf("decode OCI spec: %w", err)
 	}
+	varRunRewritten := rewriteVarRunMounts(&spec, bundle)
 	fsEnabled := oci.Enabled(&spec)
 	rootfsEnabled := oci.RootfsEnabled(&spec)
 	nestedSysfs, err := oci.PrepareNestedSysfs(&spec)
 	if err != nil {
 		return err
 	}
-	if !fsEnabled && !rootfsEnabled && spec.Annotations["sysrunc.io/nested-system-container"] != "true" && !nestedSysfs {
+	systemdCgroup := oci.PrepareSystemdCgroup(&spec)
+	if !fsEnabled && !rootfsEnabled && spec.Annotations["sysrunc.io/nested-system-container"] != "true" && !nestedSysfs && !systemdCgroup {
+		if varRunRewritten {
+			return writeSpec(bundle, path, &spec)
+		}
 		return nil
 	}
 	if rootfsEnabled && !fsEnabled {
@@ -102,7 +108,13 @@ func prepareWithFuseAndMountMode(bundle, hook, fuseSource string, poststartMount
 			return err
 		}
 	}
-	needsHook := fsEnabled || oci.SpecialMounts(&spec) != ""
+	if systemdCgroup {
+		if err := oci.PrepareSystemdSecurity(&spec); err != nil {
+			return err
+		}
+	}
+	needsMountHook := fsEnabled || oci.SpecialMounts(&spec) != ""
+	needsHook := needsMountHook || systemdCgroup
 	if !needsHook {
 		return writeSpec(bundle, path, &spec)
 	}
@@ -138,7 +150,7 @@ func prepareWithFuseAndMountMode(bundle, hook, fuseSource string, poststartMount
 			break
 		}
 	}
-	if !mountInstalled && poststartMount {
+	if !mountInstalled && poststartMount && needsMountHook {
 		spec.Hooks.Poststart = append(spec.Hooks.Poststart, specs.Hook{Path: hook, Args: []string{hook, "--mount"}})
 	}
 	if mountInstalled && !poststartMount {
@@ -148,6 +160,36 @@ func prepareWithFuseAndMountMode(bundle, hook, fuseSource string, poststartMount
 		oci.AllowFuseDevice(&spec)
 	}
 	return writeSpec(bundle, path, &spec)
+}
+
+// Some fuse-overlayfs versions return EAGAIN from openat2(RESOLVE_IN_ROOT)
+// when runc resolves a mountpoint through the usual /var/run -> /run link.
+// The target remains visible at /var/run, but runc can create it through the
+// real directory instead. Rewrite only when the image has that exact link.
+func rewriteVarRunMounts(spec *specs.Spec, bundle string) bool {
+	if spec.Root == nil || spec.Root.Path == "" {
+		return false
+	}
+	root := spec.Root.Path
+	if !filepath.IsAbs(root) {
+		root = filepath.Join(bundle, root)
+	}
+	link, err := os.Readlink(filepath.Join(root, "var/run"))
+	if err != nil || (link != "../run" && link != "/run") {
+		return false
+	}
+	run, err := os.Lstat(filepath.Join(root, "run"))
+	if err != nil || !run.IsDir() {
+		return false
+	}
+	changed := false
+	for i := range spec.Mounts {
+		if strings.HasPrefix(spec.Mounts[i].Destination, "/var/run/") {
+			spec.Mounts[i].Destination = "/run/" + strings.TrimPrefix(spec.Mounts[i].Destination, "/var/run/")
+			changed = true
+		}
+	}
+	return changed
 }
 
 func writeSpec(bundle, path string, spec *specs.Spec) error {

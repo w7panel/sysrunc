@@ -78,8 +78,10 @@ func (m *Mutator) MutateWorkload(ctx context.Context, raw []byte, resourceName, 
 	workload.Metadata.Annotations[AnnotationRootfsDiskVolume] = name
 	workload.Metadata.Annotations[AnnotationRootfsDiskSize] = template.Annotations[AnnotationRootfsDiskSize]
 	if template.Spec.RuntimeClassName == nil {
-		runtime := RuntimeClassSysrunc
-		template.Spec.RuntimeClassName = &runtime
+		if !(m.defaultRuncAdapter && m.defaultRuncRootfs) {
+			runtime := RuntimeClassSysrunc
+			template.Spec.RuntimeClassName = &runtime
+		}
 	} else if *template.Spec.RuntimeClassName != RuntimeClassSysrunc {
 		return nil, fmt.Errorf("system disk requires sysrunc RuntimeClass")
 	}

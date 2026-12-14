@@ -66,6 +66,8 @@ func main() {
 	podCgroupRoot := flag.String("pod-cgroup-root", "/sys/fs/cgroup", "host cgroup filesystem root")
 	podCgroupNode := flag.String("pod-cgroup-node", os.Getenv("NODE_NAME"), "node name for pod cgroup management")
 	containerdConfigDir := flag.String("containerd-config-dir", "", "containerd config directory used to detect sandbox image")
+	defaultRuncAdapter := flag.Bool("default-runc-adapter", false, "allow Sysrunc annotations on Pods without a RuntimeClass")
+	defaultRuncRootfs := flag.Bool("default-runc-rootfs", false, "allow rootfs rw-layer on the default runc snapshotter")
 	namespace := flag.String("namespace", defaultNamespace(), "namespace for webhook-owned runtime resources")
 	serviceName := flag.String("service-name", "sysrunc-admission", "Kubernetes Service name for webhook callbacks")
 	servicePort := flag.Int("service-port", 443, "Kubernetes Service port for webhook callbacks")
@@ -104,7 +106,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	mutatorConfig := admission.Config{SandboxImage: sandboxImage}
+	mutatorConfig := admission.Config{SandboxImage: sandboxImage, DefaultRuncAdapter: *defaultRuncAdapter, DefaultRuncRootfs: *defaultRuncRootfs}
 	if inCluster, err := rest.InClusterConfig(); err == nil {
 		coreClient, err := corev1client.NewForConfig(inCluster)
 		if err != nil {

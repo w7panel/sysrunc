@@ -9,6 +9,12 @@
 {{- if and (eq $action "cleanup") (hasKey (.Values.nodeSelector | default dict) "sysrunc-runtime") }}
 {{- fail "installer.action=cleanup cannot use a nodeSelector on the sysrunc-runtime label, which cleanup removes" }}
 {{- end }}
+{{- if and .Values.ociAdapter.defaultRuncSystemd (or $nested (not (hasPrefix "/" .Values.ociAdapter.upstreamRuntimePath))) }}
+{{- fail "ociAdapter.defaultRuncSystemd requires host mode and an absolute ociAdapter.upstreamRuntimePath" }}
+{{- end }}
+{{- if and .Values.ociAdapter.defaultRuncRootfs (or (not .Values.ociAdapter.defaultRuncSystemd) (not .Values.snapshotter.enabled) (not .Values.admission.enabled)) }}
+{{- fail "ociAdapter.defaultRuncRootfs requires ociAdapter.defaultRuncSystemd, snapshotter.enabled, and admission.enabled" }}
+{{- end }}
 {{- if or .Values.installer.enabled $nested }}
 ---
 apiVersion: apps/v1
@@ -84,6 +90,14 @@ spec:
         {{- with .Values.ociAdapter.upstreamRuntimePath }}
         - name: SYSRUNC_OCI_UPSTREAM_RUNTIME
           value: {{ . | quote }}
+        {{- end }}
+        {{- if .Values.ociAdapter.defaultRuncSystemd }}
+        - name: SYSRUNC_DEFAULT_RUNC_SYSTEMD
+          value: "true"
+        {{- end }}
+        {{- if .Values.ociAdapter.defaultRuncRootfs }}
+        - name: SYSRUNC_DEFAULT_RUNC_ROOTFS
+          value: "true"
         {{- end }}
         {{- if not $nested }}
         - name: SYSRUNC_SNAPSHOTTER_ENABLED

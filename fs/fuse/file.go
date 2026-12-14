@@ -48,6 +48,15 @@ type File struct {
 	server *fuseServer
 }
 
+// Poll disables FUSE_POLL for Sysrunc's procfs and sysfs files. Their
+// readiness never changes asynchronously, so the kernel's regular-file
+// default is sufficient. This also prevents an open hostname descriptor
+// watched by systemd-resolved from becoming a permanent EPOLLERR source if
+// the FUSE connection is later lost during a daemon restart.
+func (f *File) Poll(context.Context, *fuse.PollRequest, *fuse.PollResponse) error {
+	return syscall.ENOSYS
+}
+
 // NewFile method serves as File constructor.
 func NewFile(req *domain.HandlerRequest, attr *fuse.Attr, srv *fuseServer) *File {
 

@@ -13,6 +13,8 @@ This skill covers the FS-owned OCI adapter experiment. `charts/sysrunc/values.ya
 
 Read [targets and runtime identity](references/targets.md) for L0 or L1 setup, installation, and handler checks. Read [workload checks](references/workloads.md) for systemd or Docker. The older [nested acceptance skill](../sysrunc-in-sysrunc-test/SKILL.md) supplies a known L0 systemd fixture and CKM/L2 probes; its fixed `check-status.sh` assumes `BinaryName` ends in `/sysrunc`, so adapt that assertion when the handler selects `sysrunc-oci-runtime`.
 
+For the Oowy Ubuntu 22.04 and Rocky Linux 10 images on the host cluster's default runc handler, use the [two-image default runc acceptance](references/oowy-default-runc.md). It covers both omitted `hostUsers` and `hostUsers: false` without `runtimeClassName`.
+
 Before changing a cluster, identify the kubeconfig, cluster, namespace, dedicated CKM if L1, workload name, selected upstream runtime, image or binary digest, Chart release/revision, and PVCs. Use named disposable workloads; keep persistent test data available for review. Do not select a business CKM or delete PVCs by discovery. A locally imported image proves a source build, not a published release.
 
 ## Proof sequence

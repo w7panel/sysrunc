@@ -41,10 +41,10 @@ func TestMutator_replacesExistingSidecarWithCanonicalContainer_whenPodSidecarWas
 
 	// Then
 	require.NoError(t, err)
-	require.Equal(t, "c1", mutated.Spec.Containers[0].Name)
-	require.Equal(t, "c2", mutated.Spec.Containers[1].Name)
-	require.Equal(t, admission.SidecarContainerName, mutated.Spec.Containers[2].Name)
-	sidecar := mutated.Spec.Containers[2]
+	require.Equal(t, admission.SidecarContainerName, mutated.Spec.Containers[0].Name)
+	require.Equal(t, "c1", mutated.Spec.Containers[1].Name)
+	require.Equal(t, "c2", mutated.Spec.Containers[2].Name)
+	sidecar := mutated.Spec.Containers[0]
 	require.Equal(t, testSandboxImage, sidecar.Image)
 	require.Empty(t, sidecar.Command)
 	require.Empty(t, sidecar.Env)
@@ -54,7 +54,7 @@ func TestMutator_replacesExistingSidecarWithCanonicalContainer_whenPodSidecarWas
 	}}, sidecar.VolumeMounts)
 }
 
-func TestMutator_injectsSidecarAfterRootfsContainers_whenPodHasRootfsRwLayer(t *testing.T) {
+func TestMutator_injectsSidecarBeforeRootfsContainers_whenPodHasRootfsRwLayer(t *testing.T) {
 	// Given
 	mutator := newTestMutator()
 	pod := validRootfsPod()
@@ -69,9 +69,9 @@ func TestMutator_injectsSidecarAfterRootfsContainers_whenPodHasRootfsRwLayer(t *
 
 	// Then
 	require.NoError(t, err)
-	require.Equal(t, "c1", mutated.Spec.Containers[0].Name)
-	require.Equal(t, "c2", mutated.Spec.Containers[1].Name)
-	require.Equal(t, admission.SidecarContainerName, mutated.Spec.Containers[2].Name)
+	require.Equal(t, admission.SidecarContainerName, mutated.Spec.Containers[0].Name)
+	require.Equal(t, "c1", mutated.Spec.Containers[1].Name)
+	require.Equal(t, "c2", mutated.Spec.Containers[2].Name)
 }
 
 func TestServer_ignoresWorkloadWithoutDiskAnnotations(t *testing.T) {
@@ -117,13 +117,13 @@ func TestMutator_injectsDistinctSidecarMounts_whenEntriesUseDifferentPVCs(t *tes
 
 	// Then
 	require.NoError(t, err)
-	sidecar := mutated.Spec.Containers[2]
+	sidecar := mutated.Spec.Containers[0]
 	require.Equal(t, []corev1.VolumeMount{
 		{Name: "rootfs-a", MountPath: filepath.Join(admission.SidecarMountPath, "rootfs-a")},
 		{Name: "rootfs-b", MountPath: filepath.Join(admission.SidecarMountPath, "rootfs-b")},
 	}, sidecar.VolumeMounts)
-	require.Empty(t, mutated.Spec.Containers[0].VolumeMounts)
 	require.Empty(t, mutated.Spec.Containers[1].VolumeMounts)
+	require.Empty(t, mutated.Spec.Containers[2].VolumeMounts)
 }
 
 func TestMutator_keepsApplicationMountsEmpty_whenReinvoked(t *testing.T) {
@@ -135,7 +135,7 @@ func TestMutator_keepsApplicationMountsEmpty_whenReinvoked(t *testing.T) {
 	second, err := mutator.Mutate(context.Background(), first)
 
 	require.NoError(t, err)
-	for _, container := range second.Spec.Containers[:2] {
+	for _, container := range second.Spec.Containers[1:] {
 		require.Empty(t, container.VolumeMounts)
 	}
 }
@@ -166,7 +166,7 @@ func TestMutator_replacesSidecarMountsWithRequiredMounts_whenSidecarAlreadyExist
 	// Then
 	require.NoError(t, err)
 	require.Len(t, mutated.Spec.Containers, 3)
-	sidecar := mutated.Spec.Containers[2]
+	sidecar := mutated.Spec.Containers[0]
 	require.Equal(t, []corev1.VolumeMount{
 		{Name: "rootfs", MountPath: filepath.Join(admission.SidecarMountPath, "rootfs")},
 		{Name: "cache", MountPath: filepath.Join(admission.SidecarMountPath, "cache")},
@@ -193,5 +193,5 @@ func TestMutator_replacesConflictingSidecarMountPath_whenSidecarAlreadyExists(t 
 	require.Equal(t, []corev1.VolumeMount{{
 		Name:      "rootfs",
 		MountPath: filepath.Join(admission.SidecarMountPath, "rootfs"),
-	}}, mutated.Spec.Containers[2].VolumeMounts)
+	}}, mutated.Spec.Containers[0].VolumeMounts)
 }

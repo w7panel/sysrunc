@@ -19,6 +19,7 @@ import (
 	"bazil.org/fuse"
 	"bazil.org/fuse/fs"
 	"github.com/moby/sys/mountinfo"
+	sysfuse "github.com/w7panel/sysrunc/fs/fuse"
 	"golang.org/x/sys/unix"
 )
 
@@ -95,10 +96,17 @@ func (d recoveryDir) Lookup(_ context.Context, name string) (fs.Node, error) {
 	if name != "value" {
 		return nil, syscall.ENOENT
 	}
-	return recoveryFile{d.value}, nil
+	return recoveryFile{value: d.value, File: &sysfuse.File{}}, nil
 }
 
-type recoveryFile struct{ value string }
+type recoveryFile struct {
+	value string
+	*sysfuse.File
+}
+
+func (f recoveryFile) Open(context.Context, *fuse.OpenRequest, *fuse.OpenResponse) (fs.Handle, error) {
+	return f, nil
+}
 
 func (f recoveryFile) Attr(_ context.Context, a *fuse.Attr) error {
 	a.Mode = 0444
@@ -227,6 +235,20 @@ func TestMountRecoveryPrivileged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// systemd-resolved watches /proc/sys/kernel/hostname for errors. A
+	// disconnected FUSE file must not keep that epoll watch ready forever.
+	epfd, err := unix.EpollCreate1(unix.EPOLL_CLOEXEC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(epfd)
+	if err := unix.EpollCtl(epfd, unix.EPOLL_CTL_ADD, oldFD, &unix.EpollEvent{Events: unix.EPOLLERR | unix.EPOLLHUP, Fd: int32(oldFD)}); err != nil {
+		t.Fatal(err)
+	}
+	pollEvents := make([]unix.EpollEvent, 1)
+	if n, err := unix.EpollWait(epfd, pollEvents, 0); err != nil || n != 0 {
+		t.Fatalf("healthy FUSE file reported error readiness: count=%d err=%v events=%v", n, err, pollEvents)
+	}
 	events, err := NewEvents([]uint32{allowed[0].Major<<20 | allowed[0].Minor, allowed[1].Major<<20 | allowed[1].Minor})
 	if err != nil {
 		t.Fatal(err)
@@ -252,6 +274,9 @@ func TestMountRecoveryPrivileged(t *testing.T) {
 	}
 	old.Close()
 	secondOld.Close()
+	if n, err := unix.EpollWait(epfd, pollEvents, 0); err != nil || n != 0 {
+		t.Fatalf("disconnected FUSE file reported error readiness: count=%d err=%v events=%v", n, err, pollEvents)
+	}
 	defer unix.Close(oldFD)
 	defer unix.Close(secondOldFD)
 	var ns unix.Stat_t

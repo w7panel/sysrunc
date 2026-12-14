@@ -11,6 +11,41 @@ import (
 	specs "github.com/opencontainers/runtime-spec/specs-go"
 )
 
+func TestPrepareSystemdCgroupOnlyReplacesCRIImageVolume(t *testing.T) {
+	volume := "/var/lib/rancher/k3s/agent/containerd/io.containerd.grpc.v1.cri/containers/abc/volumes/def"
+	for _, tc := range []struct {
+		name, command, source string
+		want                  bool
+	}{
+		{"systemd image volume", "/sbin/init", volume, true},
+		{"ordinary command", "/bin/sleep", volume, false},
+		{"explicit pod volume", "/sbin/init", "/var/lib/kubelet/pods/abc/volumes/data", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := &specs.Spec{Process: &specs.Process{Args: []string{tc.command}}, Linux: &specs.Linux{}, Mounts: []specs.Mount{{Destination: "/sys/fs/cgroup", Source: tc.source, Type: "bind", Options: []string{"rbind", "rw"}}}}
+			if got := PrepareSystemdCgroup(spec); got != tc.want {
+				t.Fatalf("prepared = %v, want %v", got, tc.want)
+			}
+			if tc.want {
+				if spec.Mounts[0].Type != "cgroup" || !SystemdCgroupPrepared(spec) || !PrepareSystemdCgroup(spec) {
+					t.Fatalf("cgroup conversion not idempotent: %+v", spec)
+				}
+			} else if spec.Mounts[0].Type != "bind" || SystemdCgroupPrepared(spec) {
+				t.Fatalf("unrelated mount changed: %+v", spec)
+			}
+		})
+	}
+}
+
+func TestStartsSystemdShellCommand(t *testing.T) {
+	if !startsSystemd([]string{"/bin/sh", "-ec", "echo config; exec /sbin/init\n"}) {
+		t.Fatal("oowy shell command should start systemd")
+	}
+	if startsSystemd([]string{"/bin/sh", "-ec", "echo exec /sbin/init; sleep 1"}) {
+		t.Fatal("shell command does not end with systemd")
+	}
+}
+
 func TestPrepareLiteSpecSeedsPVCAndHandsSpecialMountsToFS(t *testing.T) {
 	if _, err := exec.LookPath("rsync"); err != nil {
 		t.Skip("PVC seeding requires rsync")

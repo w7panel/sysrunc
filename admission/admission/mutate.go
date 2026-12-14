@@ -26,13 +26,17 @@ const (
 )
 
 type Config struct {
-	SandboxImage string
-	PVCs         coreclient.PersistentVolumeClaimsGetter
+	SandboxImage       string
+	PVCs               coreclient.PersistentVolumeClaimsGetter
+	DefaultRuncAdapter bool
+	DefaultRuncRootfs  bool
 }
 
 type Mutator struct {
-	sandboxImage string
-	pvcs         coreclient.PersistentVolumeClaimsGetter
+	sandboxImage       string
+	pvcs               coreclient.PersistentVolumeClaimsGetter
+	defaultRuncAdapter bool
+	defaultRuncRootfs  bool
 }
 
 type RootfsRwLayerEntry struct {
@@ -44,7 +48,7 @@ type RootfsRwLayerEntry struct {
 }
 
 func NewMutator(config Config) *Mutator {
-	return &Mutator{sandboxImage: config.SandboxImage, pvcs: config.PVCs}
+	return &Mutator{sandboxImage: config.SandboxImage, pvcs: config.PVCs, defaultRuncAdapter: config.DefaultRuncAdapter, defaultRuncRootfs: config.DefaultRuncRootfs}
 }
 
 func (m *Mutator) Mutate(ctx context.Context, pod *corev1.Pod) (*corev1.Pod, error) {
@@ -62,13 +66,25 @@ func (m *Mutator) mutatePod(ctx context.Context, pod *corev1.Pod) ([]RootfsRwLay
 		return nil, false, err
 	}
 	rootfs := strings.TrimSpace(pod.Annotations[AnnotationRootfsRwLayer])
+	if strings.TrimSpace(pod.Annotations[AnnotationRootfsSpecialMounts]) != "" && (rootfs == "" || rootfs == "false") {
+		return nil, false, fmt.Errorf("%s requires an enabled %s", AnnotationRootfsSpecialMounts, AnnotationRootfsRwLayer)
+	}
 	if rootfs != "" && rootfs != "false" {
-		if spec.RuntimeClassName == nil || !isManagedRuntime(*spec.RuntimeClassName) {
-			return nil, false, fmt.Errorf("rootfs rw-layer annotation requires a sysrunc RuntimeClass")
+		if spec.RuntimeClassName != nil && !isManagedRuntime(*spec.RuntimeClassName) {
+			return nil, false, fmt.Errorf("rootfs rw-layer annotation requires the sysrunc or default runtime")
+		}
+		if spec.RuntimeClassName == nil && !m.defaultRuncRootfs {
+			return nil, false, fmt.Errorf("rootfs rw-layer annotation requires the default runc snapshotter")
 		}
 	}
-	if spec.RuntimeClassName == nil || !isManagedRuntime(*spec.RuntimeClassName) {
+	if spec.RuntimeClassName != nil && !isManagedRuntime(*spec.RuntimeClassName) && hasManagedAnnotations(pod.Annotations) {
+		return nil, false, fmt.Errorf("Sysrunc annotations require the sysrunc or default runtime")
+	}
+	if !isManagedPod(pod) {
 		return nil, false, nil
+	}
+	if spec.RuntimeClassName == nil && !m.defaultRuncAdapter {
+		return nil, false, fmt.Errorf("Sysrunc annotations without a RuntimeClass require the default runc OCI adapter")
 	}
 	fs := false
 	if raw, ok := pod.Annotations[AnnotationFS]; ok {
@@ -124,6 +140,22 @@ func isManagedRuntime(name string) bool {
 	return name == RuntimeClassSysrunc
 }
 
+func isManagedPod(pod *corev1.Pod) bool {
+	if pod.Spec.RuntimeClassName != nil {
+		return isManagedRuntime(*pod.Spec.RuntimeClassName)
+	}
+	return hasManagedAnnotations(pod.Annotations)
+}
+
+func hasManagedAnnotations(annotations map[string]string) bool {
+	for _, key := range []string{AnnotationRootfsRwLayer, AnnotationRootfsSpecialMounts, AnnotationRootfsDiskSize, AnnotationRootfsDiskStorage, AnnotationRootfsDiskVolume, AnnotationFS, AnnotationSeccompProfile, AnnotationTicker} {
+		if _, present := annotations[key]; present {
+			return true
+		}
+	}
+	return false
+}
+
 func parseRootfsAnnotation(annotations map[string]string, spec *corev1.PodSpec) ([]RootfsRwLayerEntry, bool, error) {
 	raw, configured := annotations[AnnotationRootfsRwLayer]
 	if !configured {
@@ -163,6 +195,9 @@ func parseRootfsAnnotation(annotations map[string]string, spec *corev1.PodSpec) 
 func validateEntry(spec *corev1.PodSpec, entry RootfsRwLayerEntry) error {
 	if entry.VolumeName == "" {
 		return fmt.Errorf("container %s volumeName is required", entry.Name)
+	}
+	if entry.Name == SidecarContainerName {
+		return fmt.Errorf("container name %s is reserved for the rootfs sidecar", SidecarContainerName)
 	}
 	if _, found := findContainer(spec, entry.Name); !found {
 		return fmt.Errorf("container %s not found in pod spec", entry.Name)

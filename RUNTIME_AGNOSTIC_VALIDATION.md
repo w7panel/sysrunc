@@ -479,3 +479,606 @@ historical PVC markers remained readable, and HTTP returned 200. No PVC was
 deleted. Admission tests (`go test ./... -count=1` in `admission/`) and FS
 profile and OCI tests (`go test ./cmd/sysrunc-fs ./oci -count=1` in `fs/`)
 passed.
+
+## 218 host default-runc systemd and annotated rootfs (2026-12-11)
+
+The host default CRI handler's `runc.options.BinaryName` selected the OCI
+adapter, whose `.runtime` file selected the existing unchanged K3s runc. The
+four direct-init Oowy Ubuntu 22.04 and Rocky Linux 10 Pods without
+`runtimeClassName` passed with both omitted `hostUsers` and `hostUsers: false`.
+Each remained Ready, systemd targets were active, cgroup2 was writable, and
+the current CRI sandbox reported an empty `runtimeHandler`. Both images also
+passed the original cloud-init shell entrypoint with `hostUsers: false`.
+
+The later opt-in default-handler snapshotter and Pod annotation forwarding
+allowed both images to pass `sysrunc.io/fs`, localhost seccomp, and a dedicated
+PVC-backed `sysrunc.io/rootfs-rw-layer`. The admission webhook injected the
+rootfs sidecar and app profile without setting a RuntimeClass. Both images
+showed `Seccomp: 2`, real `fuse sysruncfs`, systemd PID 1, active targets, and
+an empty CRI handler. `/root` markers survived Pod recreation with new UIDs
+and unchanged PVCs. The detailed UIDs, checks, and expected first-start
+retries are in `skills/sysrunc-runtime-validation/references/oowy-default-runc.md`.
+An ordinary new nginx Pod with no Sysrunc annotations also started through
+the same default handler and returned HTTP after the snapshotter change.
+
+These results use locally installed host binaries, a locally compiled
+admission binary, and a manually updated K3s containerd template. They do
+not validate a packaged installer image or multi-node rollout. Rootfs tests
+required `nodeSelector` instead of `nodeName` with the `local-path` PVC's
+`WaitForFirstConsumer` binding. One Rocky attempt needed an extra retry after
+`openat2: resource temporarily unavailable`; this load-sensitive startup
+path remains a reliability risk.
+
+On a later read-only check of 218 K3s logs on the same day, the failure was
+still present in the running cluster. At 11:19 UTC, the disposable Rocky Linux
+rootfs Pod failed a container start while runc created the projected
+ServiceAccount mountpoint: `securejoin.OpenInRoot ... openat2 ... resource
+temporarily unavailable` after a 2 ms retry deadline. The same signature
+appeared at 12:14 and 12:20 UTC in ordinary `kube-system/helm-install-*` Pods.
+The rootfs test Pod eventually recovered, but the evidence now covers new
+Pods beyond the annotated Oowy fixtures. The host default handler still uses
+the Sysrunc snapshotter. `/proc/self/mountinfo` showed `fuse.fuse-overlayfs`
+as `/` in both the unannotated plain nginx test Pod and the annotated Rocky
+Linux rootfs Pod. An earlier 07:50 UTC event had the same signature in
+`sysrunc-fuse-device-userns`, before the default-handler rootfs test; the
+failure therefore predates that test and is not specific to its PVC. A causal
+link between that mount and the transient `openat2` errors has not yet been
+isolated; keep the default snapshotter opt-in until repeated startup under
+load passes without this failure. The 218 node and the Oowy test Pods were
+otherwise Ready when inspected; no live configuration was changed by this
+read-only check.
+
+### `/var/run` mountpoint retry experiment on 218
+
+The failure was reproduced without starting a container. A static probe in an
+existing unannotated nginx Pod whose `/` was `fuse.fuse-overlayfs` called
+`openat2` 20,000 times per path with `RESOLVE_IN_ROOT | RESOLVE_NO_MAGICLINKS`.
+`/var/run/secrets/kubernetes.io/serviceaccount` returned 28 `EAGAIN` values;
+on a second run, `/var/run` returned 19, `/var/run/secrets` 176, and the full
+ServiceAccount path 37. `/var`, `/run/secrets/kubernetes.io/serviceaccount`,
+and `/etc/passwd` each returned zero. The same full path on an existing
+native-overlay Ubuntu test Pod returned zero `EAGAIN` after its missing test
+directory was created. Both images have the usual `/var/run` symlink to
+`/run`. This reproduces one failure path through that symlink on the FUSE
+rootfs; it does not prove FUSE is required for the error or that every
+startup failure has the same cause.
+
+`sysrunc-oci-prep` now rewrites OCI mount destinations below `/var/run/` to
+`/run/` only when the image rootfs has `/var/run -> /run` (or `../run`) and a
+real `/run` directory. The original `/var/run` path remains accessible through
+the image symlink. On 218, a locally built prep binary was atomically placed
+at `/usr/bin/sysrunc-oci-prep`, with the previous binary preserved at
+`/var/lib/sysrunc-default-runc-test-20261211/sysrunc-oci-prep-before-varrun-test`
+(old SHA-256 `b1bc05f5bb3b246321c6010ba2d251f2e03bbd974a21980ffcc2e75f2b6075be`).
+The initial test build had SHA-256
+`b0c1dc89adb5d569ad0f2f2c0f84a23fd6a3dcb0973ce258d8769f6672c7d7bd`;
+the final source added a check that `/run` is a real directory and the rebuilt
+binary has SHA-256 `080ce6291491f568e51e88289a174282f0b9fcfa30de27ec43086e239b5155bc`.
+
+With the initial test build, an unannotated nginx Pod without RuntimeClass
+started Ready with zero restarts, retained access through
+`/var/run/secrets/kubernetes.io/serviceaccount`, and showed the actual bind
+mount at `/run/secrets/kubernetes.io/serviceaccount`. A five-replica nginx
+Deployment on the same handler rolled out to 5/5 Ready, zero restarts, then
+was scaled to zero. Both Oowy images using `hostUsers: false`, FS, seccomp,
+and independent rootfs PVCs reached 2/2 Ready and retained `/root` markers
+after Pod deletion and recreation with new UIDs. Their first app starts had
+the expected sidecar-spec retry. The first PVC provisioning also timed out
+once at `local-path` before succeeding; Pod deletion took longer than the
+30-second grace period and recorded one `FailedKillPod` deadline event before
+the old Pods disappeared. These lifecycle delays remain separate reliability
+issues to investigate. Systemd remounts `/run`, hiding the ServiceAccount
+mount in both new and older Oowy test Pods; this behavior predates the
+mount-destination rewrite, so token visibility is not part of the systemd
+pass claim. The published installer image has not been validated with this
+source change.
+
+The final binary hash was confirmed on the host. A fresh unannotated nginx
+Pod created after that replacement reached Ready with zero restarts, mounted
+its projected volume at `/run/secrets/kubernetes.io/serviceaccount`, and read
+the token namespace through the original `/var/run` path. Its Kubernetes UID
+was `fa3cb9f9-ae9c-4710-9bba-196d3f524a2d`, and its current CRI sandbox
+reported `runtimeHandler: ""`. The recreated Oowy Pod UIDs were
+`ac358649-0281-4967-a753-9aa0d5a6b82d` (Ubuntu) and
+`181cb58e-7545-49b7-9f1d-b1a82bdbac13` (Rocky Linux), both with current
+CRI sandbox handler `""`. The first UIDs were
+`cc800c1c-8be6-48e2-9121-3ca6e47dcd11` and
+`be933964-fa41-46e8-a006-74ca1e2d9eb9`, respectively. The three current
+Pods remained Ready with unchanged app restarts and start times on a later
+read.
+
+At 13:14 UTC, an existing `helm-install-gpu-operator-bxb58` Pod still logged
+the same `openat2` mountpoint error. `crictl inspectp` showed its sandbox
+used `snapshotter: overlayfs` and `runtimeOptions: {systemd_cgroup: true}`;
+its creation timestamp predates the default-handler adapter install. The new
+read-only-rootfs Pod using the **same** `rancher/klipper-helm` image used
+`snapshotter: sysrunc` and
+`runtimeOptions.binary_name: /usr/bin/sysrunc-oci-runtime`. Its live OCI
+bundle had the ServiceAccount mount destination `/run/...`, and it became
+Ready. The old Pod continues to use the runtime options captured at sandbox
+creation, so its later failures do not exercise the new prep binary. They
+also show that the `openat2` signature can occur on native overlayfs under
+this host's load. Do not attribute subsequent failures to the new default
+handler without checking the failing Pod's sandbox runtime options and
+snapshotter.
+
+The original Ubuntu business template uses `sysbox/rootfs-rw-layer`.
+Sysbox's existing mutating webhook rejects that annotation on a Pod without
+its RuntimeClass. A server-side dry run confirmed the denial. Migrating the
+Ubuntu template to default runc therefore requires changing the annotation
+key to `sysrunc.io/rootfs-rw-layer`; the test above used that key. A local
+attempt to translate the old key in Sysrunc admission was removed because
+Sysbox admission can reject the Pod before Sysrunc mutates it.
+
+## 218 locally imported installer image and Oowy recheck (2026-12-14)
+
+The current source was built as `docker.io/library/sysrunc-runtime-agnostic:it-218-20261214`
+(image ID `sha256:2d0eb8df8b0c8f0dd1768d91a76d06a78a7dda703f504826d56149002f901a59`),
+imported into 218 containerd, and used by a temporarily patched installer
+DaemonSet and admission Deployment. The image was not pushed. The installer
+finished, the host adapter, prep, and admission binaries matched the image,
+and the selected upstream remained the existing K3s runc (SHA-256
+`d8f59265a83f7c411df82d81e2d073568d6c50c0478a12af9038d3e759b723e3`).
+
+The Ubuntu 22.04 and Rocky Linux 10 disposable Pods were recreated with the
+same respective PVCs and new UIDs. Both had `hostUsers: false`, no
+RuntimeClass, the injected rootfs sidecar and localhost seccomp profile,
+an empty current CRI `runtimeHandler`, and the Sysrunc snapshotter. Each
+recovered from one first-start sidecar-spec error and reached 2/2 Ready.
+The markers under `/root` survived recreation. A later read confirmed stable
+app start time and restart count, systemd PID 1, cgroup2, active targets,
+`Seccomp: 2`, a real `sysruncfs` mount, and nonidentity UID mapping. A new
+unannotated nginx Pod used the same default handler and snapshotter, served
+HTTP, and read its ServiceAccount path. Exact UIDs, marker values, and the
+reusable two-image acceptance procedure are in
+`skills/sysrunc-runtime-validation/references/oowy-default-runc.md`.
+
+This is a single-node, locally imported image check. Helm release values
+still name the prior image, so a Helm upgrade may replace the temporary test
+configuration. The dedicated PVCs remain available for further checks.
+
+Four fresh direct-init Pods under that image setup separately passed Ubuntu
+22.04 and Rocky Linux 10 with omitted `hostUsers` and `hostUsers: false`.
+Each new CRI sandbox reported an empty `runtimeHandler`, the OCI adapter as
+`binary_name`, and the Sysrunc snapshotter. PID 1 systemd, writable cgroup2,
+both systemd targets, and the expected identity or nonidentity UID map passed.
+All four remained Ready after more than 30 seconds with zero restarts and
+unchanged app start times. Their UIDs and maps are in the acceptance skill.
+
+The dedicated Rocky Linux rootfs Pod was additionally recreated with the
+business Deployment's cloud-init shell command and its existing PVC. The
+new UID was `5570b387-339a-4c0c-a844-29f57b3829fb`. After the expected
+first sidecar-spec start error, the app retried and reached 2/2 Ready. It
+remained stable beyond 30 seconds with systemd, cgroup2, active targets,
+`Seccomp: 2`, `sysruncfs`, a nonidentity UID map, and its original `/root`
+marker. This closes the difference between the earlier direct-init Rocky
+fixture and the user's Deployment entrypoint on the current local image.
+
+The installer test suite later exposed a fresh-template idempotence bug:
+the first installation wrote the Sysrunc handler in a different location
+from subsequent updates, so an identical second run restarted K3s. The
+template generator now writes the base K3s configuration and both first
+installation and update append Sysrunc settings through the same path.
+Twenty Bats tests pass, including fresh opt-in and bundled-runtime paths
+that require no second restart. This source fix was made **after** the image
+above was built and has not been installed on 218; the running node already
+had a template and did not exercise the fresh-template branch.
+
+A second local image, `docker.io/library/sysrunc-runtime-agnostic:it-218-20261214b`
+(image ID `sha256:2e6ab6d9853b0de19af6ad119749ee75bc60d07064f6111af902a909de6234d3`),
+was built without pushing. Its installer script passed `bash -n` inside the
+image and matched the working tree at SHA-256
+`e4568304f63522b848e3b53a86b3d84ec313ad9175039ca782bbbb0ee98cdd99`.
+The adapter and prep binaries matched the earlier image. This verifies that
+the fix is packaged locally; it has not been imported into or run on 218.
+Reinstalling on the current 218 node would exercise the existing-template
+path, not the new fresh-template path.
+
+The TAPD seccompProfile requirements were also checked directly on 218.
+The host-generated `sysrunc-fs.json` contained the fixed listener path and
+seven notify syscalls. API server dry run injected `Localhost/sysrunc-fs.json`
+for a Pod without RuntimeClass or `hostUsers`; a Pod already declaring
+`RuntimeDefault` seccomp was denied with a conflict. A live no-userns nginx
+Pod, UID `c461bbba-90f3-4e33-be9e-93be54057a77`, used the empty default
+CRI handler and OCI adapter with Sysrunc snapshotter. It showed `Seccomp: 2`,
+real `sysruncfs`, a virtual hostname read, an identity UID map, and working
+HTTP. It remained Ready with zero restarts and unchanged start time beyond
+30 seconds. The detailed reusable check is in the Oowy acceptance skill.
+
+## 218 sidecar-first admission first-start check (2026-12-14)
+
+The rootfs sidecar had been appended after app containers. Kubelet creates
+regular containers in spec order, while the snapshotter needs the sidecar OCI
+spec to create the app snapshot. Both Oowy tests previously recorded one
+`sysrunc sidecar oci spec unavailable` app start before retrying. Admission
+now places the canonical sidecar first while preserving app order. The new
+admission binary was packaged in local, unpushed image
+`docker.io/library/sysrunc-runtime-agnostic:it-218-20261214c` (image ID
+`sha256:8408d293d436dd5298819bea9c520b68661d63d6f16b6830ab129db4bcc84866`),
+imported into 218, and used only by the admission Deployment. Its running
+binary SHA-256 was `8ec3ac1b81b7484197ebe52777c0833381cd08a5f1301a8db37b8fcf0c347384`.
+The host installer and OCI runtime were not replaced.
+
+After a server-side dry run showed `sysrunc-rootfs,oowy-rockylinux`, both
+dedicated Oowy Pods were recreated with unchanged PVCs. Ubuntu UID
+`6a15372d-3cca-4446-a9b8-3fafc5a2129b` and Rocky UID
+`bbbc44af-cd33-49d7-a47c-9d02b9b903bc` each reached 2/2 Ready on the
+first app start, with zero restarts and no sidecar-spec failure event for the
+new UID. After more than 30 seconds, restart counts and start times remained
+unchanged. Both retained their `/root` markers and passed systemd, writable
+cgroup2, active targets, seccomp mode 2, `sysruncfs`, and virtual hostname
+checks. Current CRI sandboxes had empty runtime handlers, the OCI adapter,
+and Sysrunc snapshotter. This two-Pod check supports the ordering fix on 218;
+broader startup reliability still needs a published rollout check.
+
+Admission validation was tightened after the ordering change. A rootfs
+annotation entry named `sysrunc-rootfs` could previously pass validation and
+then be replaced with the canonical pause sidecar; init containers are also
+invalid rootfs targets because they start before that regular sidecar. Unit
+tests cover both rejections. The updated admission binary was packaged in
+local, unpushed image `docker.io/library/sysrunc-runtime-agnostic:it-218-20261214d`
+(image ID `sha256:06f202f801325db86e8538eda5430d9b49155c0fd04123e065d7b98b845455f8`)
+and the 218 admission Deployment was rolled to it. Its running binary matched
+SHA-256 `55f3e03044ab5229f258e7813735beec36dab13f683cdece2e2654544c9a8ed0`.
+API server dry run denied the reserved target with a clear error and still
+returned `sysrunc-rootfs,oowy-rockylinux` for a valid request. No host
+runtime or installer binary was changed for this check.
+
+## 218 hostNetwork virtual sysctl boundary (2026-12-14)
+
+Two disposable FS-enabled, `hostNetwork: true` probes reached Ready without
+restarts. They shared node `server1`'s network namespace
+`net:[4026531833]` and read `/proc/sys/net/core/somaxconn` as `32768`.
+The host value, read with `nsenter -t 1 -n`, was also `32768`; the FS daemon
+PID 104869 used that same network namespace. The probes were deleted after
+the read check; neither had a PVC.
+
+The write path is **not accepted yet**. `ProcSysNetCore.Write` calls
+`writeCntrData(..., writeMaxIntToFs)` for `somaxconn`. `writeFs` opens the
+backing `/proc/sys/net/core/somaxconn` from the FS process and writes when the
+requested value exceeds the current backing value. On this installation that
+means a larger request may raise the node's network sysctl, regardless of the
+requesting Pod's network namespace. No write was performed on 218 to avoid
+changing the host value. Any hostNetwork acceptance must define the intended
+write semantics and test them in an isolated network namespace or with a
+mock backing file before using a live node.
+
+## 218 fresh default-runc FS and seccomp recheck (2026-12-14)
+
+The webhook and FS path were rechecked with a fresh, disposable nginx Pod
+`sysrunc-fresh-seccomp-1214-218` (UID
+`bfe69fca-bff7-4ab3-9c54-738c93a45d09`). It omitted both
+`runtimeClassName` and `hostUsers`, and used `sysrunc.io/fs: "true"` plus
+`sysrunc.io/seccomp-profile: "true"`. Server-side dry run injected
+`Localhost/sysrunc-fs.json`; its current CRI sandbox reported an empty
+`runtimeHandler`, `binary_name=/usr/bin/sysrunc-oci-runtime`, and
+`snapshotter=sysrunc`. The live container showed `Seccomp: 2`, a real
+`sysruncfs` FUSE mount, an identity UID map, a readable virtual hostname,
+and working nginx HTTP. After more than 30 seconds it remained Ready with
+zero restarts and unchanged `startedAt` (`2026-12-14T03:51:03Z`). Events
+showed only normal pull, create, and start. The Pod had no PVC and was
+removed after the check.
+
+## Chart opt-in validation recheck (2026-12-14)
+
+The default-runc Helm value checks previously lived inside the installer
+DaemonSet rendering guard. With `installer.enabled=false`, Helm could render
+an admission-only release that enabled `defaultRuncSystemd` without an
+upstream runtime path. The checks now run even when the installer DaemonSet
+is disabled, and require an absolute upstream path. Offline `helm template`
+passed for the complete host opt-in and for a valid admission-only render;
+it rejected a missing or relative upstream path, a nested-mode opt-in, and
+rootfs opt-in without the snapshotter. This is a render check, not a new
+node installation.
+
+## 218 incompatible RuntimeClass annotation denial (2026-12-14)
+
+The previous Pod webhook match condition only selected Sysrunc annotations
+when `runtimeClassName` was absent. A server-side dry run of a Pod with
+`runtimeClassName: sysbox-runc`, `sysrunc.io/fs: "true"`, and
+`sysrunc.io/seccomp-profile: "true"` therefore succeeded without injecting
+the requested profile. The condition now matches Sysrunc annotations on any
+Pod, and the mutator rejects those annotations when an explicit, incompatible
+RuntimeClass is present. The admission unit tests cover rejection and leave
+an unannotated Pod using another RuntimeClass unchanged.
+
+The admission-only fix was built into local, unpublished image
+`docker.io/library/sysrunc-runtime-agnostic:it-218-20261214e` (image ID
+`sha256:c44349db2205ef951cffe13eebce7d6e2d0814329ac918ead24b535a2310ffbb`),
+imported into 218, and used by the admission Deployment. The running binary
+SHA-256 is `81282b6c57fba58b8d2bbf9d47b68b75f2d6233431ea679dc9016d232931ef5c`.
+After the new Pod acquired the leader lease and refreshed the webhook
+configuration, the same dry run was denied with `Sysrunc annotations require
+the sysrunc or default runtime`. A normal no-RuntimeClass FS/seccomp dry run
+still injected `Localhost/sysrunc-fs.json`. The existing Ubuntu and Rocky
+Linux dedicated rootfs Pods remained 2/2 Ready with zero restarts. The host
+installer and OCI runtime were not changed; Helm release values still point
+to an older image and could overwrite this locally imported admission image.
+
+## 218 direct Pod system disk annotation denial (2026-12-14)
+
+The Pod webhook also omitted `sysrunc.io/rootfs-disk-*` and
+`sysrunc.io/rootfs-specialmounts` from its match condition. Before the fix,
+a server-side dry run of a direct Pod with disk size and storage but no claim
+name succeeded without a rootfs sidecar. The condition now includes all
+three disk annotations and special mounts. A nonempty special mounts value
+without an enabled rootfs rw-layer is rejected explicitly. Unit tests cover
+both cases.
+
+The admission-only change was built into local, unpublished image
+`docker.io/library/sysrunc-runtime-agnostic:it-218-20261214f` (image ID
+`sha256:5d1b5e4e043194d595afaf8c4be989d82a1fe03429665378ebbb69ee4020ef3b`),
+imported into 218, and used by the admission Deployment. Its running binary
+SHA-256 matched the local build:
+`f1bb77226a0f3128843941449d8a6c6a807101a1fddfd64231224c79b3fb1679`.
+After the webhook
+configuration refreshed, the same incomplete disk dry run was denied with
+`sysrunc.io/rootfs-disk-volume is required on Pod templates`; a special
+mounts-only dry run was denied with `requires an enabled
+sysrunc.io/rootfs-rw-layer`. The earlier incompatible RuntimeClass dry run
+remained denied, and a normal default-runc FS/seccomp dry run still injected
+`Localhost/sysrunc-fs.json`. These were server-side dry runs: no test Pod or
+PVC was created. The installer and host runtime were not changed.
+
+The valid direct-Pod path was checked separately. Server-side dry run with
+all three system disk annotations generated the PVC volume, a
+`rootfs-rw-layer` entry for the app, and a first-position `sysrunc-rootfs`
+sidecar. A live nginx Pod `sysrunc-direct-disk-live-1214-218` then used its
+own `local-path` claim `sysrunc-direct-disk-1214-218`, with neither
+`runtimeClassName` nor `hostUsers` set. Its first UID was
+`f9c98c8a-b692-410e-87d0-0196c9cadca9`; it reached 2/2 Ready without a
+restart, served HTTP, and wrote `/root/sysrunc-direct-disk-marker`. After
+more than 30 seconds it remained Ready with unchanged start times. Only
+the named Pod was deleted and recreated with the same bound PVC. New UID
+`347afc08-eb18-4e2b-9948-d6c813e21e18` reached 2/2 Ready with zero
+restarts, served HTTP, and retained marker `direct-disk-1214-218` after
+more than 30 seconds. Both current and prior CRI sandboxes had empty
+`runtimeHandler`; the new sandbox used
+`binary_name=/usr/bin/sysrunc-oci-runtime` and `snapshotter=sysrunc`.
+This tests the rootfs-only system disk path; it does not claim an FS mount
+or seccomp listener for that Pod. Keep the test PVC and Pod for inspection.
+
+## 218 Deployment system disk on default runc (2026-12-14)
+
+The workload webhook previously forced `runtimeClassName: sysrunc` whenever
+it auto-created a system disk, including when the default OCI adapter and
+Sysrunc snapshotter were enabled. A server-side dry run of an annotated
+Deployment on 218 reproduced that mismatch. The workload mutator now leaves
+the field absent when both default-runc options are enabled; its legacy
+path still supplies `sysrunc`. Unit tests cover both paths.
+
+The admission-only fix was built into local, unpublished image
+`docker.io/library/sysrunc-runtime-agnostic:it-218-20261214g` (image ID
+`sha256:ac7e34f41b9fad604eff3c47ca296208ac23b08a25db29fcbaa80319ad6a52f4`),
+imported into 218, and used by the admission Deployment. The running binary
+matched the local SHA-256
+`b51d7f6cba2466221ae2644aa5f73dc7c524207d76ab0c7e064aa2b120878417`.
+The same server-side dry run then kept `runtimeClassName` absent and generated
+the rootfs entry; it created no PVC.
+
+A named test Deployment `sysrunc-deployment-disk-1214-218` then caused the
+workload webhook to create and bind dedicated PVC
+`sysrunc-deployment-disk-pvc-1214-218`. Its first Pod UID was
+`fdb2acf9-0197-4215-8799-29285f1d3fc8`; the Pod reached 2/2 Ready with
+zero restarts, served nginx HTTP, and wrote
+`/root/sysrunc-deployment-disk-marker`. After more than 30 seconds its
+start times and restart counts were unchanged. Deleting only that Pod let
+the Deployment create a new Pod, UID
+`8aa638af-91ce-4586-8bd7-407f4af58c60`. The replacement reached 2/2
+Ready with zero restarts, served HTTP, and retained marker
+`deployment-disk-1214-218` after more than 30 seconds. Both sandboxes used
+an empty `runtimeHandler`; the replacement selected
+`binary_name=/usr/bin/sysrunc-oci-runtime` and `snapshotter=sysrunc`.
+Keep the test Deployment and PVC for inspection. No host runtime or
+installer binary was changed.
+
+## 218 Oowy Deployments with default runc (2026-12-14)
+
+Two dedicated one-replica Deployments exercised the original Oowy images
+with their cloud-init shell entrypoints, `hostUsers: false`, no RuntimeClass,
+and Pod template FS/seccomp annotations. The workload webhook created
+separate `local-path` PVCs, `sysrunc-oowy-ubuntu-disk-218` and
+`sysrunc-oowy-rocky-disk-218`, and generated rootfs entries. The Pod webhook
+injected `sysrunc-rootfs` first and `Localhost/sysrunc-fs.json` into each
+app. Server-side dry runs had kept RuntimeClass absent and created no PVC.
+
+Both first Pods reached 2/2 Ready with zero restarts and remained stable
+past 30 seconds. Each had systemd PID 1, writable cgroup2, active
+`basic.target` and `multi-user.target`, `Seccomp: 2`, a real `sysruncfs`
+mount, a nonidentity UID map, and a readable virtual hostname. Their
+current CRI sandboxes had empty `runtimeHandler`,
+`binary_name=/usr/bin/sysrunc-oci-runtime`, and `snapshotter=sysrunc`.
+The adapter's `.runtime` file selected the existing K3s runc at
+`/var/lib/rancher/k3s/data/18fd43a317b2366d41914bc17e9effe1cf7af9d12a97fcf5ec8909cb9cc4fdeb/bin/runc`,
+SHA-256 `d8f59265a83f7c411df82d81e2d073568d6c50c0478a12af9038d3e759b723e3`.
+
+| Image | First Pod UID | Recreated Pod UID | Retained `/root` marker |
+| --- | --- | --- | --- |
+| Ubuntu 22.04 | `2493a2e0-9d37-428c-87d7-07ed030e51da` | `8ca1303d-2ce1-42a1-8485-51f596153947` | `ubuntu-deployment-1214-218` |
+| Rocky Linux 10 | `54af27cd-ff5e-4005-9e11-9d5edfd7f082` | `74eb4593-9cc3-44de-baf6-6be47800d701` | `rocky-deployment-1214-218` |
+
+Only the test Pods were deleted; their Deployments created new Pods using
+the same respective PVCs. Both replacements reached 2/2 Ready on the first
+app start with zero restarts, retained the markers, and passed the same
+systemd, seccomp, FUSE, UID map, and CRI assertions. Their start times and
+restart counts remained unchanged past 30 seconds; events showed only
+normal scheduling, pull, create, and start. Keep these named Deployments
+and PVCs for inspection. The admission image remains a local, unpublished
+build, so this is a single-node source-build check.
+
+## 218 Oowy Deployments with omitted hostUsers (2026-12-14)
+
+The exact Ubuntu 22.04 and Rocky Linux 10 cloud-init Deployment entrypoints
+were repeated with both `hostUsers` and `runtimeClassName` omitted, using
+dedicated Deployments `sysrunc-oowy-ubuntu-no-userns-218` and
+`sysrunc-oowy-rocky-no-userns-218`. Their distinct `local-path` claims
+`sysrunc-oowy-ubuntu-no-userns-disk-218` and
+`sysrunc-oowy-rocky-no-userns-disk-218` bound successfully. Server-side dry
+runs kept both fields absent and generated the expected rootfs entry using
+each new PVC. The live Pod webhook placed `sysrunc-rootfs` first and set
+the app's `Localhost/sysrunc-fs.json` profile.
+
+| Image | First UID | Recreated UID | Retained marker | Initial 20-second app CPU |
+| --- | --- | --- | --- | ---: |
+| Ubuntu 22.04 | `9ba663a1-4997-4c66-9eed-4952f92d7355` | `04540007-6636-4a0b-a6fe-ced9e79eb3eb` | `ubuntu-no-userns-1214` | 17,822 µs |
+| Rocky Linux 10 | `e5217eb4-d1a5-4004-ade4-ef763fc5ee06` | `5171cbdc-07ea-4822-9a74-e594245d23bd` | `rocky-no-userns-1214` | 17,980 µs |
+
+Each first Pod reached 2/2 Ready with zero restarts. PID 1 was systemd,
+`basic.target` and `multi-user.target` were active, cgroup2's
+`init.scope/cgroup.procs` was writable, `Seccomp: 2` and a real `sysruncfs`
+mount were present, and the UID map was the identity map
+`0 0 4294967295`. Both CPU samples had zero PID 1 CPU ticks. Current
+CRI sandboxes matched each Pod UID, had an empty `runtimeHandler`, selected
+`binary_name=/usr/bin/sysrunc-oci-runtime`, and used the Sysrunc snapshotter.
+
+Only the named test Pods were deleted. Their Deployments recreated them
+with the same respective PVCs; the new UIDs differed, both markers survived,
+and the systemd, cgroup, seccomp, FUSE, UID-map, and CRI checks passed again.
+Both replacements remained Ready beyond 30 seconds with zero app restarts
+and unchanged start times (`05:27:40Z` Ubuntu, `05:28:15Z` Rocky Linux).
+After recreation, a further 20-second sample used 22,948 µs (Ubuntu) and
+23,174 µs (Rocky Linux) of app-cgroup CPU. Systemd PID 1 gained zero CPU
+ticks in both; Ubuntu's `systemd-resolved` also gained zero ticks, and
+Rocky Linux's process list showed no busy systemd service.
+No PVC or business workload was changed. This remains a single-node
+source-build check using the old installed host FS binary.
+
+## 218 systemd CPU investigation (2026-12-14)
+
+TAPD story `1162789787001016458` is reproducible on an older default-runc
+rootfs test Pod. `default/oowy-ubuntu-default-runc-rootfs-218` (UID
+`53ca12ec-0552-4b69-bdf0-b905b25f40ad`, `hostUsers: false`, no
+RuntimeClass) remained Ready, but its `systemd-resolved` process consumed
+999 CPU ticks (100 Hz) in 10 seconds. Its container cgroup accumulated
+10,004,283 microseconds in the same interval: approximately one full core.
+The host process was PID 54557, and its cgroup identified the same Pod UID
+and app container `6803503c13c4...`. PID 1 `systemd` itself was idle.
+
+The old Pod's `/proc/sys/kernel/random/boot_id` returned `Transport endpoint
+is not connected`. Host `sysrunc-fs` logged `FUSE recovery incomplete` for
+that container every second, with `unsupported mount propagation: parent of
+/sys/devices/system/cpu/online is shared`. A Sysbox Ubuntu Pod on the same
+node also used approximately one full core in `systemd-resolved`, so the
+symptom is not exclusive to the default-runc adapter.
+
+Two freshly recreated Oowy Deployment Pods, Ubuntu 22.04 UID
+`7475f007-5040-4608-a136-0306d0f3322b` and Rocky Linux 10 UID
+`b7ad7fa7-186c-4e15-9127-9c45755c96d4`, were both 2/2 Ready with
+zero restarts and retained their dedicated PVC markers. Over 20 seconds,
+their app cgroups used 30,635 and 17,314 microseconds respectively;
+systemd PID 1 used zero CPU ticks in each. A further 10-second Ubuntu sample
+used 8,069 microseconds for the cgroup and zero ticks for
+`systemd-resolved`; its `boot_id` remained readable. This is a pass for the
+fresh-Pod observation window, **not** a long-running or FS-restart pass.
+No PVC was deleted.
+
+Follow-up profiling located the busy loop. A five-second host `perf record`
+of the default-runc process (PID 54557) captured 20,038 samples; the main
+stack was `epoll_wait -> fuse_file_poll -> __fuse_simple_request`.
+`/proc/54557/fd/7` was `/proc/sys/kernel/hostname`, registered in epoll FD
+4 for error/hangup events. Opening that hostname in the process's mount
+namespace failed with `Transport endpoint is not connected`. A three-second
+profile of the Sysbox process (PID 210575) showed the same poll hotspot,
+and its own mount namespace had the same hostname read failure. The
+disconnected FUSE FD causes repeated epoll error wakeups. Existing FDs
+cannot be repaired by remounting a path.
+
+Sysrunc's virtual `fuse.File` now returns `ENOSYS` for FUSE_POLL, so the
+kernel uses its regular-file poll mask without recurring FUSE_POLL RPCs.
+The generic Bazil fallback remains unchanged for other FUSE files. An
+isolated real-FUSE regression on the 218 host used the production
+`fuse.File.Poll` method, opened a virtual file, registered
+`EPOLLERR|EPOLLHUP`, aborted its FUSE connection, and confirmed epoll did
+not report permanent error readiness. The privileged
+`TestMountRecoveryPrivileged` passed in 2.61 seconds. `go test ./...` in
+`fs/` also passed locally. The source-level and host-kernel regression was
+followed by the installed-host check below; long-running behavior after an
+FS daemon restart remains untested.
+
+The regression was checked against the previous fallback on the same 218
+kernel: with the old `FUSE_POLL` reply, it failed after disconnect with
+`count=1 events=[{8 6 0}]` (`EPOLLERR`). With `ENOSYS`, it passed. A static
+`sysrunc-fs` binary was rebuilt locally with the scoped change, SHA-256
+`59874a5a9b192550ab7ff83e05fa54b052d5412480ce803a48b60289bd94369d`;
+it is an unpublished build, not the installed 218 host binary. It replaced
+the earlier unscoped candidate at `/tmp/sysrunc-fs-poll-218` on 218, with
+matching SHA-256.
+The installed `/usr/bin/sysrunc-fs` SHA-256 is
+`96897eefa8a739c2ca20b039082c0b76a3d074fc4e6c56f6873804a9789168d3`;
+a byte-identical backup was staged at `/tmp/sysrunc-fs-before-poll-218`.
+The host service initially remained on the original executable. The
+approved live replacement and its consequences are recorded below.
+
+A restart of `systemd-resolved` in the old dedicated Pod failed with
+`226/NAMESPACE` because its FUSE mounts were already disconnected. The Pod
+was then recreated from its saved original manifest with the same PVC.
+The replacement became 2/2 Ready, `systemd-resolved` was active, `boot_id`
+was readable, and a ten-second sample used 4,276 microseconds of app-cgroup
+CPU with zero `systemd-resolved` CPU ticks. The failing old UID and perf
+records remain documented here; no business Pod or PVC was changed.
+
+While the host rollout awaited approval, six existing default-handler
+systemd Pods were sampled again for 20 seconds without modifying them:
+
+| Workload | `hostUsers` | App cgroup CPU increase |
+| --- | --- | ---: |
+| Ubuntu baseline | omitted | 23,641 µs |
+| Rocky Linux baseline | omitted | 12,469 µs |
+| Ubuntu baseline | `false` | 9,647 µs |
+| Rocky Linux baseline | `false` | 14,101 µs |
+| Ubuntu annotated Deployment | `false` | 8,737 µs |
+| Rocky Linux annotated Deployment | `false` | 13,017 µs |
+
+Their process lists showed PID 1 systemd and no busy systemd service.
+This is another idle-window observation with the *old installed FS binary*;
+it does not prove behavior after a live FS restart. The two annotated
+Deployments remained 1/1 available.
+
+The named dedicated CKM `ckm-sysrunc-fresh-1125` was checked as a possible
+isolated live-restart target. Its outer Server Pod
+`k3k-ckm-sysrunc-fresh-1125-server-7b6d8cdf4f-h9phh` was 2/2 Ready,
+but the inner `w7panel-sysrunc-installer-bmlmq` was only 1/2 Ready and its
+`sysrunc-fs` log ended with `FS checkpoint is not a clean same-boot restart;
+preserve mounts and recover manually`. Existing inner FS test Pods were
+`Unknown`. No checkpoint or inner service was modified; this CKM cannot
+currently supply a valid end-to-end FS restart result.
+
+### Approved 218 host FS restart and new-Pod check
+
+With explicit approval, the 218 host `/usr/bin/sysrunc-fs` was atomically
+replaced with the locally built binary (SHA-256
+`59874a5a9b192550ab7ff83e05fa54b052d5412480ce803a48b60289bd94369d`)
+and `sysrunc-fs.service` was restarted at `2026-12-14 05:44:01 UTC`.
+The byte-identical old binary remains at `/tmp/sysrunc-fs-before-poll-218`.
+The service and node were active/Ready after restart, and the installed hash
+matched the candidate. The service repeatedly logged `FUSE recovery
+incomplete` for existing sessions, including `unsupported mount propagation:
+parent of /sys/devices/system/cpu/online is shared`. Two of the four old
+dedicated test Pods returned `Transport endpoint is not connected` for
+`/proc/sys/kernel/random/boot_id` despite showing Ready.
+
+Only the four named Oowy **test Pods** were deleted; their Deployments
+recreated them with the same PVCs. No PVC or business Pod was deleted.
+All four replacements were 2/2 Ready, each container had zero restarts,
+`runtimeClassName` remained absent, PID 1 was systemd, both systemd targets
+were active, seccomp mode was 2, virtual hostname and `boot_id` were
+readable, the `sysruncfs` mount existed, and the previous `/root` markers
+were retained. The two `hostUsers: false` Pods had nonidentity UID maps;
+the omitted-`hostUsers` Pods had identity maps.
+
+| Image / `hostUsers` | New Pod UID | 20-second app CPU increase |
+| --- | --- | ---: |
+| Ubuntu 22.04 / `false` | `83b6838e-897b-4330-b91c-1edbd204b731` | 9,112 µs |
+| Rocky Linux 10 / `false` | `fad76b49-0417-4f51-9b0f-5d87179fd821` | 10,371 µs |
+| Ubuntu 22.04 / omitted | `fb4bb2d6-1800-4cb4-860a-6e9ee0df60f7` | 34,349 µs |
+| Rocky Linux 10 / omitted | `55f76c4c-a858-40dd-9bd2-dbae1683a85e` | 10,130 µs |
+
+Thus the four *new* systemd Pods did not show the one-core busy loop in this
+short window after a real host FS restart. The old-session recovery defect
+is still open. An existing, unmodified Sysbox Pod
+`default/oowy-ubuntu-ydcrvtfk-798cbb6b8-6tw2s` still had a busy
+`systemd-resolved` (host PID 210575): 541 CPU ticks over five seconds at
+100 Hz, approximately one core. This patch cannot repair an already-open
+disconnected FUSE FD in that process. No new business Pod failure was
+identified from the status comparison, but this restart does **not** pass
+existing-session recovery or establish long-running stability.

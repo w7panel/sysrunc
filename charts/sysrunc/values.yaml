@@ -11,6 +11,12 @@ runtimeClassName: sysrunc
 # unmodified OCI runtime through the FS-owned adapter.
 ociAdapter:
   upstreamRuntimePath: ""
+  # Host K3s only. Route the default CRI runc handler through the adapter so
+  # systemd image volumes can be corrected before the unchanged runc runs.
+  defaultRuncSystemd: false
+  # Also route the default handler through the Sysrunc snapshotter for annotated
+  # rootfs rw-layers. This changes image snapshot storage for new default Pods.
+  defaultRuncRootfs: false
 
 installer:
   enabled: true

@@ -57,6 +57,12 @@ spec:
             - -tls-secret-name={{ include "sysrunc.admissionTLSSecretName" . }}
             - -lease-name={{ include "sysrunc.admissionLeaseName" . }}
             - -containerd-config-dir=/host/containerd
+            {{- if .Values.ociAdapter.defaultRuncSystemd }}
+            - -default-runc-adapter=true
+            {{- end }}
+            {{- if .Values.ociAdapter.defaultRuncRootfs }}
+            - -default-runc-rootfs=true
+            {{- end }}
           env:
             - name: POD_NAMESPACE
               valueFrom:

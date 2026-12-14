@@ -19,6 +19,7 @@ const (
 	liteContainerName             = "io.kubernetes.cri.container-name"
 	liteSandboxUID                = "io.kubernetes.cri.sandbox-uid"
 	liteSpecialAnnotation         = "sysrunc.io/persistent-special"
+	liteSystemdCgroupAnnotation   = "sysrunc.io/systemd-cgroup-prepared"
 	liteKubeletPodsDir            = "/var/lib/kubelet/pods"
 )
 
@@ -411,6 +412,55 @@ func liteWritableCgroup(spec *specs.Spec) {
 			}
 		}
 	}
+}
+
+// PrepareSystemdCgroup restores cgroup2 for CRI images that declare
+// VOLUME /sys/fs/cgroup. The anonymous image volume otherwise hides the
+// runtime's cgroup mount from systemd. Only a systemd init and a recognized
+// CRI-owned anonymous volume qualify; explicit Pod mounts remain untouched.
+func PrepareSystemdCgroup(spec *specs.Spec) bool {
+	if spec.Process == nil || spec.Linux == nil || !startsSystemd(spec.Process.Args) {
+		return false
+	}
+	for _, mount := range spec.Mounts {
+		if filepath.Clean(mount.Destination) == "/sys/fs/cgroup" && mount.Type == "bind" && liteCRIAnonymousVolume(mount.Source) {
+			liteWritableCgroup(spec)
+			if spec.Annotations == nil {
+				spec.Annotations = map[string]string{}
+			}
+			spec.Annotations[liteSystemdCgroupAnnotation] = "true"
+			return true
+		}
+	}
+	return spec.Annotations[liteSystemdCgroupAnnotation] == "true"
+}
+
+func startsSystemd(args []string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	switch filepath.Clean(args[0]) {
+	case "/sbin/init", "/lib/systemd/systemd", "/usr/lib/systemd/systemd":
+		return true
+	case "/bin/sh":
+		// Oowy images configure cloud-init in a shell before execing init.
+		if len(args) == 3 && (args[1] == "-ec" || args[1] == "-ce") {
+			return strings.HasSuffix(strings.TrimSpace(args[2]), "exec /sbin/init")
+		}
+	}
+	return false
+}
+
+func SystemdCgroupPrepared(spec *specs.Spec) bool {
+	return spec.Annotations[liteSystemdCgroupAnnotation] == "true"
+}
+
+// PrepareSystemdSecurity supplies the OCI process settings used by the
+// bundled system-container runtime. Mounting cgroup2 alone is insufficient:
+// PID 1 also needs the container's capabilities and a kmsg device shim.
+func PrepareSystemdSecurity(spec *specs.Spec) error {
+	ensureKmsgShim(spec)
+	return prepareNestedSystemSpec(spec)
 }
 
 func liteCRIAnonymousVolume(source string) bool {

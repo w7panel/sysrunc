@@ -12,12 +12,14 @@ func ensureSidecar(spec *corev1.PodSpec, entries []RootfsRwLayerEntry, sandboxIm
 		return err
 	}
 	containers := make([]corev1.Container, 0, len(spec.Containers)+1)
+	// Kubelet starts regular containers in spec order. The snapshotter needs
+	// this sidecar's OCI spec before it can create an application's rootfs.
+	containers = append(containers, sidecar)
 	for _, container := range spec.Containers {
 		if container.Name != SidecarContainerName {
 			containers = append(containers, container)
 		}
 	}
-	containers = append(containers, sidecar)
 	spec.Containers = containers
 	return nil
 }

@@ -56,7 +56,7 @@ func runWithOps(input io.Reader, ops fsOps, args ...string) error {
 		return fmt.Errorf("decode OCI spec: %w", err)
 	}
 	fsEnabled := oci.Enabled(&spec)
-	if !fsEnabled && oci.SpecialMounts(&spec) == "" {
+	if !fsEnabled && oci.SpecialMounts(&spec) == "" && !oci.SystemdCgroupPrepared(&spec) {
 		return nil
 	}
 	if fsEnabled && spec.Linux == nil {
@@ -71,7 +71,7 @@ func runWithOps(input io.Reader, ops fsOps, args ...string) error {
 	if len(args) != 0 {
 		return fmt.Errorf("unknown OCI hook arguments: %v", args)
 	}
-	if spec.Annotations["sysrunc.io/nested-system-container"] == "true" {
+	if spec.Annotations["sysrunc.io/nested-system-container"] == "true" || oci.SystemdCgroupPrepared(&spec) {
 		if err := delegateNestedCgroup(&spec, state.Pid); err != nil {
 			return fmt.Errorf("delegate nested cgroup: %w", err)
 		}

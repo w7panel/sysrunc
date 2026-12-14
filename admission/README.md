@@ -1,12 +1,22 @@
 # sysrunc-admission
 
-The webhook handles Pods using the `sysrunc` RuntimeClass and leaves
-`hostUsers` unchanged.
+The webhook handles Pods using the `sysrunc` RuntimeClass and any Pod that
+explicitly carries a Sysrunc FS, rootfs, system disk, special mounts,
+seccomp-profile, or ticker annotation.
+It rejects these annotations on other explicit RuntimeClasses and leaves
+`hostUsers` unchanged. The default handler must
+be configured with the Sysrunc OCI adapter and Pod annotation forwarding before
+using these annotations without a RuntimeClass. Start the admission service
+with `-default-runc-adapter=true` only on a cluster with that handler setup.
+Also use `-default-runc-rootfs=true` only when the default handler selects the
+Sysrunc snapshotter. The webhook rejects such Pods when the matching switch
+is off.
 
 ## Opt-in FS seccomp profile
 
 Set both `sysrunc.io/fs: "true"` and `sysrunc.io/seccomp-profile: "true"` on a
-`sysrunc` Pod (or its controller's Pod template). The Pod webhook sets
+`sysrunc` Pod or on a Pod without a RuntimeClass whose default handler uses the
+Sysrunc OCI adapter (or on its controller's Pod template). The Pod webhook sets
 `securityContext.seccompProfile` on each application and init container to
 `{type: Localhost, localhostProfile: sysrunc-fs.json}`. It does not set a Pod
 level profile, because that would also affect the sandbox before FS registers
@@ -44,16 +54,29 @@ storage paths are skipped.
 The webhook handles Pod `CREATE` requests when either of these conditions applies:
 
 - `spec.runtimeClassName` is `sysrunc`.
-- The `sysrunc.io/rootfs-rw-layer` annotation is present, including an empty value.
+- One of `sysrunc.io/rootfs-rw-layer`, `sysrunc.io/rootfs-specialmounts`,
+  the `sysrunc.io/rootfs-disk-*` annotations, `sysrunc.io/fs`,
+  `sysrunc.io/seccomp-profile`, or `sysrunc.io/ticker` is present.
 
 The webhook never selects a RuntimeClass. A nonempty, enabled rootfs annotation
-requires the `sysrunc` RuntimeClass. An empty value or `false` disables
+requires either the `sysrunc` RuntimeClass or an absent RuntimeClass with the
+configured default OCI adapter. An empty value or `false` disables
 the rootfs rw-layer and does not create persistent special mounts.
+Any of these annotations on another explicit RuntimeClass is rejected, so a
+Pod cannot appear opted in without receiving the requested FS or seccomp setup.
+On a directly created Pod, system disk annotations require an existing claim
+name in `sysrunc.io/rootfs-disk-volume`; the workload webhook creates claims
+for controller templates. Nonempty `sysrunc.io/rootfs-specialmounts` requires
+an enabled rootfs rw-layer.
 
 PVC initialization works without a rootfs annotation. The sidecar is injected
 only when that annotation contains a valid, enabled entry list.
 
 The workload webhook handles Deployments, StatefulSets, DaemonSets, ReplicationControllers, Jobs, and CronJobs. Set `sysrunc.io/rootfs-disk-size` and `sysrunc.io/rootfs-disk-storage` on the workload or its Pod template. It creates or expands a PVC, fills `sysrunc.io/rootfs-disk-volume`, and supplies a rootfs entry for each app container when no custom entry is provided. PVC shrinking is rejected. Kubernetes dry-run requests do not persist PVC changes.
+When both default-runc adapter and rootfs options are enabled, the generated
+Pod template keeps `runtimeClassName` absent and uses the configured default
+handler. Otherwise the workload webhook supplies `runtimeClassName: sysrunc`
+for a template that did not select a RuntimeClass.
 
 ## Rootfs Rw-Layer Annotation
 
@@ -93,6 +116,9 @@ Each annotation entry has this meaning:
 | `persistentSpecialMounts` / `specialPath` | Legacy fields accepted for existing Pods. New Pods use `sysrunc.io/rootfs-specialmounts` for extra paths; PVC-backed built-in paths are always enabled. |
 
 Validation is fail-closed. The webhook denies the request when the annotation is invalid, a referenced container is missing, a referenced volume is not a PVC volume, a PVC claim name is empty, a container is configured more than once, or `path` is absolute or escapes through `..`.
+Rootfs entries can name regular app containers only. Init containers are
+rejected because they start before the regular rootfs sidecar; `sysrunc-rootfs`
+is reserved for the injected sidecar and cannot be a rootfs entry target.
 
 ## Sidecar Injection
 
@@ -106,7 +132,9 @@ The injected sidecar is canonical:
 - `env`: empty
 - `command`: empty
 
-The sidecar is appended after all app containers. If the incoming Pod already
+The sidecar is placed before app containers, preserving their relative order.
+Kubelet starts regular containers in spec order; the snapshotter needs the
+sidecar's OCI spec when it creates an app rootfs. If the incoming Pod already
 contains a `sysrunc-rootfs` container, it is removed and replaced with the
 canonical sidecar. This prevents users from tampering with sidecar image,
 command, environment, or mounts.

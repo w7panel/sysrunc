@@ -33,9 +33,32 @@ func TestWorkloadCreatesDiskAndInjectsTemplate(t *testing.T) {
 	require.Contains(t, claims.Items[0].Name, "disk-")
 	template, ok := operations[0].Value.(map[string]any)
 	require.True(t, ok)
+	require.Equal(t, RuntimeClassSysrunc, template["spec"].(map[string]any)["runtimeClassName"])
 	annotations := template["metadata"].(map[string]any)["annotations"].(map[string]any)
 	require.Equal(t, claims.Items[0].Name, annotations[AnnotationRootfsDiskVolume])
 	require.Contains(t, annotations[AnnotationRootfsRwLayer], "rootfs/nginx")
+}
+
+func TestWorkloadKeepsDefaultRuntimeForDiskWithDefaultRuncRootfs(t *testing.T) {
+	client := fake.NewSimpleClientset()
+	m := NewMutator(Config{PVCs: client.CoreV1(), DefaultRuncAdapter: true, DefaultRuncRootfs: true})
+	d := appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default", Annotations: map[string]string{
+		AnnotationRootfsDiskSize: "1Gi", AnnotationRootfsDiskStorage: "local-path",
+	}}}
+	d.Spec.Template.Spec.Containers = []corev1.Container{{Name: "nginx", Image: "nginx"}}
+	raw, err := json.Marshal(d)
+	require.NoError(t, err)
+
+	patch, err := m.MutateWorkload(context.Background(), raw, "deployments", "default", false)
+
+	require.NoError(t, err)
+	var operations []jsonPatch
+	require.NoError(t, json.Unmarshal(patch, &operations))
+	require.Len(t, operations, 2)
+	template := operations[0].Value.(map[string]any)
+	require.NotContains(t, template["spec"].(map[string]any), "runtimeClassName")
+	annotations := template["metadata"].(map[string]any)["annotations"].(map[string]any)
+	require.Contains(t, annotations, AnnotationRootfsRwLayer)
 }
 
 func TestWorkloadRejectsShrink(t *testing.T) {

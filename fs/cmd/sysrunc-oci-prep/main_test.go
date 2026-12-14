@@ -20,6 +20,111 @@ type checkFSStateServer struct {
 	pb.UnimplementedSysruncStateChannelServer
 }
 
+func TestPrepareCanonicalizesVarRunMountOnPlainBundle(t *testing.T) {
+	for _, tc := range []struct {
+		name, link, want string
+		runIsLink        bool
+	}{
+		{name: "relative link", link: "../run", want: "/run/secrets/kubernetes.io/serviceaccount"},
+		{name: "absolute link", link: "/run", want: "/run/secrets/kubernetes.io/serviceaccount"},
+		{name: "other link", link: "../tmp", want: "/var/run/secrets/kubernetes.io/serviceaccount"},
+		{name: "directory", want: "/var/run/secrets/kubernetes.io/serviceaccount"},
+		{name: "run is a link", link: "../run", runIsLink: true, want: "/var/run/secrets/kubernetes.io/serviceaccount"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bundle := t.TempDir()
+			root := filepath.Join(bundle, "rootfs")
+			if err := os.MkdirAll(filepath.Join(root, "var"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if tc.runIsLink {
+				if err := os.Symlink("/tmp", filepath.Join(root, "run")); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.MkdirAll(filepath.Join(root, "run"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if tc.link == "" {
+				if err := os.Mkdir(filepath.Join(root, "var/run"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.Symlink(tc.link, filepath.Join(root, "var/run")); err != nil {
+				t.Fatal(err)
+			}
+			spec := specs.Spec{Root: &specs.Root{Path: "rootfs"}, Mounts: []specs.Mount{
+				{Destination: "/var/run/secrets/kubernetes.io/serviceaccount", Type: "bind", Source: "/tmp/source"},
+				{Destination: "/etc/hosts", Type: "bind", Source: "/tmp/hosts"},
+			}}
+			data, err := json.Marshal(spec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(bundle, "config.json")
+			if err := os.WriteFile(path, data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			for i := 0; i < 2; i++ {
+				if err := prepare(bundle, "/opt/bin/sysrunc-oci-hook"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			data, err = os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(data, &spec); err != nil {
+				t.Fatal(err)
+			}
+			if spec.Mounts[0].Destination != tc.want || spec.Mounts[1].Destination != "/etc/hosts" || spec.Hooks != nil {
+				t.Fatalf("prepared plain mounts = %+v, hooks = %+v", spec.Mounts, spec.Hooks)
+			}
+		})
+	}
+}
+
+func TestPrepareDefaultRuncSystemdVolume(t *testing.T) {
+	bundle := t.TempDir()
+	hook := "/opt/bin/sysrunc-oci-hook"
+	spec := specs.Spec{
+		Process: &specs.Process{Args: []string{"/sbin/init"}}, Linux: &specs.Linux{},
+		Mounts: []specs.Mount{{Destination: "/sys/fs/cgroup", Type: "bind", Source: "/var/lib/rancher/k3s/agent/containerd/io.containerd.grpc.v1.cri/containers/abc/volumes/def"}},
+	}
+	data, err := json.Marshal(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(bundle, "config.json")
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := prepare(bundle, hook); err != nil {
+			t.Fatal(err)
+		}
+	}
+	data, err = os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &spec); err != nil {
+		t.Fatal(err)
+	}
+	// A restricted build environment may have no effective capabilities to
+	// carry into the prepared spec; capability content is tested in fs/oci.
+	if spec.Mounts[0].Type != "cgroup" || spec.Annotations["sysrunc.io/systemd-cgroup-prepared"] != "true" || spec.Hooks == nil || len(spec.Hooks.Prestart) != 1 || len(spec.Hooks.Poststart) != 0 || spec.Process.Capabilities == nil {
+		t.Fatalf("prepared default-runc systemd spec = %+v", spec)
+	}
+	var kmsg bool
+	for _, mount := range spec.Mounts {
+		if mount.Destination == "/dev/kmsg" && mount.Source == "/dev/null" {
+			kmsg = true
+		}
+	}
+	if !kmsg {
+		t.Fatal("systemd kmsg shim missing")
+	}
+}
+
 func (checkFSStateServer) ContainerMount(context.Context, *pb.ContainerData) (*pb.Response, error) {
 	return nil, status.Error(codes.InvalidArgument, "invalid container mount identity")
 }
