@@ -1192,5 +1192,38 @@ The Ubuntu outer images have no `curl` binary, so their HTTP checks used a
 temporary Kubernetes port-forward and local `curl`; both port-forwards were
 stopped afterward. This verifies CCR pull, child startup, port 80 response,
 and published-port routing. All four outer Pods remained 2/2 Ready with zero
-restarts. The named Nginx children remain running in the dedicated test Pods
-for inspection.
+restarts. The named Nginx children were running at the time of this check;
+they later exited normally when their test Docker daemons were restarted for
+the crun comparison below.
+
+### 218 alternate Docker child OCI runtime: crun (2026-12-14)
+
+The same four dedicated Oowy Pods were tested with crun as their **nested
+Docker child runtime**. Docker registered `crun` alongside its existing
+runc runtime; the daemon retained the `vfs` data root, default bridge, and
+legacy image store. `dockerd --validate` passed before each restart. Rocky
+Linux 10 installed distribution crun 1.30.1 at `/usr/bin/crun` (SHA-256
+`d0bab5276d4e214109aa6563533c463778b931b68eeb99d0da56bc8ba39e7e9c`).
+Ubuntu 22.04's distribution crun 0.17 failed Docker's OCI create with
+`unknown version specified` in both user namespace modes. The official
+upstream static crun 1.30.1 asset was therefore used in those two test Pods
+at `/usr/local/bin/crun-1.30.1`; its SHA-256
+`86d1e6a0e76945975d3aebfab39cbc6a26eea15f1c3fc66b6776d19e5dc346a0`
+matched the upstream release `CHECKSUMS` file.
+
+All four daemons then started the same locally pulled CCR Nginx image with
+`docker run --runtime crun -p 18081:80`. Each named
+`sysrunc-nginx-crun-check` had `HostConfig.Runtime=crun`, remained running,
+and published `18081->80/tcp`. From inside each outer Pod, `curl` to the
+child's inspected bridge address `172.17.0.2:80` and to
+`127.0.0.1:18081` both returned HTTP 200. The Docker services stayed active;
+all four outer Pods remained 2/2 Ready with zero restarts, a real `sysruncfs`
+mount, and `Seccomp: 2`. Separately, local probe images launched with
+`--runtime crun` resolved `example.com` through `10.43.0.10` in all four
+Pods and received HTTP status lines from `archive.ubuntu.com:80` (HTTP 200
+in Ubuntu `hostUsers: false` and Rocky omitted-field; HTTP 403 in the other
+two). The crun Nginx children remain for inspection.
+
+This verifies an alternate OCI runtime **inside** the FS-enabled Oowy Pods.
+Their outer Kubernetes sandboxes still use the default handler's adapter with
+K3s runc; this result is not a host CRI crun validation.

@@ -189,6 +189,29 @@ content was retrievable. Check the same destination from the outer Pod if a
 child probe fails. Test registry pulls separately from child networking, and
 recheck Docker service state and Pod readiness/restarts afterward.
 
+For the 218 Oowy Docker acceptance, also pull
+`ccr.ccs.tencentyun.com/afan-public/nginx:latest` from **each workload's own
+Docker daemon**. Record the registry digest, then start a named child on the
+default bridge with `-p 18080:80`. Require `docker ps` to show it running and
+publishing `18080->80/tcp`, and require `curl` to return HTTP 200 from the
+child's port 80. Where the outer image has `curl`, request the child bridge IP
+on port 80 directly and the outer Pod's `127.0.0.1:18080`; otherwise use a
+temporary Kubernetes port-forward to the outer Pod's port 18080 and local
+`curl`. State which path was used. Repeat for both images with `hostUsers`
+omitted and `false`, then check 2/2 Ready and unchanged restart counts. Stop
+temporary port-forwards after the check.
+
+When comparing Docker child OCI runtimes, register an alternate runtime in
+the **test workload's** `/etc/docker/daemon.json`, validate the config, then
+restart only that workload's Docker service. Run the same CCR Nginx image with
+`docker run --runtime crun` under a distinct name and published port. Check
+`docker inspect` for `HostConfig.Runtime=crun`, record the crun binary path,
+version, and hash, and repeat both direct child-port and published-port
+`curl` checks. A Docker child using crun does not prove the outer Kubernetes
+Pod used crun; that requires a separate CRI handler and current sandbox
+identity check. Record older-runtime compatibility failures separately from
+network or Sysrunc FS failures.
+
 Repeat the complete Deployment and rootfs path with `hostUsers` omitted for
 both images, using two **new** Deployment names and PVCs. Do not reuse a
 claim already mounted by a `hostUsers: false` Deployment. Require the
