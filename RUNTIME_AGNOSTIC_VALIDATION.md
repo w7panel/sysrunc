@@ -1422,3 +1422,40 @@ independent Pod. The Pod and rootfs PVC were retained for inspection. This
 check does **not** prove that a `w7panel-ckm` CR using `sysrunc-crun` works
 without changing its controller's runtime-class recognition and annotation
 generation.
+
+## 218 Oowy `/proc` CPU and memory view (2026-12-14)
+
+Four new, named Oowy systemd Pods were created on `server1`: Ubuntu 22.04 and
+Rocky Linux 10 under both the default runc handler and `sysrunc-crun`. Each
+used `hostUsers: false`, `sysrunc.io/fs: "true"`, the Sysrunc seccomp profile,
+and limits of 2 CPUs and 3 GiB memory. These were FS-only probes; they did
+not request a rootfs layer or PVC. The current host CRI sandboxes confirmed an
+empty runtime handler for the default pair and `sysrunc-crun` for the crun
+pair. All four Pods remained 1/1 Ready with zero restarts after at least one
+minute.
+
+| Image | Handler | Pod suffix | `/proc/cpuinfo` processors | `/proc/stat` CPU rows | `/proc/meminfo` MemTotal |
+| --- | --- | --- | ---: | ---: | ---: |
+| Ubuntu 22.04 | default runc | `oowy-ubuntu-proc-resource-218` | 2 | 2 | 3,145,728 kB |
+| Rocky Linux 10 | default runc | `oowy-rockylinux-proc-resource-218` | 2 | 2 | 3,145,728 kB |
+| Ubuntu 22.04 | `sysrunc-crun` | `oowy-ubuntu-crun-proc-resource-218` | 2 | 2 | 3,145,728 kB |
+| Rocky Linux 10 | `sysrunc-crun` | `oowy-rockylinux-crun-proc-resource-218` | 2 | 2 | 3,145,728 kB |
+
+Each fresh Pod had `sysruncfs` mounts for all three `/proc` files,
+`cpu.max=200000 100000`, and `memory.max=3221225472`; `MemTotal` equals the
+3 GiB limit. `getconf _NPROCESSORS_ONLN` returned 2 and `free -m` showed
+3072 MiB. However, `nproc` returned 72 and `/proc/self/status` showed
+`Cpus_allowed_list: 0-71`: process affinity still exposes the host CPU set,
+although the CPU quota and the virtual `/proc` view report 2 CPUs.
+
+Existing, older FS mounts did not all pass this check. The Rocky Linux
+business Pod `default/oowy-rockylinux-fidlvfwa-7cf48d5cdb-8q482`, whose
+limits are also 2 CPUs and 3 GiB, returned `Transport endpoint is not
+connected` for `/proc/cpuinfo`, `/proc/meminfo`, and `/proc/stat`. The older
+dedicated Ubuntu and Rocky rootfs Pods also returned that error for
+`/proc/cpuinfo`. The running `sysrunc-fs` service logged repeated
+`FUSE recovery incomplete` errors, including `unsupported mount propagation:
+parent of /sys/devices/system/cpu/online is shared` and a failed detach of
+`/proc/cpuinfo`. Thus the fresh resource rendering passed, but recovery of
+existing FUSE mounts remains a separate failure. The business Pods were left
+untouched; all four new test Pods remain for inspection.
