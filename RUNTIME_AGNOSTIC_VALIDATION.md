@@ -1288,6 +1288,12 @@ and ran a child using its normal Docker runc. From both outer crun Pods,
 `curl` to the child's `172.17.0.2:80` and published `127.0.0.1:18080`
 returned HTTP 200. This confirms Docker inside a Kubernetes Pod whose
 **outer** sandbox uses crun; it does not claim Docker's child used crun.
+In the Ubuntu `hostUsers: false` Pod, `systemctl show docker` reported
+`ActiveState=active`, `SubState=running`, `MainPID=2794`, and
+`FragmentPath=/lib/systemd/system/docker.service`; `ps` showed PID 1 as
+`/sbin/init` and PID 2794 as `/usr/bin/dockerd -H fd://
+--containerd=/run/containerd/containerd.sock` with parent PID 1. Thus this
+Docker daemon was started and managed by the Pod's systemd service.
 
 A separate `hostUsers: false` Nginx rootfs Pod used a dedicated 1 GiB
 `local-path` PVC. The local-path provisioner's helper Pod stalled pulling
