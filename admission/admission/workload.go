@@ -61,7 +61,7 @@ func (m *Mutator) MutateWorkload(ctx context.Context, raw []byte, resourceName, 
 	if namespace == "" {
 		return nil, fmt.Errorf("namespace is required for system disk")
 	}
-	if template.Spec.RuntimeClassName != nil && *template.Spec.RuntimeClassName != RuntimeClassSysrunc {
+	if template.Spec.RuntimeClassName != nil && !isManagedRuntime(*template.Spec.RuntimeClassName) {
 		return nil, fmt.Errorf("system disk requires sysrunc RuntimeClass")
 	}
 	if m.pvcs == nil {
@@ -82,7 +82,7 @@ func (m *Mutator) MutateWorkload(ctx context.Context, raw []byte, resourceName, 
 			runtime := RuntimeClassSysrunc
 			template.Spec.RuntimeClassName = &runtime
 		}
-	} else if *template.Spec.RuntimeClassName != RuntimeClassSysrunc {
+	} else if !isManagedRuntime(*template.Spec.RuntimeClassName) {
 		return nil, fmt.Errorf("system disk requires sysrunc RuntimeClass")
 	}
 	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Annotations: template.Annotations}, Spec: template.Spec}

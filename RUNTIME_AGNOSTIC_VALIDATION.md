@@ -1227,3 +1227,82 @@ two). The crun Nginx children remain for inspection.
 This verifies an alternate OCI runtime **inside** the FS-enabled Oowy Pods.
 Their outer Kubernetes sandboxes still use the default handler's adapter with
 K3s runc; this result is not a host CRI crun validation.
+
+## 218 outer Kubernetes with crun (2026-12-14)
+
+The 218 host was given a **separate test handler** without changing the
+existing default `runc` handler. Official static crun 1.30.1 was installed at
+`/usr/local/bin/crun-1.30.1`, SHA-256
+`86d1e6a0e76945975d3aebfab39cbc6a26eea15f1c3fc66b6776d19e5dc346a0`.
+A byte-identical copy of the installed OCI adapter was staged as
+`/usr/bin/sysrunc-oci-runtime-crun`, SHA-256
+`c3ea0783035a5e649c901e1ff9f80266ae3e997c50900db837730da5a822338b`,
+with its adjacent `.runtime` file selecting the static crun. A node-local
+`config-v3.toml.d/99-sysrunc-crun-test.toml` adds direct `crun` and adapter
+`sysrunc-crun` handlers; the latter forwards Sysrunc annotations and uses
+the Sysrunc snapshotter. Containerd `config dump` parsed the drop-in, K3s
+was restarted once to load it, `crictl info` listed both handlers, and the
+node returned Ready. RuntimeClass `sysrunc-crun` was created for the test;
+the pre-existing `crun` RuntimeClass used the new direct handler.
+
+The admission mutator now recognizes the explicit `sysrunc-crun` class for
+FS, seccomp, and rootfs annotations; its workload mutator accepts the same
+class for generated system disks. `go test ./admission/...` passed. A local,
+unpublished admission image
+`docker.io/library/sysrunc-runtime-agnostic:it-218-crun-admission` (image ID
+`sha256:0bb2c17429309c507ff70d4970a81b720a4d25b73308073b936ff8b31fc3706a`)
+was imported into 218 and used only by the admission Deployment. Its running
+binary SHA-256 `a5aa0ca30344be7165e038f9d30ba08435cd78ef0539a53a309492e6167e6a3a`
+matched the local build. The installer image and host FS/snapshotter binaries
+were not changed.
+
+Direct Nginx Pod `sysrunc-crun-direct-nginx-218` had current UID
+`b4556749-0099-4f14-ad1b-dc1987ec3670`, sandbox handler `crun`, binary
+`/usr/local/bin/crun-1.30.1`, and overlayfs snapshotter. Adapter Nginx Pod
+`sysrunc-crun-adapter-nginx-218` had current UID
+`8c261189-3c23-4b05-ac0f-3722f7ef0a42`, handler `sysrunc-crun`, binary
+`/usr/bin/sysrunc-oci-runtime-crun`, and Sysrunc snapshotter. Both returned
+HTTP 200 on port 80 and remained Ready with zero restarts. A separate
+FS-enabled Nginx Pod, UID `bb463d3e-7080-4e6f-ae3e-6c963557681b`, used
+the adapter handler, injected `Localhost/sysrunc-fs.json`, showed `Seccomp: 2`
+and a real `fuse sysruncfs` mount, read virtual hostname, and served HTTP 200.
+
+Four outer Oowy Pods then used the adapter handler, `sysrunc.io/fs: "true"`,
+the injected seccomp profile, and their real cloud-init-to-systemd command:
+
+| Image | `hostUsers` | Current Pod UID | UID mapping |
+| --- | --- | --- | --- |
+| Ubuntu 22.04 | omitted | `a0e7a867-59cb-468a-a3b0-fecb0036929a` | identity |
+| Ubuntu 22.04 | `false` | `1b87b35f-7cfe-45f5-80db-9148bfc2d936` | `0 2387017728 65536` |
+| Rocky Linux 10 | omitted | `fa05cdc3-9c72-4302-9215-c4e473bddf51` | identity |
+| Rocky Linux 10 | `false` | `0287dbb5-466d-4d5d-ae76-f2a231ce2461` | `0 2877489152 65536` |
+
+Each current CRI sandbox reported handler `sysrunc-crun`; PID 1 was systemd,
+cgroup2 was writable, `basic.target` and `multi-user.target` were active,
+`Seccomp: 2` and a real `sysruncfs` mount were present, and the virtual
+hostname read succeeded. All four remained 1/1 Ready with zero restarts.
+Docker was installed in the two `hostUsers: false` Oowy Pods. Each daemon
+started with its own `vfs` data root and default bridge, pulled CCR Nginx
+digest `sha256:29cf9892ca1103e0b8c97db86f819fac1d9457b176bc77dd4f18ed2da4dd159f`,
+and ran a child using its normal Docker runc. From both outer crun Pods,
+`curl` to the child's `172.17.0.2:80` and published `127.0.0.1:18080`
+returned HTTP 200. This confirms Docker inside a Kubernetes Pod whose
+**outer** sandbox uses crun; it does not claim Docker's child used crun.
+
+A separate `hostUsers: false` Nginx rootfs Pod used a dedicated 1 GiB
+`local-path` PVC. The local-path provisioner's helper Pod stalled pulling
+`rancher/mirrored-library-busybox:1.37.0`, so only this test PVC was bound to
+a dedicated static local PV at
+`/var/lib/rancher/k3s/storage/sysrunc-crun-rootfs-nginx-218`; the stalled
+helper Pod was removed. The rootfs Pod reached 2/2 Ready, used the adapter
+handler, had FUSE and seccomp mode 2, served HTTP 200, and wrote
+`crun-rootfs-218-20261214` under `/root`. Recreating only the Pod with the
+same PVC changed its UID from `7822d02a-9e69-418d-b452-51523e0a11a3` to
+`4ab6f162-85d7-439b-b4b9-981b77336fdb`; the new Pod read the marker and
+remained 2/2 Ready with zero restarts. The PVC and static PV remain for review.
+
+This is a single-node, locally staged crun and admission-image check. The
+node-local handler drop-in and RuntimeClass are not yet installed by Helm;
+the admission Deployment image is a local test tag and can be overwritten by
+a later Helm upgrade. The original four default-runc Oowy test Pods remained
+2/2 Ready with zero restarts after the K3s reload.

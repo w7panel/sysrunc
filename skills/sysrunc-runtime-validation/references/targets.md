@@ -13,6 +13,20 @@ Identify the L0 CKM Server Pod by an explicit name, namespace, and intended test
 
 After installation or runtime switching, verify the loaded containerd config and current Pod sandbox. A rendered Helm value or staged binary alone does not show that containerd loaded it. Inspect the FS daemon's registration and mount activity, then read a real FUSE file inside a fresh workload. For rootfs or PVC cases, record the claim, storage class, Pod UID before and after recreation, and persistent marker. Do not delete a claim to make a retry pass.
 
+For an **outer Kubernetes crun** comparison, use a dedicated CRI handler and
+RuntimeClass so the default runc handler and existing Pods keep their selected
+runtime. A direct `crun` handler checks Kubernetes support for that binary;
+a `sysrunc-crun` handler with `BinaryName` set to a separate copy of the
+Sysrunc OCI adapter and its adjacent `.runtime` file set to crun checks the
+FS adapter. Verify both handlers in the loaded CRI configuration and inspect
+each new Pod's current sandbox: require its Pod UID, `runtimeHandler`,
+`binary_name`, and snapshotter. For an FS Pod, also require a real `sysruncfs`
+mount, seccomp mode 2, and a successful virtual file read. Repeat systemd
+and Docker workload checks separately; a crun child inside Docker does not
+establish that the outer Kubernetes sandbox used crun. If the test handler
+is configured through a node-local containerd drop-in, record it and the
+required K3s reload as test setup, not as a chart-managed installation.
+
 For L1, test the FS state channel itself (`sysrunc-oci-prep --check-fs` when the installed release supports it). A listening `sysfs.sock` does not establish that the pathname reaches FS: compare its Unix `SO_PEERCRED` PID with `sysfs.pid` if RPC reports `unknown service`. Also check that the snapshotter's socket pathname exists and its RPC responds. Preserve running FS and snapshotter processes when rootfs workloads depend on them; collect socket path, listener inode, peer PID, and daemon logs before recovery.
 
 The repo's `RUNTIME_AGNOSTIC_VALIDATION.md` records source level FUSE/CRI proof with upstream runc and crun. It does not substitute for L0 or L1 installed node checks.

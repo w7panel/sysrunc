@@ -40,6 +40,18 @@ func TestMutator_injectsSidecar_whenAnnotationIsValid(t *testing.T) {
 	require.Empty(t, mutated.Spec.Containers[2].VolumeMounts)
 }
 
+func TestMutator_injectsSidecarForCrunAdapterRuntime(t *testing.T) {
+	pod := validRootfsPod()
+	runtimeClass := admission.RuntimeClassSysruncCrun
+	pod.Spec.RuntimeClassName = &runtimeClass
+
+	mutated, err := newTestMutator().Mutate(context.Background(), pod)
+
+	require.NoError(t, err)
+	require.Equal(t, runtimeClass, *mutated.Spec.RuntimeClassName)
+	require.Equal(t, admission.SidecarContainerName, mutated.Spec.Containers[0].Name)
+}
+
 func TestMutator_keepsSpecialMountConfigScopedToAnnotationEntry(t *testing.T) {
 	mutator := newTestMutator()
 	pod := validRootfsPod()

@@ -61,6 +61,26 @@ func TestWorkloadKeepsDefaultRuntimeForDiskWithDefaultRuncRootfs(t *testing.T) {
 	require.Contains(t, annotations, AnnotationRootfsRwLayer)
 }
 
+func TestWorkloadKeepsCrunAdapterRuntimeForDisk(t *testing.T) {
+	client := fake.NewSimpleClientset()
+	m := NewMutator(Config{PVCs: client.CoreV1()})
+	runtimeClass := RuntimeClassSysruncCrun
+	d := appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "web-crun", Namespace: "default", Annotations: map[string]string{
+		AnnotationRootfsDiskSize: "1Gi", AnnotationRootfsDiskStorage: "local-path",
+	}}}
+	d.Spec.Template.Spec.RuntimeClassName = &runtimeClass
+	d.Spec.Template.Spec.Containers = []corev1.Container{{Name: "nginx", Image: "nginx"}}
+	raw, err := json.Marshal(d)
+	require.NoError(t, err)
+
+	patch, err := m.MutateWorkload(context.Background(), raw, "deployments", "default", false)
+
+	require.NoError(t, err)
+	var operations []jsonPatch
+	require.NoError(t, json.Unmarshal(patch, &operations))
+	require.Equal(t, runtimeClass, operations[0].Value.(map[string]any)["spec"].(map[string]any)["runtimeClassName"])
+}
+
 func TestWorkloadRejectsShrink(t *testing.T) {
 	storage := "local-path"
 	client := fake.NewSimpleClientset(&corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: "disk-fixed", Namespace: "default"}, Spec: corev1.PersistentVolumeClaimSpec{StorageClassName: &storage, Resources: corev1.VolumeResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("2Gi")}}}})

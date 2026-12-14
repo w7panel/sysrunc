@@ -23,6 +23,7 @@ const (
 	AnnotationTicker              = "sysrunc.io/ticker"
 	AnnotationDefaultContainer    = "kubectl.kubernetes.io/default-container"
 	RuntimeClassSysrunc           = "sysrunc"
+	RuntimeClassSysruncCrun       = "sysrunc-crun"
 	FSProfileName                 = "sysrunc-fs.json"
 )
 
@@ -146,7 +147,7 @@ func (m *Mutator) mutatePod(ctx context.Context, pod *corev1.Pod) ([]RootfsRwLay
 }
 
 func isManagedRuntime(name string) bool {
-	return name == RuntimeClassSysrunc
+	return name == RuntimeClassSysrunc || name == RuntimeClassSysruncCrun
 }
 
 func isManagedPod(pod *corev1.Pod) bool {
