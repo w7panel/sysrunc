@@ -1312,3 +1312,39 @@ node-local handler drop-in and RuntimeClass are not yet installed by Helm;
 the admission Deployment image is a local test tag and can be overwritten by
 a later Helm upgrade. The original four default-runc Oowy test Pods remained
 2/2 Ready with zero restarts after the K3s reload.
+
+## 218 dedicated CKM inner Ubuntu Docker follow-up (2026-12-14)
+
+The outer dedicated CKM Server Pod
+`k3k-console-164315/k3k-ckm-sysrunc-fresh-1125-server-7b6d8cdf4f-h9phh`
+(UID `d73cede3-6d96-4c13-9381-bb64df57af1d`) was 2/2 Ready with
+`runtimeClassName: sysrunc` and `hostUsers: false`. Its inner K3s node was
+Ready, but the inner installer Pod `w7panel-sysrunc-installer-bmlmq` was 1/2
+Ready and old inner FS workload Pods were `Unknown`. The inner CRI `sysrunc`
+handler selected the OCI adapter and Sysrunc snapshotter; the default `runc`
+handler selected the same adapter with overlayfs.
+
+A new inner Ubuntu 26.04 Pod using `runtimeClassName: sysrunc` never got a
+sandbox: kubelet repeatedly timed out dialing
+`/run/sysrunc/sysrunc-snapshotter.sock`. The socket was absent from
+`/run/sysrunc`, and `/var/log/sysrunc-fs.log` ended with the fatal message
+`FS checkpoint is not a clean same-boot restart; preserve mounts and recover
+manually`. The installer log repeatedly reported `Sysrunc daemon exited`.
+This confirms the existing inner FS recovery fault blocks this runtime path
+before systemd or Docker can start.
+
+For comparison, the same Ubuntu image with the inner default handler could
+create a sandbox, but `/sbin/init` exited 255. With `tty: true`, its previous
+container log showed `Failed to mount tmpfs ... on /run ... Operation not
+permitted`, followed by `Failed to mount API filesystems` and `Exiting PID
+1`. A separate default-handler attempt with `hostUsers: false` failed even
+earlier: containerd could not create the network namespace because
+`fork/exec /proc/self/exe: operation not permitted`. Inner application Pods
+should omit that second user namespace as the validation skill specifies.
+
+**CKM inner Docker acceptance remains failed/not run:** no inner Ubuntu
+systemd Pod became Ready, so `docker.service`, image pull, bridge networking,
+and HTTP 80 were not tested. Four uniquely named no-PVC probe Pods were
+removed after collecting their UIDs, events, and logs; existing CKM workloads
+and PVCs were not changed. The inner FS checkpoint and mounts were preserved
+for a separate recovery investigation.
