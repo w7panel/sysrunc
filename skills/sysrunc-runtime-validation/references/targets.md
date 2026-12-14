@@ -11,6 +11,14 @@ Use explicit target names and kubeconfigs. These checks are examples to adapt to
 
 Identify the L0 CKM Server Pod by an explicit name, namespace, and intended test CKM before either L0 or L1 checks. Its outer `hostUsers:false` is required for the nested system test; ordinary inner agent, admission, and application Pods do not inherit that requirement. Check the current L1 workload UID and matching CRI sandbox, since an old sandbox may remain in `crictl pods` output. Do not count a separate L0 Pod as a CKM systemd or Docker workload.
 
+When creating a fresh CKM through the `w7panel-ckm` `Ckm` CR, inspect the
+generated Server Deployment before assessing K3s. The current controller
+adds `sysrunc.io/rootfs-rw-layer` only for the literal `sysrunc` runtime
+class. A `sysrunc-crun` class without controller support leaves the K3s
+rootfs unwritable, so the CKM cannot establish an outer crun result. Keep
+the fresh CKM's system PVC and record both the CKM Server Pod UID and inner
+K3s node status before and after a Server Pod recreation.
+
 After installation or runtime switching, verify the loaded containerd config and current Pod sandbox. A rendered Helm value or staged binary alone does not show that containerd loaded it. Inspect the FS daemon's registration and mount activity, then read a real FUSE file inside a fresh workload. For rootfs or PVC cases, record the claim, storage class, Pod UID before and after recreation, and persistent marker. Do not delete a claim to make a retry pass.
 
 For an **outer Kubernetes crun** comparison, use a dedicated CRI handler and

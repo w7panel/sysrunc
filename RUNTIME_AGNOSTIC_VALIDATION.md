@@ -1348,3 +1348,43 @@ and HTTP 80 were not tested. Four uniquely named no-PVC probe Pods were
 removed after collecting their UIDs, events, and logs; existing CKM workloads
 and PVCs were not changed. The inner FS checkpoint and mounts were preserved
 for a separate recovery investigation.
+
+## 218 fresh CKM K3s validation (2026-12-14)
+
+To separate the prior CKM's damaged inner FS state from a fresh K3s boot, a
+new `w7panel-ckm` `Ckm` CR named
+`k3k-console-164315/ckm-sysrunc-crun-k3s-1214` was created with its own
+20 GiB `local-path` system PVC `disk-4ir8m`. Its initial
+`spec.runtimeClass: sysrunc-crun` did not work: the `w7panel-ckm` controller
+only recognizes the literal `sysrunc` class when adding
+`sysrunc.io/rootfs-rw-layer` to the K3s Deployment. Without that annotation,
+K3s exited with `can not mkdir /var/lib/rancher/k3s/server: permission
+denied`. The CR was changed to `spec.runtimeClass: sysrunc`; the name remains
+the initially chosen test name. This check therefore does **not** establish
+that a CKM Server can run under the outer `sysrunc-crun` handler.
+
+With the supported `sysrunc` class, the controller injected the rootfs layer
+and the Server Pod became 2/2 Ready with `hostUsers: false`. Its initial UID
+was `425ee0a8-6434-4e4f-988b-0f02dae5a464`; the matching host CRI sandbox
+reported `runtimeHandler: sysrunc`. The inner K3s v1.35.6+k3s1 node became
+Ready, with CoreDNS, metrics-server, and local-path provisioner all 1/1
+Running. An inner CCR Nginx Pod became 1/1 Ready with zero initial restarts,
+returned HTTP 200 on localhost, and was reachable through its inner
+`10.53.10.8:80` Service. The inner CRI sandbox for the PVC Nginx Pod used
+the default handler (`runtimeHandler: ""`); no inner Sysrunc handler was
+installed in this new CKM.
+
+The inner `ckm-k3s-pvc-1214` claim bound to
+`pvc-e2ccd8ea-7b42-4c73-bbca-862ea0da3b09`. A marker
+`ckm-k3s-pvc-1214-ok` written under `/data` survived recreation of its Nginx
+Pod: UID changed from `25a3e470-e512-4cc2-a1ea-2d8bb0df8825` to
+`f8fecb85-9943-4e8a-a77e-a227fc874889`. Then only the new CKM Server Pod
+was recreated on the same system PVC. Its UID changed to
+`fc0a8904-8e74-4d3b-94a9-3d50a7516a56`; it returned to 2/2 Ready with
+zero container restarts, and the CR reported `ready` / inner cluster `Ready`.
+The inner node and all five Pods returned Ready, the Service still served the
+Nginx page, and the inner PVC marker remained readable. Both system and
+inner test PVCs were retained for review. This establishes fresh CKM K3s
+boot, scheduling, networking, storage, and recovery after Server Pod
+replacement under the outer `sysrunc` handler. Inner Sysrunc and Docker
+were not installed or tested in this CKM.
