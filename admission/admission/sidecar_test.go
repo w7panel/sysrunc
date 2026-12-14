@@ -72,6 +72,19 @@ func TestMutator_injectsSidecarBeforeRootfsContainers_whenPodHasRootfsRwLayer(t 
 	require.Equal(t, admission.SidecarContainerName, mutated.Spec.Containers[0].Name)
 	require.Equal(t, "c1", mutated.Spec.Containers[1].Name)
 	require.Equal(t, "c2", mutated.Spec.Containers[2].Name)
+	require.Equal(t, "c1", mutated.Annotations[admission.AnnotationDefaultContainer])
+}
+
+func TestMutator_preservesExplicitDefaultContainer(t *testing.T) {
+	mutator := newTestMutator()
+	pod := validRootfsPod()
+	pod.Spec.Containers = []corev1.Container{{Name: "c1"}, {Name: "c2"}}
+	pod.Annotations[admission.AnnotationDefaultContainer] = "c2"
+
+	mutated, err := mutator.Mutate(context.Background(), pod)
+
+	require.NoError(t, err)
+	require.Equal(t, "c2", mutated.Annotations[admission.AnnotationDefaultContainer])
 }
 
 func TestServer_ignoresWorkloadWithoutDiskAnnotations(t *testing.T) {

@@ -151,7 +151,9 @@ image and cloud-init shell entrypoint above. Leave `runtimeClassName`
 absent. A server-side dry run must keep it absent, generate a rootfs entry
 for the app, and create no PVC. The live Deployment should create and bind
 only its named PVC; the Pod webhook should inject a first-position
-`sysrunc-rootfs` sidecar and the app's localhost seccomp profile.
+`sysrunc-rootfs` sidecar and the app's localhost seccomp profile. Require
+`kubectl.kubernetes.io/default-container` to name the app, and verify
+`kubectl exec` without `-c` enters that app. The pause sidecar has no shell.
 
 For each image, require 2/2 Ready with zero app restarts, PID 1 systemd,
 writable cgroup2, active `basic.target` and `multi-user.target`,

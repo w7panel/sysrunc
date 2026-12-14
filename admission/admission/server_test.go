@@ -93,21 +93,23 @@ func TestServer_rejectsMutationRequest_whenBodyExceedsLimit(t *testing.T) {
 func assertRootfsSidecarPatch(t *testing.T, rawPatch []byte) {
 	t.Helper()
 	var patches []struct {
-		Path  string             `json:"path"`
-		Value []corev1.Container `json:"value"`
+		Path  string          `json:"path"`
+		Value json.RawMessage `json:"value"`
 	}
 	require.NoError(t, json.Unmarshal(rawPatch, &patches))
 	for _, patch := range patches {
 		if patch.Path != "/spec/containers" {
 			continue
 		}
-		require.Len(t, patch.Value, 2)
-		sidecar := patch.Value[0]
+		var containers []corev1.Container
+		require.NoError(t, json.Unmarshal(patch.Value, &containers))
+		require.Len(t, containers, 2)
+		sidecar := containers[0]
 		require.Equal(t, SidecarContainerName, sidecar.Name)
 		require.Equal(t, "registry.example/pause:9.9", sidecar.Image)
 		require.Empty(t, sidecar.Env)
 		require.Equal(t, []corev1.VolumeMount{{Name: "rootfs", MountPath: "/var/lib/sysrunc/rootfs-rw-volume/rootfs"}}, sidecar.VolumeMounts)
-		require.Equal(t, "app", patch.Value[1].Name)
+		require.Equal(t, "app", containers[1].Name)
 		return
 	}
 	require.Failf(t, "patch path missing", "path /spec/containers not found in %s", string(rawPatch))

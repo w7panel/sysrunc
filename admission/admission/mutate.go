@@ -21,6 +21,7 @@ const (
 	AnnotationFS                  = "sysrunc.io/fs"
 	AnnotationSeccompProfile      = "sysrunc.io/seccomp-profile"
 	AnnotationTicker              = "sysrunc.io/ticker"
+	AnnotationDefaultContainer    = "kubectl.kubernetes.io/default-container"
 	RuntimeClassSysrunc           = "sysrunc"
 	FSProfileName                 = "sysrunc-fs.json"
 )
@@ -123,6 +124,14 @@ func (m *Mutator) mutatePod(ctx context.Context, pod *corev1.Pod) ([]RootfsRwLay
 	if enabled {
 		if _, err := parseSpecialMounts(pod.Annotations); err != nil {
 			return nil, false, err
+		}
+		if pod.Annotations[AnnotationDefaultContainer] == "" {
+			for _, container := range spec.Containers {
+				if container.Name != SidecarContainerName {
+					pod.Annotations[AnnotationDefaultContainer] = container.Name
+					break
+				}
+			}
 		}
 		if err := ensureSidecar(spec, entries, m.sandboxImage); err != nil {
 			return nil, false, err

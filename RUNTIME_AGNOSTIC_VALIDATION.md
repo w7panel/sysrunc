@@ -1082,3 +1082,27 @@ is still open. An existing, unmodified Sysbox Pod
 disconnected FUSE FD in that process. No new business Pod failure was
 identified from the status comparison, but this restart does **not** pass
 existing-session recovery or establish long-running stability.
+
+### 218 default container for rootfs Pods
+
+The two Rocky Linux test Pods were Ready but `kubectl exec POD -- /bin/sh`
+failed because Kubernetes selected the first container, `sysrunc-rootfs`.
+That pause-image sidecar has no `/bin/sh`; explicit `-c oowy-rockylinux`
+worked. The same default-selection problem applied to the two Ubuntu test
+Pods. All four live Pods were annotated with
+`kubectl.kubernetes.io/default-container` pointing to their app container,
+and the four Deployment Pod templates received the same annotation.
+The rollouts recreated only these test Pods with their existing PVCs.
+Each replacement was 2/2 Ready with zero restarts, retained its `/root`
+marker, and accepted `kubectl exec deployment/NAME -- sh -c ...` without
+`-c`; virtual `boot_id` reads succeeded. The new UIDs were
+`a8e71bf7-41ca-440e-8c83-fb40c18da052` and
+`3af9777e-a102-47a7-8ff7-ecd2983ac4c2` for Rocky Linux, and
+`ba454c44-8557-4ba1-82f9-8d6e92ee34a1` and
+`0cd7ecd1-5065-4033-afb4-9d478cd6ab92` for Ubuntu.
+
+The Pod mutator now sets the default-container annotation to the first app
+container when it inserts a rootfs sidecar, while preserving an explicit
+selection. Admission tests pass. This source change is not yet installed in
+the 218 admission webhook; the four test Deployment templates carry the
+live-cluster fix until a future admission image rollout.
