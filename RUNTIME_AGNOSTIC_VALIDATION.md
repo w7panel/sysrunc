@@ -1388,3 +1388,37 @@ inner test PVCs were retained for review. This establishes fresh CKM K3s
 boot, scheduling, networking, storage, and recovery after Server Pod
 replacement under the outer `sysrunc` handler. Inner Sysrunc and Docker
 were not installed or tested in this CKM.
+
+## 218 K3s Server with injected writable rootfs and outer crun (2026-12-14)
+
+The `w7panel-ckm` controller currently removes a manually added rootfs
+annotation from its Deployment when `spec.runtimeClass` is `sysrunc-crun`.
+To isolate whether the runtime can start K3s once the annotation is present,
+an independent test Pod `k3k-console-164315/sysrunc-crun-k3s-rootfs-218` was
+created with `runtimeClassName: sysrunc-crun`, `hostUsers: false`, and
+`sysrunc.io/rootfs-rw-layer` for its `k3s-server` container. Its `system-rootfs`
+volume uses a dedicated 5 GiB `local-path` PVC
+`sysrunc-crun-k3s-rootfs-218`, with layer path `rootfs` and
+`persistentSpecialMounts: true`. The Pod runs the same
+`rancher/k3s:v1.35.6-k3s1` image as the dedicated CKM Server.
+
+The Pod UID `0da0145a-9bb9-4ace-a0f4-ae5b67549922` became 2/2 Ready with
+zero restarts. The host CRI sandbox was `SANDBOX_READY` and reported
+`runtimeHandler: sysrunc-crun`. K3s started its API server, scheduler,
+containerd, and Flannel; its inner node `sysrunc-crun-k3s-rootfs-218` was
+Ready. Creating `/root` and writing
+`/root/sysrunc-crun-k3s-rootfs-marker` succeeded, and
+`/var/lib/rancher/k3s/server` was present. After importing cached pause and
+CoreDNS images from the separate CKM test Pod, inner CoreDNS became 1/1
+Running. An inner `ccr.ccs.tencentyun.com/afan-public/nginx:latest` Pod became
+1/1 Running with zero restarts; requesting its `10.63.79.82:80` Service from
+the K3s container returned the Nginx welcome page.
+
+The inner local-path provisioner and metrics-server were still in
+`ImagePullBackOff` because pulls from Docker Hub timed out. This does not
+affect the observed K3s startup and Nginx networking result, but inner PVC
+provisioning and full system-component readiness were not established in this
+independent Pod. The Pod and rootfs PVC were retained for inspection. This
+check does **not** prove that a `w7panel-ckm` CR using `sysrunc-crun` works
+without changing its controller's runtime-class recognition and annotation
+generation.
