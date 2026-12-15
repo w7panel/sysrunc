@@ -28,8 +28,8 @@ absolute upstream runtime path on each node. The host and nested installers
 then stage the adapters, write the adjacent `.runtime` selection file, and
 configure their CRI handler's `BinaryName` to use the wrapper. An empty value
 keeps the bundled Sysrunc runtime. An isolated containerd 1.7 CRI handler
-passes with both upstream runtimes; the host and nested installer paths have
-script and Helm rendering tests, but have not run on Kubernetes nodes.
+passes with both upstream runtimes. Later sections record 218 Kubernetes
+checks of the host and nested installer paths.
 
 The real FUSE regression selects runc through `SYSRUNC_OCI_RUNTIME` and crun
 through the wrapper's adjacent `.runtime` file. Both selection methods pass
@@ -733,7 +733,8 @@ The host value, read with `nsenter -t 1 -n`, was also `32768`; the FS daemon
 PID 104869 used that same network namespace. The probes were deleted after
 the read check; neither had a PVC.
 
-The write path is **not accepted yet**. `ProcSysNetCore.Write` calls
+At this initial read-only check, the write path was **not accepted yet**.
+`ProcSysNetCore.Write` calls
 `writeCntrData(..., writeMaxIntToFs)` for `somaxconn`. `writeFs` opens the
 backing `/proc/sys/net/core/somaxconn` from the FS process and writes when the
 requested value exceeds the current backing value. On this installation that
@@ -774,6 +775,23 @@ After recovery, the four Ubuntu 22.04 and Rocky Linux 10 resource probes on
 default runc and `sysrunc-crun` stayed Running. Each exposed two processor
 entries in `/proc/cpuinfo` and `MemTotal: 3145728 kB` in `/proc/meminfo`.
 The dedicated `ckm-sysrunc-crun-k3s-1214` inner K3s node was Ready.
+
+### 218 post-upgrade regression check (2026-12-15)
+
+The same revision 39 image was checked again after the FS recovery scan.
+Writing the existing `ip_unprivileged_port_start` value through the
+`/proc/sys/net/ipv4` handler returned `Operation not permitted` in the
+host-network probe. Its host value stayed `1024`. The private-network probe
+wrote its existing value `0` and read back `0`. This covers a second network
+sysctl path without raising either namespace's value.
+
+In a roughly 15-second idle sample, app cgroup CPU usage grew by 72,379 µs
+for the unbounded Ubuntu rootfs Pod, 71,722 µs for the unbounded Rocky rootfs
+Pod, 7,701 µs for the limited Ubuntu probe, and 135,811 µs for the limited
+Rocky probe. PID 1 systemd showed 0.0% CPU in all four, and Ubuntu's
+`systemd-resolved` was active at 0.0% CPU. There was no one-core busy loop
+in this sample. The host FS journal had no error entries after the recovery
+window at `06:47:00Z` through this check.
 
 ## 218 fresh default-runc FS and seccomp recheck (2026-12-14)
 
