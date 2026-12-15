@@ -1789,3 +1789,26 @@ services with the configured `vfs` driver and read their node-capacity
 restarts; its inner K3s node was Ready and the inner Nginx Service returned
 its page. The test shows eventual FUSE recovery for these workloads, while
 reads during the recovery window can fail and callers need to retry.
+
+### 218 post-upgrade systemd and nested Docker recheck (2026-12-15)
+
+After the installer rollout and controlled FS restart, the four long-lived,
+default-runc baseline Oowy Pods (Ubuntu 22.04 and Rocky Linux 10, with
+`hostUsers` omitted or `false`) each used zero PID 1 systemd CPU ticks in a
+10-second sample. Both unbounded writable-rootfs Oowy Pods also used zero
+PID 1 ticks over 10 seconds. Ubuntu's `systemd-resolved` in each of those
+three checked Pods used zero additional ticks; Rocky had no
+`systemd-resolved` process. These short samples do not show the reported
+one-core busy loop in the new-mode test workloads.
+
+The two writable-rootfs Pods retained active Docker services using the
+separate `vfs` data root. Their previously created `crun` Nginx children
+remained running after the FS restart, and both the child bridge address
+`172.17.0.2:80` and published port `127.0.0.1:18081` returned HTTP 200
+from each outer Pod. Each Docker daemon also reported `DefaultRuntime=runc`.
+In each Pod, a new named `sysrunc-nginx-runc-recheck` child started from the
+already pulled CCR Nginx image with the default runtime; `docker inspect`
+reported `HostConfig.Runtime=runc` and `State.Running=true`. Its bridge
+address was `172.17.0.3`, and both `172.17.0.3:80` and published
+`127.0.0.1:18082` returned HTTP 200. The two new test children remain for
+inspection.
