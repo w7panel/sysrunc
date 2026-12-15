@@ -4,9 +4,9 @@ Apply these checks on the requested L0 or L1 target. Run systemd and Docker sepa
 
 ## Systemd
 
-The older skill includes an [outer-cluster Ubuntu fixture](../../sysrunc-in-sysrunc-test/fixtures/systemd-ubuntu-26.yaml) and [checker](../../sysrunc-in-sysrunc-test/scripts/check-systemd.sh). It creates a sibling Pod, so it is an auxiliary comparison rather than L0 CKM proof. The fixture uses `oowy/systemd:ubuntu-26.04`, `/sbin/init`, `runtimeClassName: sysrunc`, `hostUsers:false`, and a dedicated rootfs PVC. Adapt namespace, image, storage class, and rootfs path to the target rather than reusing an occupied PVC. For L1, omit the fixture's `hostUsers:false`: the inner application does not need a second user namespace, and it can prevent creation of a fresh network namespace. Run equivalent assertions through the inner Kubernetes API. To test systemd in the L0 CKM itself, use an explicitly prepared CKM Server image that runs systemd and verify the named CKM Pod UID and CRI sandbox.
+The older skill includes an [outer-cluster Ubuntu fixture](../../sysrunc-in-sysrunc-test/fixtures/systemd-ubuntu-26.yaml) and [checker](../../sysrunc-in-sysrunc-test/scripts/check-systemd.sh). It creates a sibling Pod, so it is an auxiliary comparison rather than L0 CKM proof. The fixture uses `registry.cdn.w7.cc/oowy/systemd:ubuntu-26.04`, `runtimeClassName: sysrunc`, `hostUsers:false`, Sysrunc FS, and a dedicated rootfs PVC. Its bootstrap generates SSH host keys, masks `netplan-configure.service` because Pod networking comes from CNI, then execs `/sbin/init`. The OCI adapter must supply `ReadKMsg=no` when it shims `/dev/kmsg` to `/dev/null` and remove `CAP_SYS_RAWIO` in a user namespace so systemd skips debugfs, tracefs, and configfs mounts. Adapt namespace, image, storage class, and rootfs path to the target rather than reusing an occupied PVC. For L1, omit the fixture's `hostUsers:false`: the inner application does not need a second user namespace, and it can prevent creation of a fresh network namespace. Run equivalent assertions through the inner Kubernetes API. To test systemd in the L0 CKM itself, use an explicitly prepared CKM Server image that runs systemd and verify the named CKM Pod UID and CRI sandbox.
 
-Require Pod Ready, PID 1 `systemd`, cgroup2 at `/sys/fs/cgroup`, writable delegated `init.scope/cgroup.procs`, and active `basic.target` and `multi-user.target`. Record the app container restart count and `startedAt`; require them to remain unchanged over a stability window. If a rootfs layer is requested, write a marker in the dedicated PVC backed path, recreate the named Pod with the same PVC, and verify the marker from the new Pod UID.
+Require Pod Ready, PID 1 `systemd`, `systemctl is-system-running=running`, zero failed units, active journald and SSH, cgroup2 at `/sys/fs/cgroup`, writable delegated `init.scope/cgroup.procs`, and active `basic.target` and `multi-user.target`. Record the app container restart count and `startedAt`; require them to remain unchanged over a stability window. If a rootfs layer is requested, write a marker in the dedicated PVC backed path, recreate the named Pod with the same PVC, and verify the marker from the new Pod UID.
 
 ## Docker inside a Sysrunc workload
 
@@ -33,6 +33,8 @@ require a procfs mount at `/proc`, readable `/proc/cpuinfo`, and the expected
 `sysruncfs` submounts in `/proc/self/mountinfo`. Record `/proc` ownership;
 an inherited user namespace can display `65534:65534` when the optional
 post-mount chown is denied, so judge the actual proc reads and child workload
-behavior. If child runc reports `error mounting "proc" ... operation not
-permitted`, inspect the inner FS seccomp mount result before attributing the
-failure to Docker networking or image pull.
+behavior. Compare a `hostUsers:false` default-runc Pod before treating that
+owner as a Sysrunc regression. If child runc reports
+`error mounting "proc" ... operation not permitted`, inspect the inner FS
+seccomp mount result before attributing the failure to Docker networking or
+image pull.

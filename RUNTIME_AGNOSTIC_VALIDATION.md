@@ -2015,3 +2015,63 @@ Nginx image still had the same digest. From that retained image, a new child
 `sysrunc-ckm-nginx-recreated-218` started and returned HTTP 200 both on its
 own port 80 and through the Ubuntu Pod's published `127.0.0.1:18081` port.
 The recreated child remains for inspection.
+
+The `/proc` ownership difference is present without the Sysrunc OCI adapter
+or Docker. On the same 218 host cluster, ordinary default-runc Ubuntu Pod
+`default/oowy-ubuntu-default-runc-userns-218` (UID
+`841dc2e6-c73d-48d4-8b0c-122c4d598c5a`, `hostUsers:false`) showed
+`/proc` owned by `65534:65534`, with UID map `0 2912419840 65536`;
+`chown 0:0 /proc` returned `EPERM`. Its default-runc peer
+`default/oowy-ubuntu-default-runc-no-userns-218` (UID
+`5cffae1a-b3ec-4f7f-94ca-6adf2395c087`, `hostUsers` omitted) showed
+`/proc` owned by `0:0` and the initial UID map. The CKM Server and its
+Ubuntu Docker Pod also showed `65534:65534` before the Docker child was
+created. This establishes the observed ownership as user-namespace procfs
+behavior rather than a new FS mount regression; functional proc reads and
+the Docker workload remain the acceptance checks.
+
+### 218 outer Ubuntu systemd with `hostUsers:false` (2026-12-15)
+
+The separate outer-host test Pod `default/sysrunc-outer-ubuntu-bootstrap-218`
+used `runtimeClassName: sysrunc`, explicit `hostUsers:false`,
+`sysrunc.io/fs:true`, the Ubuntu 26.04 systemd image
+`registry.cdn.w7.cc/oowy/systemd:ubuntu-26.04` (digest
+`sha256:b8e27e5f4c54d72f3ea59a3de65c2c923dcb24a03240f98f370d8b12b0b4d7cc`),
+and dedicated PVC `sysrunc-outer-ubuntu-bootstrap-rootfs-218`. Its bootstrap
+generates SSH host keys and masks `netplan-configure.service`, which cannot
+configure a CNI Pod. The first instance was 2/2 Ready but systemd was
+`degraded`: journald failed because the `/dev/kmsg` shim was `/dev/null`
+without `ReadKMsg=no`, and debugfs, tracefs, and configfs mounts failed
+because PID 1 still had `CAP_SYS_RAWIO` in its user namespace. That instance
+had UID `2d5bb42a-711a-4b58-82bf-38da8060e304` and wrote
+`/root/sysrunc-outer-systemd-marker` to the rootfs layer.
+
+The host Helm release `default/w7panel-sysrunc` was upgraded from revision
+39 to 40 using the locally imported, unpublished
+`ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:218-20261215-ckm-proc-fix`
+image (image ID `sha256:015928753e2237af9f088265cbbef179ecfe17273d5878ac1a319fa4fa5fc118`).
+The installed OCI adapter was SHA256
+`93e2e24f27cdaf4940da2275c82be92e7f606cbb85bda20c94a3de4606af02e155f`
+and prep binary SHA256
+`0c425c5eb939f1840888685d543ab22d916bdc641755e25369004562fbf3df8e`.
+The loaded host containerd config selected `/usr/bin/sysrunc-oci-runtime`
+for `sysrunc`; its `.runtime` file selected the unchanged K3s runc 1.4.2.
+The installer completed and node `server1` returned Ready with label
+`sysrunc-runtime=running`.
+
+The recreated named Pod had new UID
+`15bac327-5484-498a-9e5c-091e7355c60f`; CRI reported a current
+`SANDBOX_READY` sandbox using handler `sysrunc`. It became 2/2 Ready with
+zero restarts. PID 1 was systemd, `systemctl is-system-running` returned
+`running`, `systemctl --failed` listed zero units, and journald, SSH,
+`basic.target`, and `multi-user.target` were active. The journald drop-in
+contained `ReadKMsg=no`; the three kernel mount units had
+`ConditionResult=no`. The container had writable cgroup2 `init.scope`, a
+real `sysruncfs` mount at `/proc/cpuinfo`, readable virtual `/proc/cpuinfo`
+and `/proc/meminfo`, and the original rootfs marker. DNS resolved
+`ccr.ccs.tencentyun.com`; an in-Pod TLS request to its `/v2/` endpoint
+returned HTTP 401, the expected unauthenticated registry response. The
+updated `check-systemd.sh` passed its 30-second UID, restart-count, and
+`startedAt` stability check. This passes the requested outer
+`hostUsers:false` Ubuntu workload and PVC recreation; other hostUsers modes
+were not revalidated in this run.

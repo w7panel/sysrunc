@@ -16,6 +16,7 @@ metadata:
   name: sysrunc-systemd-ubuntu-26
   namespace: default
   annotations:
+    sysrunc.io/fs: "true"
     sysrunc.io/rootfs-rw-layer: '[{"name":"ubuntu","volumeName":"rootfs","path":"systemd-ubuntu-26/rootfs","persistentSpecialMounts":true}]'
 spec:
   runtimeClassName: sysrunc
@@ -23,9 +24,16 @@ spec:
   restartPolicy: Always
   containers:
     - name: ubuntu
-      image: oowy/systemd:ubuntu-26.04
+      image: registry.cdn.w7.cc/oowy/systemd:ubuntu-26.04
       imagePullPolicy: IfNotPresent
-      command: ["/sbin/init"]
+      command:
+        - /bin/sh
+        - -ec
+        - |
+          mkdir -p /etc/systemd/system
+          ln -sfn /dev/null /etc/systemd/system/netplan-configure.service
+          ssh-keygen -A
+          exec /sbin/init
       tty: true
   volumes:
     - name: rootfs

@@ -25,6 +25,8 @@ spec = data["spec"]
 if spec.get("runtimeClassName") != "sysrunc" or spec.get("hostUsers") is not False:
     sys.exit("FAIL: systemd Pod must use sysrunc with hostUsers=false")
 annotation = data["metadata"].get("annotations", {}).get("sysrunc.io/rootfs-rw-layer", "")
+if data["metadata"].get("annotations", {}).get("sysrunc.io/fs") != "true":
+    sys.exit("FAIL: systemd Pod must enable Sysrunc FS")
 try:
     layers = json.loads(annotation)
 except ValueError:
@@ -38,7 +40,13 @@ if not volumes.get(layer.get("volumeName"), {}).get("persistentVolumeClaim", {})
     sys.exit("FAIL: systemd rootfs layer must use a PVC")
 containers = {item["name"]: item for item in spec["containers"]}
 app = containers.get(container, {})
-if app.get("image") != "oowy/systemd:ubuntu-26.04" or app.get("command") != ["/sbin/init"]:
+command = app.get("command", [])
+bootstrap = (len(command) == 3 and command[:2] == ["/bin/sh", "-ec"]
+             and all(line in command[2] for line in (
+                 "ln -sfn /dev/null /etc/systemd/system/netplan-configure.service",
+                 "ssh-keygen -A", "exec /sbin/init")))
+if app.get("image") not in ("oowy/systemd:ubuntu-26.04",
+                            "registry.cdn.w7.cc/oowy/systemd:ubuntu-26.04") or not (command == ["/sbin/init"] or bootstrap):
     sys.exit("FAIL: unexpected systemd test image or command")
 statuses = {item["name"]: item for item in data.get("status", {}).get("containerStatuses", [])}
 status = statuses.get(container, {})
@@ -60,6 +68,15 @@ k exec "$pod" -c "$container" -- sh -ec '
   test -w /sys/fs/cgroup/init.scope/cgroup.procs
   test "$(systemctl is-active basic.target)" = active
   test "$(systemctl is-active multi-user.target)" = active
+  test "$(systemctl is-active systemd-journald)" = active
+  test "$(systemctl is-active ssh)" = active
+  test "$(systemctl is-system-running)" = running
+  test -z "$(systemctl --failed --no-legend --plain)"
+  for unit in sys-kernel-config.mount sys-kernel-debug.mount sys-kernel-tracing.mount; do
+    test "$(systemctl show --value -p ConditionResult "$unit")" = no
+  done
+  grep -q sysruncfs /proc/self/mountinfo
+  test -r /proc/cpuinfo
 '
 sleep "$stability_seconds"
 after=$(inspect)

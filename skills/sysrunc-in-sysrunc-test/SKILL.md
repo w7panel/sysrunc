@@ -101,7 +101,9 @@ markers, and HTTP. Keep both PVCs.
 
 Apply [the dedicated fixture](fixtures/systemd-ubuntu-26.yaml) to L0 after
 choosing the intended namespace and storage class. Its Pod uses
-`oowy/systemd:ubuntu-26.04`, `/sbin/init`, and a dedicated rootfs PVC. The
+`registry.cdn.w7.cc/oowy/systemd:ubuntu-26.04`, generates SSH host keys,
+masks the CNI-inapplicable `netplan-configure.service`, then execs `/sbin/init`
+with Sysrunc FS and a dedicated rootfs PVC. The
 first app start may retry while the rootfs sidecar is being created; wait for
 the Pod to become Ready. Do not reuse a business PVC or a rootfs path already
 mounted by another Pod.
@@ -113,7 +115,8 @@ L0_KUBECONFIG=/path/to/host.config \
 ```
 
 The checker requires systemd as PID 1, a writable cgroup2 `init.scope`, active
-`basic.target` and `multi-user.target`, Pod Ready, and no app-container restart
+`basic.target`, `multi-user.target`, journald, and SSH, a `running` systemd
+state, zero failed units, a real Sysrunc FS mount, Pod Ready, and no app-container restart
 or Pod replacement during the 30-second stability window. Set
 `SYSTEMD_NAMESPACE`, `SYSTEMD_POD`, and `SYSTEMD_CONTAINER` when checking a
 different named test Pod. Preserve its PVC and rootfs path for review.
