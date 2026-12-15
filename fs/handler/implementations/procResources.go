@@ -939,14 +939,17 @@ func readProcStatForOwner(req *domain.HandlerRequest, ctime time.Time, owner str
 		writeProcStatCPULine(&out, fmt.Sprintf("cpu%d", i), cpu)
 	}
 
-	writeProcStatNonCPULines(&out, lines)
+	writeProcStatNonCPULines(&out, lines, ctime)
 	return out.Bytes(), nil
 }
 
-func writeProcStatNonCPULines(out *bytes.Buffer, lines []string) {
+func writeProcStatNonCPULines(out *bytes.Buffer, lines []string, ctime time.Time) {
 	for _, line := range lines {
 		if strings.HasPrefix(line, "cpu") {
 			continue
+		}
+		if strings.HasPrefix(line, "btime ") && !ctime.IsZero() {
+			line = fmt.Sprintf("btime %d", ctime.Unix())
 		}
 		out.WriteString(line)
 		out.WriteByte('\n')

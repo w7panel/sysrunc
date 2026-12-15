@@ -1536,3 +1536,24 @@ the two crun probes had two scoped device rows each. All four again read two
 processors and 3 GiB, as did the pre-existing Rocky business Pod. Immediately
 after the FS restart, three probes briefly returned disconnected FUSE reads
 while mount recovery ran; a subsequent read succeeded without Pod restarts.
+
+### 218 virtual `/proc/stat` boot time (2026-12-15)
+
+The resource probes' `/proc/stat` CPU lines and `/proc/uptime` were scoped to
+the container, but `btime` still came from the host. Before the fix, Ubuntu
+and Rocky reported host boot time `1797011076` while their virtual uptime was
+about 63,956 seconds. `/proc/stat` now renders `btime` from the container
+creation time when that time is available, leaving the host value only as a
+fallback. The `fs/` `go test ./...` suite passed, including both boot-time
+paths.
+
+Static `sysrunc-fs` SHA-256
+`52bf4d76dc8f968e1d2b2d3c5f856a541726b61aa933c5335c1b0150fb42f388`
+was staged on 218; the prior binary is retained at
+`/usr/bin/sysrunc-fs.backup-20261215-btime`. After service restart and mount
+recovery, Ubuntu 22.04 and Rocky Linux 10 under default runc and
+`sysrunc-crun` each showed `date +%s - btime` within one second of
+`/proc/uptime`, two CPUs, and `MemTotal: 3145728 kB`. The four Pods remained
+Ready with zero restarts, the FS service was active, and its error journal
+had no entries from `04:46:00Z` through the check at `04:48:25Z`.
+`nproc` still reflects the host CPU affinity and needs a separate decision.
