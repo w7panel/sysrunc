@@ -27,6 +27,14 @@ Use a disposable system container with its **own** `dockerd` and writable data r
 
 Run a known local or pullable image with `docker run --rm` and verify its output and exit status. Exercise a second container with a bind or named volume only when storage is in scope. For persistence, write a unique marker under the workload's Docker data volume, recreate the outer Pod with the same PVC, and confirm the daemon and marker survive; use a new Pod UID as evidence. Report image pull failure separately from nested runtime failure.
 
+After a Pod recreation, Kubernetes Ready can precede `docker.service` startup.
+Check `systemctl is-enabled docker` and `systemctl is-active docker` separately
+before testing a pull. If the service is disabled in a dedicated test rootfs,
+start it explicitly; enable it only when testing automatic startup across a
+second recreation. A child restored from Docker's persistent data root can
+be stopped after its outer Pod is replaced: restart the named test child and
+wait for its HTTP endpoint before checking the published port.
+
 From a shell **inside the workload**, a minimal check is:
 
 ```sh

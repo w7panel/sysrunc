@@ -2430,3 +2430,29 @@ virtual `/proc/cpuinfo` has two processors. CPU affinity is a separate
 kernel syscall and per-process procfs view; the current FUSE resource
 renderers do not virtualize it. The scoped CPU quota and memory assertions
 above remain valid, but these affinity-facing interfaces remain an open gap.
+
+### 218 Rocky Docker cold-start and seccomp recheck (2026-12-15)
+
+The first Rocky Docker pull failure was confirmed in its own journal at
+`11:00:58Z`: the daemon's DNS UDP `connect` to `10.43.0.10:53` returned
+`EPERM` about 15 seconds after `docker.service` started. A later pull in the
+same Pod succeeded. The named disposable Pod was recreated twice with the
+same rootfs PVC to test startup timing. On the first recreation, Kubernetes
+marked it Ready while `docker.service` remained disabled and inactive;
+starting the service explicitly followed by an immediate CCR Nginx pull
+succeeded. After enabling `docker.service` in this dedicated test rootfs and
+recreating the Pod again, systemd started Docker automatically and the
+immediate CCR pull succeeded. The named Nginx child from the persistent
+Docker data root was stopped by Pod replacement; restarting it returned
+published-port HTTP 200 after its short startup delay. The app still had 14
+`sysruncfs` mounts and seccomp mode 2. The DNS `EPERM` was not reproduced in
+these two cold-start trials, so its cause remains unconfirmed.
+
+The recreated Rocky Pod's `sysrunc.io/seccomp-profile: "true"` annotation
+was also checked against the correct application container. The injected
+`sysrunc-rootfs` sidecar is first and intentionally has no profile; the
+`oowy-rockylinux` container has
+`securityContext.seccompProfile: {type: Localhost, localhostProfile:
+sysrunc-fs.json}`. A server-side CREATE dry run of the same manifest with
+a different name produced the same container-specific result. Reading only
+`.spec.containers[0]` would incorrectly report a missing profile.
