@@ -62,7 +62,8 @@ print("{} {} {}".format(data["metadata"]["uid"], status["restartCount"],
 
 k wait "pod/$pod" --for=condition=Ready --timeout=180s >/dev/null
 before=$(inspect)
-k exec "$pod" -c "$container" -- sh -ec '
+check_systemd() {
+  k exec "$pod" -c "$container" -- sh -ec '
   test "$(cat /proc/1/comm)" = systemd
   test "$(stat -f -c %T /sys/fs/cgroup)" = cgroup2fs
   test -w /sys/fs/cgroup/init.scope/cgroup.procs
@@ -78,6 +79,22 @@ k exec "$pod" -c "$container" -- sh -ec '
   grep -q sysruncfs /proc/self/mountinfo
   test -r /proc/cpuinfo
 '
+}
+
+# Kubernetes can mark a Pod Ready before PID 1 reaches multi-user.target.
+# Give the named systemd workload time to finish booting, but keep the UID,
+# container start time, and restart count from the first Ready observation.
+for attempt in {1..60}; do
+  if check_output=$(check_systemd 2>&1); then
+    break
+  fi
+  if (( attempt == 60 )); then
+    printf 'FAIL: systemd checks did not pass within 120s: %s\n' "$check_output" >&2
+    k exec "$pod" -c "$container" -- systemctl --failed --no-legend --plain >&2 || true
+    exit 1
+  fi
+  sleep 2
+done
 sleep "$stability_seconds"
 after=$(inspect)
 if [[ "$after" != "$before" ]]; then

@@ -2402,3 +2402,31 @@ revision 43, Rocky and Ubuntu Docker services remained active with the
 port `18082`, and the Ubuntu child bridge address returned HTTP 200; CCR
 `/v2/` returned the expected unauthenticated 401. These are outer 218
 workload results. CKM inner K3s was outside this recheck.
+
+### 218 post-install systemd acceptance retry (2026-12-15)
+
+The Ubuntu 26.04 Pod reached Kubernetes Ready before systemd had finished
+starting its targets, causing one immediate run of `check-systemd.sh` to
+exit 1. The checker now waits up to 120 seconds for its systemd assertions,
+while retaining the UID, app start time, and restart count observed at first
+Ready for the final stability comparison. It still fails if the assertions
+never pass. `bash -n` and `git diff --check` passed.
+
+The dedicated Ubuntu 26.04 Pod was recreated again using its existing PVC.
+The revised checker passed on new UID
+`bde18945-d03e-49a5-8512-2219f7abf924`, with zero restarts over 30
+seconds. A marker written to `/root/sysrunc-validation-marker` before
+recreation retained its value `validation-218-20261215` afterward.
+Over a separate 10-second sample, PID 1 in this Pod gained no reported CPU
+time and its app cgroup used about 17 ms. The existing Ubuntu 22.04
+`hostUsers:false` FS probe also had zero PID 1 and `systemd-resolved` CPU
+time growth over 10 seconds, with about 11 ms of app-cgroup CPU. The fresh
+systemd CPU-100% symptom was not reproduced in these samples. This does
+not resolve the old open-FUSE-descriptor issue in the original business Pod.
+
+Both bounded Rocky 10 and Ubuntu 22.04 probes still return `nproc=72` and
+`Cpus_allowed_list: 0-71` while their cgroup CPU quota is two cores and
+virtual `/proc/cpuinfo` has two processors. CPU affinity is a separate
+kernel syscall and per-process procfs view; the current FUSE resource
+renderers do not virtualize it. The scoped CPU quota and memory assertions
+above remain valid, but these affinity-facing interfaces remain an open gap.
