@@ -1928,3 +1928,28 @@ reported `HostConfig.Runtime=runc` and `State.Running=true`. Its bridge
 address was `172.17.0.3`, and both `172.17.0.3:80` and published
 `127.0.0.1:18082` returned HTTP 200. The two new test children remain for
 inspection.
+
+### 218 CKM Ubuntu systemd degraded diagnosis (2026-12-15)
+
+The dedicated CKM `k3k-console-164315/ckm-sysrunc-fresh-1125` ran an
+Ubuntu 26.04 systemd Pod with Sysrunc FS and a dedicated writable rootfs PVC.
+The original OCI adapter mapped `/dev/kmsg` to `/dev/null` so nested kubelet
+could open it. `systemd-journald` tried to add that device to epoll and failed
+with `EPERM`. A local test image now bind-mounts a read-only journald drop-in
+at `/etc/systemd/journald.conf.d/90-sysrunc-kmsg.conf` containing
+`ReadKMsg=no`; the fresh Pod `sysrunc-ckm-ubuntu-rawio-218` has an active
+journald and remains 2/2 Ready. The image was locally imported into the CKM,
+not published to CCR. Its installed `sysrunc-oci-prep` SHA256 is
+`820bc37800eb4d62d4579c6f2886bfa37968e803a0318e5ddd1fc015400af018`.
+
+The adapter also now removes `CAP_SYS_RAWIO` when the process is in a user
+namespace, including one inherited from the outer CKM. The fresh Pod's
+debugfs, tracefs, and configfs mount units were skipped by systemd because
+their `ConditionCapability=CAP_SYS_RAWIO` was unmet. They are no longer
+failed units. `systemctl is-system-running` still reports `degraded` because
+three image services fail: `netplan-configure.service` cannot send a udev
+reload request (`No such file or directory`), and `ssh.service` has no host
+keys (`sshd: no hostkeys available`), causing `ssh.socket` to hit its service
+start limit. These failures are separate from journald and the three kernel
+filesystem mounts. The Pod initially reported the expected sidecar OCI spec
+error, retried, and became Ready.

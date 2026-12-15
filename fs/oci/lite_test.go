@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -148,7 +149,9 @@ func TestNestedUserNamespaceReceivesK3sCapabilities(t *testing.T) {
 		Process: &specs.Process{User: specs.User{UID: 0}},
 		Linux:   &specs.Linux{Namespaces: []specs.LinuxNamespace{{Type: specs.UserNamespace}}},
 	}
-	applyNestedSystemSecurity(spec, []string{"CAP_CHOWN"})
+	if err := applyNestedSystemSecurity(spec, []string{"CAP_CHOWN"}); err != nil {
+		t.Fatal(err)
+	}
 	for _, required := range []string{"CAP_SYS_ADMIN", "CAP_NET_ADMIN", "CAP_SYS_RESOURCE"} {
 		found := false
 		for _, got := range spec.Process.Capabilities.Effective {
@@ -158,6 +161,31 @@ func TestNestedUserNamespaceReceivesK3sCapabilities(t *testing.T) {
 		}
 		if !found {
 			t.Fatalf("nested K3s lacks %s", required)
+		}
+	}
+}
+
+func TestNestedSystemCapsOmitRawIO(t *testing.T) {
+	input := []string{"CAP_SYS_ADMIN", "CAP_SYS_RAWIO", "CAP_NET_ADMIN"}
+	if got := nestedSystemCaps(input, true); !reflect.DeepEqual(got, []string{"CAP_SYS_ADMIN", "CAP_NET_ADMIN"}) {
+		t.Fatalf("nested capabilities = %v", got)
+	}
+	if got := nestedSystemCaps(input, false); !reflect.DeepEqual(got, input) {
+		t.Fatalf("host capabilities = %v", got)
+	}
+	if !reflect.DeepEqual(input, []string{"CAP_SYS_ADMIN", "CAP_SYS_RAWIO", "CAP_NET_ADMIN"}) {
+		t.Fatalf("mutated source capabilities: %v", input)
+	}
+	for _, tc := range []struct {
+		mapping string
+		nested  bool
+	}{
+		{"0 0 4294967295\n", false},
+		{"0 937099264 65536\n", true},
+		{"0 100000 65536\n1 200000 65536\n", true},
+	} {
+		if got := uidMapIsNested(tc.mapping); got != tc.nested {
+			t.Fatalf("mapping %q nested = %v", tc.mapping, got)
 		}
 	}
 }

@@ -109,7 +109,7 @@ func prepareWithFuseAndMountMode(bundle, hook, fuseSource string, poststartMount
 		}
 	}
 	if systemdCgroup {
-		if err := oci.PrepareSystemdSecurity(&spec); err != nil {
+		if err := oci.PrepareSystemdSecurity(&spec, bundle); err != nil {
 			return err
 		}
 	}

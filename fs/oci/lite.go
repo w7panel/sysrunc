@@ -72,8 +72,7 @@ func prepareNestedSystemSpec(spec *specs.Spec) error {
 	if err != nil {
 		return err
 	}
-	applyNestedSystemSecurity(spec, runtimeCaps)
-	return nil
+	return applyNestedSystemSecurity(spec, runtimeCaps)
 }
 
 func nestedRuntimeCaps() ([]string, error) {
@@ -88,9 +87,11 @@ func nestedRuntimeCaps() ([]string, error) {
 	return runtimeCaps, nil
 }
 
-func applyNestedSystemSecurity(spec *specs.Spec, runtimeCaps []string) {
+func applyNestedSystemSecurity(spec *specs.Spec, runtimeCaps []string) error {
+	userNamespace := false
 	for _, ns := range spec.Linux.Namespaces {
 		if ns.Type == specs.UserNamespace {
+			userNamespace = true
 			// These capabilities are valid inside the Pod user namespace even
 			// when the host-side prep process does not hold them. Nested K3s
 			// needs them for sysfs mounts, CNI and resource management.
@@ -109,7 +110,14 @@ func applyNestedSystemSecurity(spec *specs.Spec, runtimeCaps []string) {
 			break
 		}
 	}
-	applyNestedSystemProcessSecurity(spec.Process, runtimeCaps)
+	if !userNamespace {
+		mapping, err := os.ReadFile("/proc/self/uid_map")
+		if err != nil {
+			return fmt.Errorf("read current user namespace mapping: %w", err)
+		}
+		userNamespace = uidMapIsNested(string(mapping))
+	}
+	applyNestedSystemProcessSecurity(spec.Process, nestedSystemCaps(runtimeCaps, userNamespace))
 	// The nested containerd must be able to lower oom_score_adj for its Pods.
 	// A process in the CKM user namespace cannot lower the kubelet's Burstable
 	// score (typically 999), so establish a low inherited score before runc
@@ -120,6 +128,27 @@ func applyNestedSystemSecurity(spec *specs.Spec, runtimeCaps []string) {
 	}
 	spec.Linux.MaskedPaths = removeNestedPaths(spec.Linux.MaskedPaths, "/proc", "/proc/sys", "/proc/kcore", "/proc/kallsyms", "/proc/kmsg")
 	spec.Linux.ReadonlyPaths = removeNestedPaths(spec.Linux.ReadonlyPaths, "/proc", "/proc/sys")
+	return nil
+}
+
+func uidMapIsNested(mapping string) bool {
+	fields := strings.Fields(mapping)
+	return len(fields) != 3 || fields[0] != "0" || fields[1] != "0" || fields[2] != "4294967295"
+}
+
+func nestedSystemCaps(runtimeCaps []string, userNamespace bool) []string {
+	if !userNamespace {
+		return runtimeCaps
+	}
+	// These filesystems cannot be mounted from a user namespace. systemd
+	// guards their mount units with CAP_SYS_RAWIO, so let it skip them.
+	result := make([]string, 0, len(runtimeCaps))
+	for _, cap := range runtimeCaps {
+		if cap != "CAP_SYS_RAWIO" {
+			result = append(result, cap)
+		}
+	}
+	return result
 }
 
 func applyNestedSystemProcessSecurity(process *specs.Process, runtimeCaps []string) {
@@ -458,8 +487,11 @@ func SystemdCgroupPrepared(spec *specs.Spec) bool {
 // PrepareSystemdSecurity supplies the OCI process settings used by the
 // bundled system-container runtime. Mounting cgroup2 alone is insufficient:
 // PID 1 also needs the container's capabilities and a kmsg device shim.
-func PrepareSystemdSecurity(spec *specs.Spec) error {
+func PrepareSystemdSecurity(spec *specs.Spec, bundle string) error {
 	ensureKmsgShim(spec)
+	if err := prepareJournaldKmsgConfig(spec, bundle); err != nil {
+		return err
+	}
 	return prepareNestedSystemSpec(spec)
 }
 

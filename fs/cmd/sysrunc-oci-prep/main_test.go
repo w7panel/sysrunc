@@ -114,14 +114,18 @@ func TestPrepareDefaultRuncSystemdVolume(t *testing.T) {
 	if spec.Mounts[0].Type != "cgroup" || spec.Annotations["sysrunc.io/systemd-cgroup-prepared"] != "true" || spec.Hooks == nil || len(spec.Hooks.Prestart) != 1 || len(spec.Hooks.Poststart) != 0 || spec.Process.Capabilities == nil {
 		t.Fatalf("prepared default-runc systemd spec = %+v", spec)
 	}
-	var kmsg bool
+	var kmsg, journald bool
 	for _, mount := range spec.Mounts {
 		if mount.Destination == "/dev/kmsg" && mount.Source == "/dev/null" {
 			kmsg = true
 		}
+		if mount.Destination == "/etc/systemd/journald.conf.d/90-sysrunc-kmsg.conf" && mount.Source == filepath.Join(bundle, "sysrunc-journald.conf.d", "90-sysrunc-kmsg.conf") && strings.Contains(strings.Join(mount.Options, ","), "ro") {
+			journald = true
+		}
 	}
-	if !kmsg {
-		t.Fatal("systemd kmsg shim missing")
+	config, err := os.ReadFile(filepath.Join(bundle, "sysrunc-journald.conf.d", "90-sysrunc-kmsg.conf"))
+	if !kmsg || !journald || err != nil || string(config) != "[Journal]\nReadKMsg=no\n" {
+		t.Fatalf("systemd kmsg shim/config missing: shim=%v configMount=%v config=%q err=%v", kmsg, journald, config, err)
 	}
 }
 
