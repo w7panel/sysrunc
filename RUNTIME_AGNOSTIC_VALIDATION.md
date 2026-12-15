@@ -2171,3 +2171,33 @@ zero failed units; `basic.target` and `multi-user.target` were active. The
 fresh probes remain available for inspection. This is a local 218 node test
 of the current installer image, not a published artifact or multi-node
 rollout.
+
+### 218 private-network sysctl writes with `hostUsers:false` (2026-12-15)
+
+The fresh FS-enabled Rocky systemd probe read
+`net.core.somaxconn=32768`, `net.ipv4.ip_unprivileged_port_start=0`, and
+`net.ipv4.ping_group_range=65534 65534`, but a same-value write to
+`somaxconn` was denied at open. Its AppArmor profile was
+`cri-containerd.apparmor.d//&unconfined (enforce)`. The host profile file
+`/etc/apparmor.d/cri-containerd.apparmor.d` explicitly denies writes to
+`/proc/sys/[^k]**`, including `/proc/sys/net/*`. The denial therefore did
+not exercise the FS write handler.
+
+A disposable Pod from
+`skills/sysrunc-runtime-validation/fixtures/private-net-userns-sysctl-218.yaml`
+used the default handler, `hostUsers:false`, FS and seccomp annotations, and
+AppArmor `Unconfined`. Its UID was
+`c5cbfc08-3bd9-4d1e-9028-fe159b38d13a`; the matching current CRI sandbox
+was `SANDBOX_READY` with an empty `runtimeHandler`. The restricted and
+unconfined probes had the same effective capability mask and `Seccomp: 2`.
+The disposable Pod's nonidentity UID map and network namespace
+`net:[4026549056]` differed from the host network namespace
+`net:[4026531833]`, and `/proc/sys` was mounted by `sysruncfs`.
+Reading, writing the same value, and reading back passed for all three keys:
+`somaxconn=32768`, `ip_unprivileged_port_start=0`, and
+`ping_group_range=65534 65534`. The host values remained respectively
+`32768`, `1024`, and `0 2147483647`. The Pod stayed Ready with zero restarts
+and unchanged `2026-12-15T10:06:40Z` start time after more than 30 seconds.
+`Unconfined` is only a probe setting to isolate the FS write path, not an
+acceptance requirement for business Pods. This confirms same-value writes on
+one 218 node; it does not test changing a virtual value or other sysctl keys.

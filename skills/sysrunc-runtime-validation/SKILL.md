@@ -41,4 +41,15 @@ namespace must be able to write and read back the value. Recheck the host
 value afterward. Do not test by raising a live host sysctl. See the 218
 hostNetwork write guard section in `RUNTIME_AGNOSTIC_VALIDATION.md`.
 
+For the outer `hostUsers:false` private-network sysctl path on 218, use the
+[disposable fixture](fixtures/private-net-userns-sysctl-218.yaml). Verify its
+network namespace differs from the host's and `/proc/sys` is `sysruncfs`.
+With AppArmor `Unconfined`, read each current value, write only that same value,
+then read it back for `net.core.somaxconn`,
+`net.ipv4.ip_unprivileged_port_start`, and `net.ipv4.ping_group_range`.
+Recheck the host values afterward and require the Pod UID, Ready state,
+start time, and restart count to remain stable for 30 seconds. A default
+AppArmor profile can reject the open before FS handles it; record that as an
+AppArmor result, not a virtual-sysctl failure.
+
 Do not infer L1 success from L0, systemd success from Docker, or ordinary container success from an FS enabled workload. Use `RUNTIME_AGNOSTIC_VALIDATION.md` for this branch's recorded evidence and open validation gaps.
