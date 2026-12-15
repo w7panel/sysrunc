@@ -1363,6 +1363,35 @@ the admission Deployment image is a local test tag and can be overwritten by
 a later Helm upgrade. The original four default-runc Oowy test Pods remained
 2/2 Ready with zero restarts after the K3s reload.
 
+### Outer `sysrunc-crun` Docker, `hostUsers` omitted (2026-12-15)
+
+The two remaining dedicated outer crun Oowy probes had no Docker package;
+this was an untested combination, not a post-upgrade Docker failure. Docker
+was installed only inside `default/sysrunc-crun-oowy-ubuntu-no-userns-218`
+(Ubuntu `docker.io` 29.1.3) and
+`default/sysrunc-crun-oowy-rocky-no-userns-218` (Rocky Docker CE 29.10.2).
+Both were configured with an independent `/var/lib/docker-vfs` data root,
+`vfs` storage driver, and the legacy image store. `dockerd --validate`
+passed before starting each systemd `docker.service`.
+
+Their unchanged Pod UIDs were `a0e7a867-59cb-468a-a3b0-fecb0036929a`
+and `fa05cdc3-9c72-4302-9215-c4e473bddf51`. Current host CRI sandboxes
+were `SANDBOX_READY` with handler `sysrunc-crun`; `hostUsers` was omitted.
+Both Pods had 14 `sysruncfs` mounts and `Seccomp: 2`. Docker was active with
+local `dockerd` MainPIDs 3182 and 2377, respectively.
+
+Each daemon pulled
+`ccr.ccs.tencentyun.com/afan-public/nginx:latest` at registry digest
+`sha256:29cf9892ca1103e0b8c97db86f819fac1d9457b176bc77dd4f18ed2da4dd159f`
+and started its own Nginx child on bridge IP `172.17.0.2`, publishing
+`18080:80`. The outer Pod's request to `127.0.0.1:18080` returned HTTP 200
+(Python `urllib` on Ubuntu, `curl` on Rocky). Inside both Nginx children,
+cluster DNS `10.43.0.10` resolved `example.com` and a direct HTTP request
+to that host returned 200. Both outer Pods remained Running with zero
+restarts. The Docker child runtime was `runc`; the **outer** Kubernetes
+sandbox used `sysrunc-crun`. These no-PVC Pod package installations will be
+lost if the Pods are recreated.
+
 ## 218 dedicated CKM inner Ubuntu Docker follow-up (2026-12-14)
 
 The outer dedicated CKM Server Pod
