@@ -50,3 +50,24 @@ func TestCheckpointProcessIdentity(t *testing.T) {
 		t.Fatalf("reused PID accepted: live=%t err=%v", live, err)
 	}
 }
+
+func TestDiscardStaleBrokerCheckpoint(t *testing.T) {
+	stale := &state.RestartState{BootID: "previous-ckm-boot", Containers: []state.RestartContainer{{PID: ^uint32(0), StartTime: 1}}}
+	if discard, err := discardStaleBrokerCheckpoint(stale, "current-ckm-boot", 0); err != nil || !discard {
+		t.Fatalf("dead checkpoint: discard=%t err=%v", discard, err)
+	}
+	if discard, err := discardStaleBrokerCheckpoint(stale, "current-ckm-boot", 1); err == nil || discard {
+		t.Fatalf("retained listener discarded: discard=%t err=%v", discard, err)
+	}
+	if discard, err := discardStaleBrokerCheckpoint(stale, stale.BootID, 0); err != nil || discard {
+		t.Fatalf("same-boot checkpoint discarded: discard=%t err=%v", discard, err)
+	}
+	start, err := state.ProcessStartTime(uint32(os.Getpid()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale.Containers[0] = state.RestartContainer{PID: uint32(os.Getpid()), StartTime: start}
+	if discard, err := discardStaleBrokerCheckpoint(stale, "current-ckm-boot", 0); err == nil || discard {
+		t.Fatalf("live checkpoint discarded: discard=%t err=%v", discard, err)
+	}
+}

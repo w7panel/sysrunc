@@ -60,6 +60,18 @@ func validRestartID(id string) bool {
 // allowUnclean is reserved for a manager crash with an independent listener
 // broker. Callers using systemd's graceful restart keep the clean-only rule.
 func ReadRestart(path string, allowUnclean ...bool) (*RestartState, error) {
+	crashRecovery := len(allowUnclean) > 0 && allowUnclean[0]
+	return readRestart(path, crashRecovery, false)
+}
+
+// ReadRestartForBroker permits a checkpoint from another boot to be parsed.
+// The caller must reject it or prove that no old process and no retained
+// listener remain before discarding it.
+func ReadRestartForBroker(path string) (*RestartState, error) {
+	return readRestart(path, true, true)
+}
+
+func readRestart(path string, crashRecovery, allowStaleBoot bool) (*RestartState, error) {
 	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
 		return nil, nil
@@ -75,8 +87,7 @@ func ReadRestart(path string, allowUnclean ...bool) (*RestartState, error) {
 	if err != nil {
 		return nil, err
 	}
-	crashRecovery := len(allowUnclean) > 0 && allowUnclean[0]
-	if s.Version != 1 || (!s.Clean && !crashRecovery) || (s.BootID != strings.TrimSpace(string(boot)) && len(s.Containers) != 0) {
+	if s.Version != 1 || (!s.Clean && !crashRecovery) || (!allowStaleBoot && s.BootID != strings.TrimSpace(string(boot)) && len(s.Containers) != 0) {
 		return nil, fmt.Errorf("FS checkpoint is not a clean same-boot restart; preserve mounts and recover manually")
 	}
 	seen := make(map[string]bool)

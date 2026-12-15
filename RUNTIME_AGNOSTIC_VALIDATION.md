@@ -1428,6 +1428,43 @@ removed after collecting their UIDs, events, and logs; existing CKM workloads
 and PVCs were not changed. The inner FS checkpoint and mounts were preserved
 for a separate recovery investigation.
 
+### 218 old CKM checkpoint recovery (2026-12-15)
+
+The dedicated CKM above retained `/run/sysrunc/fs-restart.json` across a
+Server recreation. Its boot ID differed from the current K3s boot namespace;
+the two recorded processes had exited. The previous broker recovery path
+rejected the checkpoint during parsing, before its stale-process check could
+run. The fix parses this case only through the FD broker path and discards it
+only when every recorded process is gone and the broker retained no listeners.
+Ordinary restart parsing still rejects a different-boot checkpoint with
+containers. The FUSE root cleanup still rejects nonempty or mounted paths.
+
+The local, unpushed image
+`ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:218-20261215-ckm-stale-checkpoint`
+was imported into the old CKM's inner containerd and selected by its installer
+DaemonSet. Its image ID was
+`sha256:44872c536f2fea3a4bcc1486f70e6330d13e3dea9a7d6c27a7ba5d27aa9ca98f`.
+The installed FS file SHA-256 was
+`bc1a25658b77f9c6431f326b488a6e9019bf9531971af574dae7410324195de9`,
+matching the local build. The current outer Server Pod was
+`k3k-console-164315/k3k-ckm-sysrunc-fresh-1125-server-7b6d8cdf4f-gjdcd`
+and returned to 2/2 Ready; the inner installer was 2/2 Running. FS logged
+`discarding FS checkpoint from a previous K3s boot namespace` and then
+`Listening on /run/sysrunc/sysfs.sock`; the snapshotter socket also existed.
+
+Fresh inner Pod `default/sysrunc-ckm-stale-recovery-fs-218`, UID
+`c11669c5-7b4e-4d51-a495-f30ed7d1e137`, became 1/1 Ready with zero
+restarts. Its current CRI sandbox `f89e7a7117682` was `SANDBOX_READY`, with
+`runtimeHandler: sysrunc`, the installed `sysrunc-oci-runtime` binary, and
+snapshotter `sysrunc`. Inside it, `/proc/cpuinfo` and `/proc/meminfo` were
+readable through `sysruncfs`, and `Seccomp: 2`. A BusyBox HTTP request from
+the CKM Server to `10.52.0.59:80` returned the Nginx page. An existing FS
+Pod also read `/proc/cpuinfo` through `sysruncfs` after the upgrade. This
+closes the stale-checkpoint FS startup regression for the local build. Inner
+Ubuntu systemd and Docker acceptance from the section above was not rerun;
+the locally imported image is not a published artifact. The DaemonSet image
+was changed directly for this test, without a Helm release upgrade.
+
 ## 218 fresh CKM K3s validation (2026-12-14)
 
 To separate the prior CKM's damaged inner FS state from a fresh K3s boot, a

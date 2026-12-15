@@ -76,6 +76,12 @@ func TestRestartCheckpointValidation(t *testing.T) {
 					t.Fatalf("broker-backed crash checkpoint = %+v, %v", recovered, crashErr)
 				}
 			}
+			if test.name == "new boot live" {
+				recovered, brokerErr := ReadRestartForBroker(path)
+				if brokerErr != nil || !reflect.DeepEqual(state, recovered) {
+					t.Fatalf("broker must inspect stale checkpoint before discarding: %+v, %v", recovered, brokerErr)
+				}
+			}
 			if test.valid && !reflect.DeepEqual(state, loaded) {
 				t.Fatalf("checkpoint lost fields: %+v", loaded)
 			}

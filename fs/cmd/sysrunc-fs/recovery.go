@@ -37,11 +37,17 @@ const recoveryMetricsSocket = "/run/sysrunc/recovery-metrics.sock"
 const recoveryMetricsTextfile = "/run/sysrunc-metrics/sysrunc-fs.prom"
 
 func readFSRestart(primary, legacy string, brokerRecovery bool) (*state.RestartState, error) {
-	saved, err := state.ReadRestart(primary, brokerRecovery)
+	read := func(path string) (*state.RestartState, error) {
+		if brokerRecovery {
+			return state.ReadRestartForBroker(path)
+		}
+		return state.ReadRestart(path)
+	}
+	saved, err := read(primary)
 	if err != nil || saved != nil {
 		return saved, err
 	}
-	return state.ReadRestart(legacy, brokerRecovery)
+	return read(legacy)
 }
 
 type recoveryRunner struct {
@@ -144,6 +150,20 @@ func prepareRecovery(css domain.ContainerStateServiceIface, fss *fuse.FuseServer
 	if err != nil {
 		return nil, err
 	}
+	if saved != nil && brokerRecovery {
+		boot, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
+		if err != nil {
+			return nil, err
+		}
+		discard, err := discardStaleBrokerCheckpoint(saved, string(bytes.TrimSpace(boot)), listenerCount)
+		if err != nil {
+			return nil, err
+		}
+		if discard {
+			logrus.Info("discarding FS checkpoint from a previous K3s boot namespace")
+			saved = nil
+		}
+	}
 	if saved != nil && !saved.Clean {
 		live, err := hasLiveCheckpointContainers(saved)
 		if err != nil {
@@ -217,6 +237,20 @@ func prepareRecovery(css domain.ContainerStateServiceIface, fss *fuse.FuseServer
 		return nil, err
 	}
 	return r, nil
+}
+
+func discardStaleBrokerCheckpoint(saved *state.RestartState, bootID string, listenerCount int) (bool, error) {
+	if saved.BootID == bootID {
+		return false, nil
+	}
+	live, err := hasLiveCheckpointContainers(saved)
+	if err != nil {
+		return false, err
+	}
+	if live || listenerCount != 0 {
+		return false, fmt.Errorf("FS checkpoint has a different boot ID with live processes or retained listeners")
+	}
+	return true, nil
 }
 
 func hasLiveCheckpointContainers(saved *state.RestartState) (bool, error) {
