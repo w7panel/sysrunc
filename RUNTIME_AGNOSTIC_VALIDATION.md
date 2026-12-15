@@ -2263,3 +2263,53 @@ fresh probes, but a rollout or FS restart cannot repair already-open FUSE
 descriptors in old processes. The business Pod needs a separately controlled
 service or Pod restart before claiming that the 100% CPU symptom is cleared
 for all workloads on the node.
+
+### 218 bounded parallel FUSE recovery scan (2026-12-15)
+
+The controlled restart above scanned 68 checkpointed containers in
+160.043 seconds. The FS metrics socket reported 158 repair attempts and
+160.901 seconds of cumulative repair time. Inspection found that the
+startup fallback scan visited containers serially and a global recovery
+mutex serialized every repair, although the FUSE worker dispatches work to
+separate per-container tasks. The scan now uses at most four workers,
+repairs each application's primary mount namespace before its service
+namespaces, and serializes repairs of the same container. A read lock permits
+independent container repairs while checkpoint creation and shutdown retain
+exclusive access. Shared pending policy and silent namespace maps have
+their own locks.
+
+`go test -race ./cmd/sysrunc-fs ./recovery ./worker` and `go test ./...` in
+`fs/` passed. The first locally built static candidate, SHA-256
+`b7dab7354e96719f2c2d64202a7c15aa2e690c45a00ea41381b195f92fe9e6e6`,
+was staged only on 218. The previous installed binary was backed up at
+`/usr/bin/sysrunc-fs.backup-20261215-parallel`. After service restart,
+the same 68 candidates completed in 50.341 seconds, with 121 successful
+repairs. The three recorded failures were `target process exited: no such
+process`: worker IPC had converted the wrapped `ESRCH` error to plain text,
+so the manager counted a stale target as a repair failure. The worker now
+transmits that error type explicitly, with a regression test.
+
+The final locally built static binary, SHA-256
+`23000aa7a1ff81f85053f4ba0325fef64385ccfa9d9ead450dc6f6a4aea2e2c1`,
+was staged on 218; the first candidate is backed up at
+`/usr/bin/sysrunc-fs.backup-20261215-parallel-v1`. Its service became
+active at `10:33:48Z`. The fallback scan again had 68 candidates and
+finished in 49.850 seconds, with 155 attempts, 121 successful repairs,
+32 unsupported attempts, two old-FD events, and **zero repair failures**.
+The three dedicated `hostUsers:false` systemd probes and the Rocky business
+Pod retained their UIDs, Ready state, zero app restarts, and readable
+virtual `boot_id`, `/proc/cpuinfo`, and `/proc/meminfo` after the scan.
+Rocky 10 and Ubuntu 22.04 limited probes and the Rocky business Pod still
+read two processors and 3 GiB; the unbounded Ubuntu 26.04 probe read node
+capacity as expected. The Ubuntu 26.04 skill checker also passed its
+30-second stability window with the same Pod UID and rootfs PVC. The
+`systemd-resolved` processes in the fresh Ubuntu 22.04 probe and two older
+dedicated Ubuntu test Pods each gained zero CPU ticks in 10 seconds after
+this restart.
+
+The 160-to-50-second comparison is for one node and the same candidate
+count; per-container mount topology and events can still vary between
+restarts. A Pod can remain Ready while virtual-file reads fail during the
+remaining scan window. This is a manually staged source build, not an
+installer image, published release, or multi-node validation. The original
+Sysbox business Pod's old-descriptor CPU issue remains separate.

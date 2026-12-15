@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -75,6 +76,31 @@ func TestFuseUnsupportedRepairPreservesErrorType(t *testing.T) {
 	}
 	if !response.Unsupported || !errors.Is(repairResponseError(response), recovery.ErrUnsupportedPropagation) {
 		t.Fatalf("unsupported repair type was lost: %+v", response)
+	}
+}
+
+func TestFuseExitedTargetPreservesErrorType(t *testing.T) {
+	var input, output bytes.Buffer
+	for _, command := range []message{
+		{Action: "add", Container: Container{ID: "c", PID: 42}},
+		{Action: "repair", Repair: RepairRequest{ContainerID: "c", PID: 42}},
+	} {
+		if err := json.NewEncoder(&input).Encode(command); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := RunWithRepair(context.Background(), Fuse, &input, &output, nil,
+		func(context.Context, RepairRequest) ([]string, error) {
+			return nil, fmt.Errorf("target process exited: %w", syscall.ESRCH)
+		}); err != nil {
+		t.Fatal(err)
+	}
+	var response repairResponse
+	if err := json.NewDecoder(&output).Decode(&response); err != nil {
+		t.Fatal(err)
+	}
+	if !response.Stale || !errors.Is(repairResponseError(response), syscall.ESRCH) {
+		t.Fatalf("exited target repair type was lost: %+v", response)
 	}
 }
 

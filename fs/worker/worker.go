@@ -69,6 +69,7 @@ type repairResponse struct {
 	Data        []byte   `json:"data,omitempty"`
 	Error       string   `json:"error,omitempty"`
 	Unsupported bool     `json:"unsupported,omitempty"`
+	Stale       bool     `json:"stale,omitempty"`
 }
 
 func repairResponseError(response repairResponse) error {
@@ -77,6 +78,9 @@ func repairResponseError(response repairResponse) error {
 	}
 	if response.Unsupported {
 		return fmt.Errorf("%w: %s", recovery.ErrUnsupportedPropagation, response.Error)
+	}
+	if response.Stale {
+		return fmt.Errorf("%w: %s", syscall.ESRCH, response.Error)
 	}
 	return fmt.Errorf("%s", response.Error)
 }
@@ -123,6 +127,7 @@ func runFuseContainer(ctx context.Context, requests <-chan fuseRequest,
 			if err != nil {
 				response.Error = err.Error()
 				response.Unsupported = errors.Is(err, recovery.ErrUnsupportedPropagation)
+				response.Stale = errors.Is(err, syscall.ESRCH)
 			}
 			select {
 			case request.response <- response:

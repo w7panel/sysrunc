@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"sync"
 	"testing"
 
@@ -42,6 +43,28 @@ func TestRecoveryPrunesExitedNestedNamespaces(t *testing.T) {
 	r.pruneSilentNamespaces("ckm", map[uint64]uint32{})
 	if _, ok := r.silentDone["ckm"]; ok {
 		t.Fatal("empty container namespace set retained")
+	}
+}
+
+func TestRecoveryPrunesNestedNamespacesAcrossContainers(t *testing.T) {
+	r := &recoveryRunner{silentDone: make(map[string]map[uint64]bool)}
+	for i := 0; i < 32; i++ {
+		r.silentDone[fmt.Sprintf("container-%d", i)] = map[uint64]bool{10: true, 20: true}
+	}
+	var wg sync.WaitGroup
+	for i := 0; i < 32; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			r.pruneSilentNamespaces(fmt.Sprintf("container-%d", i), map[uint64]uint32{20: 200})
+		}(i)
+	}
+	wg.Wait()
+	for i := 0; i < 32; i++ {
+		got := r.silentDone[fmt.Sprintf("container-%d", i)]
+		if len(got) != 1 || !got[20] {
+			t.Fatalf("container %d namespaces = %v", i, got)
+		}
 	}
 }
 

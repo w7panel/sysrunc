@@ -61,7 +61,10 @@ type recoveryRunner struct {
 	recordsMu                                       sync.RWMutex
 	records                                         map[uint32][]state.RestartContainer
 	restored                                        []state.RestartContainer
-	repairMu                                        sync.Mutex
+	repairMu                                        sync.RWMutex
+	containerRepair                                 sync.Map
+	pendingMu                                       sync.Mutex
+	silentMu                                        sync.Mutex
 	statsMu                                         sync.Mutex
 	repaired                                        sync.Map
 	silentDone                                      map[string]map[uint64]bool
@@ -322,8 +325,14 @@ func detachCrashedHostMounts(root string, saved *state.RestartState) error {
 }
 
 func (r *recoveryRunner) repair(ctx context.Context, pid uint32, c state.RestartContainer, deviceNums []uint32) repairResult {
-	r.repairMu.Lock()
-	defer r.repairMu.Unlock()
+	// A checkpoint or shutdown must see a stable mount tree, but unrelated
+	// containers can repair their independent mount namespaces concurrently.
+	r.repairMu.RLock()
+	defer r.repairMu.RUnlock()
+	lock, _ := r.containerRepair.LoadOrStore(c.ID, &sync.Mutex{})
+	containerLock := lock.(*sync.Mutex)
+	containerLock.Lock()
+	defer containerLock.Unlock()
 	current := r.css.ContainerLookupById(c.ID)
 	if ctx.Err() != nil || current == nil || current.InitPid() != c.PID {
 		return repairFailed
@@ -401,11 +410,16 @@ func (r *recoveryRunner) repair(ctx context.Context, pid uint32, c state.Restart
 // Keep replaced paths until the policy parser accepts them: a later mount
 // scan cannot rediscover a path whose disconnected mount was already replaced.
 func (r *recoveryRunner) refreshMountPolicy(id string, paths []string, refresh func(string, []string) error) error {
+	r.pendingMu.Lock()
 	pending := append(r.pendingMounts[id], paths...)
+	r.pendingMu.Unlock()
 	if len(pending) == 0 {
 		return nil
 	}
-	if err := refresh(id, pending); err != nil {
+	err := refresh(id, pending)
+	r.pendingMu.Lock()
+	defer r.pendingMu.Unlock()
+	if err != nil {
 		if r.pendingMounts == nil {
 			r.pendingMounts = make(map[string][]string)
 		}
@@ -451,12 +465,16 @@ func (r *recoveryRunner) forgetRecords(dead map[string]bool) {
 		}
 	}
 	r.recordsMu.Unlock()
+	r.silentMu.Lock()
+	defer r.silentMu.Unlock()
 	for id := range dead {
 		delete(r.silentDone, id)
 	}
 }
 
 func (r *recoveryRunner) pruneSilentNamespaces(id string, namespaces map[uint64]uint32) {
+	r.silentMu.Lock()
+	defer r.silentMu.Unlock()
 	for namespace := range r.silentDone[id] {
 		if _, alive := namespaces[namespace]; !alive {
 			delete(r.silentDone[id], namespace)
@@ -507,6 +525,7 @@ func (r *recoveryRunner) run(ctx context.Context) error {
 		active := make(map[faultMount]bool)
 		complete := true
 		candidates := 0
+		var live []state.RestartContainer
 		for _, c := range r.checkpointContainers() {
 			start, err := state.ProcessStartTime(c.PID)
 			if r.css.ContainerLookupById(c.ID) == nil || err != nil || start != c.StartTime {
@@ -514,19 +533,45 @@ func (r *recoveryRunner) run(ctx context.Context) error {
 				continue
 			}
 			candidates++
-			namespaces, err := r.repairSilentNamespaces(ctx, c)
-			if err != nil {
+			live = append(live, c)
+		}
+		type scanResult struct {
+			container  state.RestartContainer
+			namespaces map[uint64]uint32
+			err        error
+		}
+		results := make(chan scanResult, len(live))
+		jobs := make(chan state.RestartContainer)
+		var scanWorkers sync.WaitGroup
+		for i := 0; i < min(4, len(live)); i++ {
+			scanWorkers.Add(1)
+			go func() {
+				defer scanWorkers.Done()
+				for c := range jobs {
+					// Repair the application's namespace first; service mount
+					// namespaces are discovered and repaired afterward.
+					r.repairNested(ctx, c.PID, c, c.Devices)
+					namespaces, err := r.repairSilentNamespaces(ctx, c)
+					results <- scanResult{c, namespaces, err}
+				}
+			}()
+		}
+		for _, c := range live {
+			jobs <- c
+		}
+		close(jobs)
+		scanWorkers.Wait()
+		close(results)
+		for result := range results {
+			if result.err != nil {
 				complete = false
-			} else {
-				for namespace := range namespaces {
-					for _, device := range c.Devices {
-						active[faultMount{namespace, device}] = true
-					}
+				continue
+			}
+			for namespace := range result.namespaces {
+				for _, device := range result.container.Devices {
+					active[faultMount{namespace, device}] = true
 				}
 			}
-			// Only checkpointed, disconnected devices are eligible. Inspect
-			// mount metadata directly rather than block on a FUSE stat.
-			r.repairNested(ctx, c.PID, c, c.Devices)
 		}
 		r.forgetRecords(dead)
 		r.pruneRepaired(active, complete)
@@ -656,10 +701,14 @@ func (r *recoveryRunner) repairSilentNamespaces(ctx context.Context, c state.Res
 	r.pruneSilentNamespaces(c.ID, namespaces)
 	for namespace, pid := range namespaces {
 		if namespace != outer.Ino {
-			if r.silentDone[c.ID][namespace] {
+			r.silentMu.Lock()
+			done := r.silentDone[c.ID][namespace]
+			r.silentMu.Unlock()
+			if done {
 				continue
 			}
 			if r.repairNested(ctx, pid, c, c.Devices) != repairFailed {
+				r.silentMu.Lock()
 				if r.silentDone == nil {
 					r.silentDone = make(map[string]map[uint64]bool)
 				}
@@ -667,6 +716,7 @@ func (r *recoveryRunner) repairSilentNamespaces(ctx context.Context, c state.Res
 					r.silentDone[c.ID] = make(map[uint64]bool)
 				}
 				r.silentDone[c.ID][namespace] = true
+				r.silentMu.Unlock()
 			}
 		}
 	}
