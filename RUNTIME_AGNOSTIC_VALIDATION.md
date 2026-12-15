@@ -1557,3 +1557,26 @@ recovery, Ubuntu 22.04 and Rocky Linux 10 under default runc and
 Ready with zero restarts, the FS service was active, and its error journal
 had no entries from `04:46:00Z` through the check at `04:48:25Z`.
 `nproc` still reflects the host CPU affinity and needs a separate decision.
+
+### 218 dynamic CPU and memory accounting (2026-12-15)
+
+The default-runc Ubuntu and `sysrunc-crun` Rocky resource probes were each
+given a two-second `yes` CPU load. Ubuntu's cgroup `cpu.stat` usage rose by
+2,008,292 µs and its virtual `/proc/stat` busy time rose by 201 ticks; Rocky
+rose by 2,022,693 µs and 202 ticks. With 100 ticks per CPU second, both
+virtual CPU views tracked the cgroup usage closely.
+
+A temporary 16 MiB `/dev/shm` file raised Ubuntu `memory.current` from
+31,674,368 to 50,339,840 bytes while `/proc/meminfo` MemFree fell from
+3,113,656 to 3,096,780 kB. Rocky rose from 46,952,448 to 64,364,544 bytes
+while MemFree fell from 3,099,180 to 3,081,944 kB. After removing the file,
+both readings moved back toward their baseline. The temporary files and CPU
+load processes were cleaned up.
+
+The same probes still exposed host values for `/proc/stat` `processes` and
+`procs_running`: Ubuntu showed about 399.7 million cumulative processes and
+17 runnable tasks while its scoped `/proc/loadavg` showed `0/1`. The former
+requires cumulative namespace fork accounting; the existing current-task
+sampler cannot supply that value accurately. These non-CPU `/proc/stat`
+fields remain an explicit virtualization gap rather than being replaced with
+current task counts under a cumulative field name.
