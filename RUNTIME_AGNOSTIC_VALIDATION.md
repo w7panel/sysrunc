@@ -2476,3 +2476,29 @@ FUSE descriptor. The replacement mount cannot reconnect an already-open
 descriptor, so the result does not establish that a future FS restart will
 leave old processes healthy. The TAPD CPU story received a follow-up reply
 with this distinction (comment `1162789787001014440`).
+
+### 218 host real-FUSE OCI regression (2026-12-15)
+
+The source integration test now exercises PTY input and a 40×100 terminal
+resize, in addition to checking that the foreground OCI process receives a
+TTY. A real-FUSE case sets OCI `linux.sysctl["net.core.somaxconn"] = "2048"`
+and reads the same value through the virtual `/proc/sys` mount. The test
+exposed a stale FS cache value of 4096 even though the kernel network
+namespace had 2048. `ContainerMount` now copies successful OCI sysctl
+values into the container cache and, for supported virtual keys, the proc
+worker. This source change has not been installed as a 218 Helm release.
+
+Local `go test ./...` passed. On 218, the updated source was staged under
+`/tmp/sysrunc-oci-tty-20261215` and run from a host systemd unit in a private
+mount and PID namespace. `go test -race -timeout 5m -v ./seccomp -run
+'^TestOCIRealFuseIntegration$' -count=1` passed in 41.65 seconds. Both the
+unchanged K3s runc 1.4.2 and crun 1.30.1 passed their standard and nested
+system create, detached, foreground, signal, FD, TTY, and sysctl cases, plus
+rootfs-only and FS with rootfs. The containerd shim and isolated CRI cases
+also passed with both runtimes. The host unit
+`sysrunc-oci-full-218d.service` exited successfully.
+
+The installer-container chroot entrance had previously caused OCI `exec` to
+return `ENOENT` even for a plain runc container without FS. The host systemd
+entrance passed the same `exec` assertion; the chroot result was a test
+entrance artifact, not an FS regression.

@@ -19,11 +19,14 @@ package ipc
 import (
 	"context"
 	"fmt"
-	"github.com/sirupsen/logrus"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/sirupsen/logrus"
+
 	"github.com/w7panel/sysrunc/fs/domain"
+	"github.com/w7panel/sysrunc/fs/handler/implementations"
 	"github.com/w7panel/sysrunc/fs/recovery"
 	"github.com/w7panel/sysrunc/fs/worker"
 	grpc "github.com/w7panel/sysrunc/ipc/sysruncFsGrpc"
@@ -188,7 +191,28 @@ func ContainerMount(ctx interface{}, data *grpc.ContainerData) error {
 	}
 	mountCtx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	return recovery.MountContainerResources(mountCtx, ips.fuseMp, data.Id, int(data.InitPid), data.RootReadonly, data.Sysctl, data.SpecialMounts, data.FuseEnabled)
+	if err := recovery.MountContainerResources(mountCtx, ips.fuseMp, data.Id, int(data.InitPid), data.RootReadonly, data.Sysctl, data.SpecialMounts, data.FuseEnabled); err != nil {
+		return err
+	}
+	if cntr == nil {
+		return nil
+	}
+	for key, value := range data.Sysctl {
+		path := "/proc/sys/" + strings.ReplaceAll(key, ".", "/")
+		cached := []byte(strings.TrimSpace(value) + "\n")
+		cntr.Lock()
+		err := cntr.SetData(path, 0, cached)
+		cntr.Unlock()
+		if err != nil {
+			return fmt.Errorf("cache OCI sysctl %q: %w", key, err)
+		}
+		if ips.workers != nil && implementations.WorkerVirtualSysctl(path) {
+			if err := ips.workers.SetVirtualSysctl(mountCtx, data.Id, path, cached); err != nil {
+				return fmt.Errorf("sync OCI sysctl %q to proc worker: %w", key, err)
+			}
+		}
+	}
+	return nil
 }
 
 func ContainerUnregister(ctx interface{}, data *grpc.ContainerData) error {

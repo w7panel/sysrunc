@@ -27,6 +27,7 @@ const ociFuseProbe = `#define _GNU_SOURCE
 #include <string.h>
 #include <signal.h>
 #include <sys/statfs.h>
+#include <sys/ioctl.h>
 #include <unistd.h>
 #define FUSE_MAGIC 0x65735546
 static void on_term(int signal_number) { _exit(128 + signal_number); }
@@ -72,12 +73,21 @@ int main(int argc, char **argv) {
     if (argc > 1 && strcmp(argv[1], "foreground-sysctl") == 0) {
         FILE *sysctl = fopen("/proc/sys/net/core/somaxconn", "r");
         int value = 0;
-        if (!sysctl || fscanf(sysctl, "%d", &value) != 1 || value != 2048) return 18;
+        if (!sysctl || fscanf(sysctl, "%d", &value) != 1 || value != 2048) {
+            fprintf(stderr, "somaxconn read failed or disagreed: value=%d\n", value);
+            return 18;
+        }
         fclose(sysctl);
     }
     if (argc > 1 && strcmp(argv[1], "foreground-tty") == 0) {
         if (!isatty(0) || !isatty(1) || !isatty(2)) return 17;
         puts("real-fuse-tty-ok");
+        fflush(stdout);
+        char input[32];
+        if (!fgets(input, sizeof(input), stdin) || strcmp(input, "tty-input-ok\n")) return 19;
+        struct winsize size;
+        if (ioctl(0, TIOCGWINSZ, &size) || size.ws_row != 40 || size.ws_col != 100) return 20;
+        puts("real-fuse-tty-io-ok");
         fflush(stdout);
     }
     if (argc > 1 && strcmp(argv[1], "foreground-signal") == 0) signal(SIGTERM, on_term);
@@ -747,7 +757,35 @@ func testOCIRealFuseRuntime(t *testing.T, binDir, probe, runtimeEnv, security, m
 		}
 		return
 	}
-	err = runLogged(createArgs...)
+	if mode == "run-foreground-tty" {
+		runResult := make(chan error, 1)
+		go func() { runResult <- runLogged(createArgs...) }()
+		select {
+		case received := <-consoleResult:
+			if received.err != nil {
+				t.Fatalf("receive OCI console: %v", received.err)
+			}
+			defer received.file.Close()
+			if err := readConsoleUntil(received.file, "real-fuse-tty-ok", 3*time.Second); err != nil {
+				t.Fatal(err)
+			}
+			if err := unix.IoctlSetWinsize(int(received.file.Fd()), unix.TIOCSWINSZ,
+				&unix.Winsize{Row: 40, Col: 100}); err != nil {
+				t.Fatalf("resize OCI console: %v", err)
+			}
+			if _, err := received.file.WriteString("tty-input-ok\n"); err != nil {
+				t.Fatalf("write OCI console input: %v", err)
+			}
+			if err := readConsoleUntil(received.file, "real-fuse-tty-io-ok", 3*time.Second); err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("OCI console socket did not receive a PTY")
+		}
+		err = <-runResult
+	} else {
+		err = runLogged(createArgs...)
+	}
 	if mode == "run-foreground-exit" {
 		if err == nil || !strings.Contains(err.Error(), "exit status 42") {
 			t.Fatalf("foreground container exit code: %v", err)
@@ -756,26 +794,6 @@ func testOCIRealFuseRuntime(t *testing.T, binDir, probe, runtimeEnv, security, m
 		t.Fatalf("create and mount: %v", err)
 	}
 	if strings.HasPrefix(mode, "run-foreground") {
-		if mode == "run-foreground-tty" {
-			select {
-			case received := <-consoleResult:
-				if received.err != nil {
-					t.Fatalf("receive OCI console: %v", received.err)
-				}
-				defer received.file.Close()
-				poll := []unix.PollFd{{Fd: int32(received.file.Fd()), Events: unix.POLLIN}}
-				if n, err := unix.Poll(poll, 2000); err != nil || n == 0 {
-					t.Fatalf("console output unavailable: n=%d err=%v", n, err)
-				}
-				output := make([]byte, 256)
-				n, err := received.file.Read(output)
-				if err != nil || !bytes.Contains(output[:n], []byte("real-fuse-tty-ok")) {
-					t.Fatalf("console output = %q, err=%v", output[:n], err)
-				}
-			case <-time.After(3 * time.Second):
-				t.Fatal("OCI console socket did not receive a PTY")
-			}
-		}
 		data, err := os.ReadFile(filepath.Join(outputDir, "result"))
 		if err != nil || string(data) != "real-fuse-start-ok\n" {
 			t.Fatalf("foreground run did not read FUSE before exit: data=%q err=%v", data, err)
@@ -822,6 +840,34 @@ func testOCIRealFuseRuntime(t *testing.T, binDir, probe, runtimeEnv, security, m
 type consoleFDResult struct {
 	file *os.File
 	err  error
+}
+
+func readConsoleUntil(file *os.File, marker string, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	var output bytes.Buffer
+	for time.Now().Before(deadline) {
+		remaining := time.Until(deadline)
+		poll := []unix.PollFd{{Fd: int32(file.Fd()), Events: unix.POLLIN}}
+		n, err := unix.Poll(poll, int(remaining.Milliseconds()))
+		if err != nil {
+			return fmt.Errorf("poll OCI console: %w", err)
+		}
+		if n == 0 {
+			break
+		}
+		chunk := make([]byte, 256)
+		n, err = file.Read(chunk)
+		if n > 0 {
+			output.Write(chunk[:n])
+			if bytes.Contains(output.Bytes(), []byte(marker)) {
+				return nil
+			}
+		}
+		if err != nil {
+			return fmt.Errorf("read OCI console before %q: %w; output=%q", marker, err, output.String())
+		}
+	}
+	return fmt.Errorf("OCI console did not print %q within %s: output=%q", marker, timeout, output.String())
 }
 
 func receiveConsoleFD(listener *net.UnixListener, result chan<- consoleFDResult) {
