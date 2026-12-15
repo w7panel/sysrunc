@@ -1423,6 +1423,36 @@ check does **not** prove that a `w7panel-ckm` CR using `sysrunc-crun` works
 without changing its controller's runtime-class recognition and annotation
 generation.
 
+### Inner K3s service and system component follow-up (2026-12-15)
+
+After the outer K3s test Pod had restarted, the replacement inner Nginx Pod
+UID `725878db-6850-470e-8149-d046397ad4ec` was 1/1 Ready with zero
+restarts. A request from the outer K3s container to the inner Service IP
+`10.63.79.82:80` returned the Nginx welcome page. Its outer container uses
+the outer cluster's DNS, so the inner Service name did not resolve there;
+inside the inner Nginx Pod, CoreDNS resolved
+`nginx-crun-rootfs-218.default.svc.cluster.local` to `10.63.79.82` and a
+request to that name returned HTTP 200.
+
+Docker Hub access timed out for the two missing inner system images. The
+same tags were available from `registry.cdn.w7.cc`, so only this independent
+test cluster's `local-path-provisioner` and `metrics-server` Deployment images
+were set to that registry. The local-path helper's BusyBox image was pulled
+from the same registry and tagged under its original Docker Hub name in the
+inner containerd image store. CoreDNS, local-path provisioner, and
+metrics-server then all showed 1/1 Available; `kubectl top node` returned
+164m CPU and 781Mi memory for the inner node.
+
+A new inner `local-path` PVC `default/sysrunc-inner-storage-218` bound to a
+64 MiB PV. Pod `default/sysrunc-inner-storage-218` wrote
+`sysrunc-218-storage-ok` to its mounted volume. After deleting and recreating
+only that Pod, the new Pod UID `63b939de-4a66-473b-b885-e4933d66ff0e`
+became Ready and read the same marker; the PVC was kept. The outer
+`sysrunc-crun-k3s-rootfs-218` remained 2/2 Running and the host FS service
+remained active. The mirror image edits and containerd tag are test-cluster
+state, not a durable K3s registry configuration. The separate CKM controller
+annotation gap described above remains.
+
 ## 218 Oowy `/proc` CPU and memory view (2026-12-14)
 
 Four new, named Oowy systemd Pods were created on `server1`: Ubuntu 22.04 and
