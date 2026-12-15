@@ -939,17 +939,43 @@ func readProcStatForOwner(req *domain.HandlerRequest, ctime time.Time, owner str
 		writeProcStatCPULine(&out, fmt.Sprintf("cpu%d", i), cpu)
 	}
 
-	writeProcStatNonCPULines(&out, lines, ctime)
+	runnable, blocked, taskCountsOK := procStatTaskCounts(req)
+	writeProcStatNonCPULinesWithTasks(&out, lines, ctime, runnable, blocked, taskCountsOK)
 	return out.Bytes(), nil
 }
 
 func writeProcStatNonCPULines(out *bytes.Buffer, lines []string, ctime time.Time) {
+	writeProcStatNonCPULinesWithTasks(out, lines, ctime, 0, 0, false)
+}
+
+func procStatTaskCounts(req *domain.HandlerRequest) (int, int, bool) {
+	if req == nil || req.Pid == 0 {
+		return 0, 0, false
+	}
+	ns, err := os.Readlink(fmt.Sprintf("/proc/%d/ns/pid", req.Pid))
+	if err != nil {
+		return 0, 0, false
+	}
+	cg := pruneInitScopeCgroup(cgroupForProcStatReq(req))
+	_, _, runnable, blocked, _, ok := loadavgTaskStatsDetail(cgroupProcessPIDs(cg), ns, "/proc")
+	return runnable, blocked, ok
+}
+
+func writeProcStatNonCPULinesWithTasks(out *bytes.Buffer, lines []string, ctime time.Time, runnable, blocked int, taskCountsOK bool) {
 	for _, line := range lines {
 		if strings.HasPrefix(line, "cpu") {
 			continue
 		}
 		if strings.HasPrefix(line, "btime ") && !ctime.IsZero() {
 			line = fmt.Sprintf("btime %d", ctime.Unix())
+		}
+		if taskCountsOK {
+			switch {
+			case strings.HasPrefix(line, "procs_running "):
+				line = fmt.Sprintf("procs_running %d", runnable)
+			case strings.HasPrefix(line, "procs_blocked "):
+				line = fmt.Sprintf("procs_blocked %d", blocked)
+			}
 		}
 		out.WriteString(line)
 		out.WriteByte('\n')

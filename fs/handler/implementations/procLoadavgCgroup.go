@@ -49,12 +49,21 @@ func cgroupTaskStats(cg cgroupView, pidns string) (int, int, int, bool) {
 }
 
 func loadavgTaskStats(pids map[int]struct{}, pidns, procRoot string) (int, int, int, bool) {
+	total, running, _, _, lastPID, ok := loadavgTaskStatsDetail(pids, pidns, procRoot)
+	return total, running, lastPID, ok
+}
+
+// loadavgTaskStatsDetail distinguishes runnable and blocked tasks for
+// /proc/stat. Load average counts both R and D tasks as active.
+func loadavgTaskStatsDetail(pids map[int]struct{}, pidns, procRoot string) (int, int, int, int, int, bool) {
 	if len(pids) == 0 {
-		return 0, 0, 0, false
+		return 0, 0, 0, 0, 0, false
 	}
 
 	total := 0
 	running := 0
+	runnable := 0
+	blocked := 0
 	lastPID := 0
 	for pid := range pids {
 		taskDir := filepath.Join(procRoot, strconv.Itoa(pid), "task")
@@ -80,13 +89,20 @@ func loadavgTaskStats(pids map[int]struct{}, pidns, procRoot string) (int, int, 
 			if nsPID > lastPID {
 				lastPID = nsPID
 			}
-			if state, ok := procState(statusPath); ok && loadavgActiveState(state) {
-				running++
+			if state, ok := procState(statusPath); ok {
+				switch state {
+				case "R":
+					runnable++
+					running++
+				case "D":
+					blocked++
+					running++
+				}
 			}
 		}
 	}
 
-	return total, running, lastPID, total > 0
+	return total, running, runnable, blocked, lastPID, total > 0
 }
 
 func cgroupProcessPIDs(cg cgroupView) map[int]struct{} {

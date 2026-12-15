@@ -283,6 +283,15 @@ func TestWriteProcStatNonCPULinesUsesContainerBtime(t *testing.T) {
 	}
 }
 
+func TestWriteProcStatNonCPULinesUsesScopedTaskStates(t *testing.T) {
+	out := bytes.Buffer{}
+	lines := []string{"cpu 1 2 3 4", "processes 1234", "procs_running 72", "procs_blocked 9"}
+	writeProcStatNonCPULinesWithTasks(&out, lines, time.Time{}, 2, 1, true)
+	if got, want := out.String(), "processes 1234\nprocs_running 2\nprocs_blocked 1\n"; got != want {
+		t.Fatalf("scoped proc stat = %q, want %q", got, want)
+	}
+}
+
 func TestCPURangeForCount(t *testing.T) {
 	cases := []struct {
 		count int

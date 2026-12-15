@@ -273,6 +273,31 @@ func TestLoadavgTaskStatsFiltersPIDNamespace(t *testing.T) {
 	}
 }
 
+func TestLoadavgTaskStatsDetailSeparatesRunnableAndBlocked(t *testing.T) {
+	base := t.TempDir()
+	for _, task := range []struct{ pid, ns, state string }{
+		{"101", "pid:[1]", "R"},
+		{"102", "pid:[1]", "D"},
+		{"103", "pid:[1]", "S"},
+		{"104", "pid:[2]", "R"},
+	} {
+		dir := filepath.Join(base, task.pid, "task", task.pid)
+		if err := os.MkdirAll(filepath.Join(dir, "ns"), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "status"), []byte("State:\t"+task.state+"\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(task.ns, filepath.Join(dir, "ns", "pid")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	total, active, runnable, blocked, _, ok := loadavgTaskStatsDetail(map[int]struct{}{101: {}, 102: {}, 103: {}, 104: {}}, "pid:[1]", base)
+	if !ok || total != 3 || active != 2 || runnable != 1 || blocked != 1 {
+		t.Fatalf("task states = total %d active %d runnable %d blocked %d ok %t", total, active, runnable, blocked, ok)
+	}
+}
+
 func TestLoadavgCgroupContainsOnlyDescendants(t *testing.T) {
 	parent := cgroupView{v2Path: "/pod/child"}
 	if !loadavgCgroupContains(parent, cgroupView{v2Path: "/pod/child/task"}) {

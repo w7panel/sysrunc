@@ -1634,3 +1634,58 @@ requires cumulative namespace fork accounting; the existing current-task
 sampler cannot supply that value accurately. These non-CPU `/proc/stat`
 fields remain an explicit virtualization gap rather than being replaced with
 current task counts under a cumulative field name.
+
+### 218 outer Ubuntu/Rocky `/proc` live recheck (2026-12-15)
+
+At 13:24 HKT, the two writable-rootfs Oowy workloads under default runc,
+`default/sysrunc-oowy-ubuntu-default-218-5656794c6f-j5jpp` and
+`default/sysrunc-oowy-rocky-default-218-6f6df4768d-cjgcf`, remained 2/2
+Running. Neither app container has a CPU or memory limit: both read
+`cpu.max=max 100000`, `memory.max=max`, 72 `/proc/cpuinfo` processors, 72
+`/proc/stat` CPU rows, `/sys/devices/system/cpu/online=0-71`, and
+`MemTotal: 63457612 kB`. This matches the host node's Kubernetes capacity
+of 72 CPUs and 63457612 KiB memory; an unbounded workload is expected to
+see the node capacity. Both app containers had 14 `sysruncfs` mounts.
+
+For a bounded comparison, the Ubuntu 22.04 and Rocky Linux 10 resource
+probes under both default runc and `sysrunc-crun` remained 1/1 Running. Each
+still had `hostUsers: false` and a 2 CPU / 3 GiB limit. All four read two
+processors, two `/proc/stat` CPU rows, `online=0-1`,
+`MemTotal: 3145728 kB`, `cpu.max=200000 100000`, and
+`memory.max=3221225472`, with 14 `sysruncfs` mounts. Each virtual
+`/proc/stat` boot time agreed with virtual `/proc/uptime` at the checked
+second. The incomplete fields persisted: `nproc=72` and
+`Cpus_allowed_list: 0-71`, while `/proc/stat` `processes` was about
+402 million and `procs_running` was 11–17 despite a scoped
+`/proc/loadavg` value of `0/1`. Thus CPU quota and memory views passed,
+but CPU affinity and those process counters are not fully virtualized.
+
+### 218 scoped `/proc/stat` task states (2026-12-15)
+
+The FS renderer now samples tasks belonging to the caller's cgroup and PID
+namespace and writes their current `R` and `D` counts to `/proc/stat` as
+`procs_running` and `procs_blocked`. It preserves the distinct `R+D` count
+used by `/proc/loadavg`. A unit test covers all three task states and rejects
+a task in another PID namespace. `go test ./...` in `fs/` and `make build`
+passed. The locally built static FS binary, SHA-256
+`b248e7f9dd6de687cd8df10e84ecbd7b8ef95a7991077ff8499137d3075e3da8`,
+was staged only on 218. The prior binary is backed up at
+`/usr/bin/sysrunc-fs.backup-20261215-procstat`.
+
+After the service restart, the four limited Ubuntu/Rocky Pods under default
+runc and `sysrunc-crun` recovered their FUSE reads without Pod restarts.
+Their idle `procs_running` and `procs_blocked` values were both zero; a
+one-second `yes` load in default-runc Ubuntu and crun Rocky raised each
+`procs_running` value to one, then the load was cleaned up. Both still read
+two CPUs and `MemTotal: 3145728 kB`. The pre-existing Rocky business Pod and
+two unbounded writable-rootfs Pods also read `/proc/stat`, `/proc/cpuinfo`,
+and `/proc/meminfo` after recovery. The dedicated CKM's inner K3s node was
+Ready, and the FS journal had no errors after the recovery window. Three
+limited Pods briefly saw disconnected FUSE reads during the restart itself;
+subsequent reads recovered without Pod recreation.
+
+The cumulative `/proc/stat` `processes` field still carries the host value:
+the cgroup task sampler cannot determine all prior forks. `nproc` and
+`/proc/self/status` still report the host affinity of 72 CPUs. Neither gap
+is closed by the current task-state change. This is a manually staged
+single-node source build, not a published installer or Helm rollout.
