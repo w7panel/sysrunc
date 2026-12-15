@@ -1704,10 +1704,60 @@ A local test installer image was built from this commit as
 `ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:218-20261215-procstat-d434d0b`
 (image ID `sha256:4cc5be7605d794792430ab86dc2b6b19f7d3c8ce93d3ccc6167b0dfba936f6fd`).
 Its packaged `sysrunc-fs` hash matches the binary staged on 218. The image
-has not been pushed or installed. A chart render with explicit
+has not been pushed to CCR. A chart render with explicit
 `ociAdapter.upstreamRuntimePath`, `defaultRuncSystemd: true`,
 `defaultRuncRootfs: true`, admission, and snapshotter values kept the current
 default-handler settings; a Helm upgrade using only the release's stored
 values would omit these settings. The installer compares all packaged binary
 hashes and would run its host installation path, including service changes,
 on a full image rollout.
+
+### 218 local installer rollout and resource recheck (2026-12-15)
+
+With approval for the 218 test upgrade, the image above was imported into
+the node's K3s containerd `k8s.io` namespace and installed in the
+`default/w7panel-sysrunc` Helm release at revision 36. The image remains
+local to the test node; it has not been pushed to CCR. The new installer Pod
+`w7panel-sysrunc-installer-rjm9m` used image ID
+`sha256:4cc5be7605d794792430ab86dc2b6b19f7d3c8ce93d3ccc6167b0dfba936f6fd`,
+completed without restarts, and reported that the K3s containerd config was
+unchanged, so a K3s restart was unnecessary. The host
+`/usr/bin/sysrunc-fs` SHA-256 was
+`b248e7f9dd6de687cd8df10e84ecbd7b8ef95a7991077ff8499137d3075e3da8`.
+Host `sysrunc-fs`, `sysrunc-snapshotter`, `sysrunc`, and `k3s` services were
+all active; the admission Pod was Ready with zero restarts. The default
+`sysrunc` handler still selected `/usr/bin/sysrunc-oci-runtime`, whose
+`.runtime` file selected the bundled K3s runc binary. The installer
+recreated pre-existing `sysrunc` Pods; the Rocky business Pod returned as
+`oowy-rockylinux-fidlvfwa-7cf48d5cdb-9jxh7`, 2/2 Ready with zero restarts,
+and read two CPUs and `MemTotal: 3145728 kB` through `/proc`.
+
+The two existing default-runc resource probes were still marked Ready after
+the FS service restart, but their `/proc/cpuinfo`, `/proc/stat`, and
+`/proc/meminfo` FUSE reads failed with `Transport endpoint is not connected`.
+Their cgroup limit files remained readable. These disposable Pods had no
+PVC; they were recreated from their saved original Pod manifests. New UIDs
+were `39846a22-7dd9-40d4-9263-0e5865582222` (Ubuntu) and
+`9f069f24-0700-443a-aa4e-4de56924991c` (Rocky). Both became Ready with
+zero restarts and working `sysruncfs` mounts. This is a rollout recovery gap:
+an FS restart can leave an otherwise Ready, non-`sysrunc` Pod with stale FUSE
+mounts until that Pod is recreated.
+
+All four 2 CPU / 3 GiB probes then passed the same checks: Ubuntu and Rocky
+under default runc and `sysrunc-crun` each showed two `/proc/cpuinfo`
+processors, `MemTotal: 3145728 kB`, `cpu.max=200000 100000`, and
+`memory.max=3221225472`. Idle `procs_running` and `procs_blocked` were zero;
+a one-second `yes` load raised `procs_running` to one in each probe, and the
+load was stopped. The crun probes kept their previous UIDs and zero restarts.
+The two unbounded writable-rootfs Oowy Pods remained 2/2 Ready, with 14
+`sysruncfs` mounts each and `cpu.max=max 100000` / `memory.max=max`; their
+node-capacity `/proc` values remain expected for workloads without limits.
+
+The dedicated CKM `k3k-console-164315/ckm-sysrunc-crun-k3s-1214` remained
+`ready/Ready`. Its Server Pod UID
+`83c13bb6-95d9-474e-870a-1c2e1bf98841` was 2/2 Ready with zero restarts;
+the inner K3s node and all five inner Pods were Ready. The inner Nginx
+Service `10.53.10.8:80` returned its page, and the inner PVC marker
+`ckm-k3s-pvc-1214-ok` remained readable. The local installer rollout thus
+passed fresh resource probes and CKM health checks, with the stale-FUSE
+recovery gap above still open.
