@@ -27,3 +27,12 @@ docker run --rm "$DOCKER_TEST_IMAGE" sh -ec 'printf "nested-docker-ok\n"'
 Use a staged image with `/bin/sh` for this example. `docker image inspect` distinguishes a missing image from a daemon or child-runtime failure. Capture the daemon log and the `docker run` exit code when it fails.
 
 If FS is enabled, require a real `sysruncfs` mount and a successful virtual file read inside the **outer** workload before testing Docker's child container. A successful child `docker run` does not by itself prove FS registration, seccomp notification, or persistent rootfs behavior.
+
+For Docker inside a CKM system container, also inspect the running child:
+require a procfs mount at `/proc`, readable `/proc/cpuinfo`, and the expected
+`sysruncfs` submounts in `/proc/self/mountinfo`. Record `/proc` ownership;
+an inherited user namespace can display `65534:65534` when the optional
+post-mount chown is denied, so judge the actual proc reads and child workload
+behavior. If child runc reports `error mounting "proc" ... operation not
+permitted`, inspect the inner FS seccomp mount result before attributing the
+failure to Docker networking or image pull.

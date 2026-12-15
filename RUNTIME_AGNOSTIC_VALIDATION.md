@@ -1953,3 +1953,65 @@ keys (`sshd: no hostkeys available`), causing `ssh.socket` to hit its service
 start limit. These failures are separate from journald and the three kernel
 filesystem mounts. The Pod initially reported the expected sidecar OCI spec
 error, retried, and became Ready.
+
+To confirm the remaining `degraded` state was test-image setup, the dedicated
+Ubuntu Pod generated its missing SSH host keys, started `ssh.service`, and
+masked `netplan-configure.service` because this Pod's network is supplied by
+Kubernetes CNI rather than netplan or udev. After resetting the failed-unit
+state, `systemctl is-system-running` returned `running`, journald and SSH
+were active, and `systemctl --failed` listed zero units. A marker
+`/root/sysrunc-ckm-systemd-marker` with value `systemd-ready-20261215`
+survived recreation of the named Pod with the same dedicated PVC: old UID
+`5381717c-8df6-462c-a2b2-7190f052d360`, new UID
+`2d5bf139-3822-4347-8125-f6716cbfb249`. The recreated Pod became 2/2
+Ready after the expected first sidecar OCI-spec retry, retained a real
+`sysruncfs` mount, and again reported `running` with zero failed units.
+
+### 218 CKM inner Docker procfs mount fix (2026-12-15)
+
+The dedicated CKM Server Pod
+`k3k-console-164315/k3k-ckm-sysrunc-fresh-1125-server-7b6d8cdf4f-8t7fv`
+(UID `41c9b0fd-140f-438c-bfc9-b80d3561bd68`) and its inner K3s node
+recovered to Ready after the local installer upgrade. The inner Ubuntu 26.04
+Pod `default/sysrunc-ckm-ubuntu-docker-218` (UID
+`86f32a57-36d8-4980-aa97-f21577b9eb6a`) was 2/2 Ready with an active
+`docker.service` and a real `sysruncfs` mount. The final local, unpublished
+installer image was
+`ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:218-20261215-ckm-proc-fix`
+(image ID `sha256:015928753e2237af9f088265cbbef179ecfe17273d5878ac1a319fa4fa5fc118`).
+The installed `sysrunc-fs` SHA256 was
+`91b3c3fae610778459224f59a4ba9051085a1f7830afd73c0825f401764d9aa6`.
+
+Before the fix, Docker's child runc reported `error mounting "proc" to
+rootfs at "/proc": operation not permitted`. Seccomp tracing showed that
+the procfs mount itself succeeded. Sysrunc FS then tried to chown the new
+mount for display ownership; the nested user namespace returned `EPERM`,
+which the tracer incorrectly reported as a failed mount. The fix treats
+`EPERM` from this optional, post-mount chown as mount success. It preserves
+errors from the mount operation and other chown failures.
+
+With the final image installed, `docker pull
+ccr.ccs.tencentyun.com/afan-public/nginx:latest` resolved digest
+`sha256:29cf9892ca1103e0b8c97db86f819fac1d9457b176bc77dd4f18ed2da4dd159f`.
+`docker run --rm --network none` exited zero. A new Nginx child
+`sysrunc-ckm-nginx-final-218` used Docker's `runc` and remained Running at
+`172.17.0.2`; its own `curl http://127.0.0.1:80` returned 200, and the
+Ubuntu Pod reached both `172.17.0.2:80` and published
+`127.0.0.1:18081` with HTTP 200. Inside the child, DNS resolved
+`ccr.ccs.tencentyun.com` and HTTPS to its `/v2/` endpoint returned the
+expected unauthenticated 401. The child saw 14 `sysruncfs` proc submounts
+and could read `/proc/cpuinfo`. `/proc` itself displayed owner
+`65534:65534` because the optional chown was denied; this is a visible
+ownership limitation of the nested user namespace. `go test ./...` in `fs/`
+passed against the final source.
+
+Docker data also survived recreation of the Ubuntu Pod with its same 6 GiB
+rootfs PVC. A marker at `/var/lib/docker/sysrunc-ckm-docker-marker` retained
+`docker-persistent-20261215`; the Pod UID changed from
+`86f32a57-36d8-4980-aa97-f21577b9eb6a` to
+`34b502a5-a4d5-4f0d-b13a-d8e241d710e3`. The new Pod became 2/2 Ready
+after one sidecar OCI-spec retry, `docker.service` was active, and the CCR
+Nginx image still had the same digest. From that retained image, a new child
+`sysrunc-ckm-nginx-recreated-218` started and returned HTTP 200 both on its
+own port 80 and through the Ubuntu Pod's published `127.0.0.1:18081` port.
+The recreated child remains for inspection.

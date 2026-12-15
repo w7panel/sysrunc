@@ -221,7 +221,15 @@ func (m *mountSyscallInfo) processProcMount(
 	ci.syscallCtx.pid = m.pid
 	ci.syscallCtx.tracer = m.tracer
 
-	return ci.processChownNSenter(domain.AllNSsButUser)
+	resp, err := ci.processChownNSenter(domain.AllNSsButUser)
+	if err == nil && resp != nil && resp.Error == int32(syscall.EPERM) {
+		// The procfs mount has already succeeded. The follow-up chown is only
+		// for display ownership; nested user namespaces can deny it even when
+		// the mount itself is usable. Do not report a failed mount to the caller.
+		logrus.Warnf("proc mount at %q succeeded, but ownership adjustment was denied", m.Target)
+		return m.tracer.createSuccessResponse(m.reqId), nil
+	}
+	return resp, err
 }
 
 // Build instructions payload required to mount "/proc" subtree.
