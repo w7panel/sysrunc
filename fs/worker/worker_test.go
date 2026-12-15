@@ -104,6 +104,31 @@ func TestFuseExitedTargetPreservesErrorType(t *testing.T) {
 	}
 }
 
+func TestFuseMissingTargetPreservesErrorType(t *testing.T) {
+	var input, output bytes.Buffer
+	for _, command := range []message{
+		{Action: "add", Container: Container{ID: "c", PID: 42}},
+		{Action: "repair", Repair: RepairRequest{ContainerID: "c", PID: 42}},
+	} {
+		if err := json.NewEncoder(&input).Encode(command); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := RunWithRepair(context.Background(), Fuse, &input, &output, nil,
+		func(context.Context, RepairRequest) ([]string, error) {
+			return nil, fmt.Errorf("open target namespace: %w", os.ErrNotExist)
+		}); err != nil {
+		t.Fatal(err)
+	}
+	var response repairResponse
+	if err := json.NewDecoder(&output).Decode(&response); err != nil {
+		t.Fatal(err)
+	}
+	if !response.Missing || !errors.Is(repairResponseError(response), os.ErrNotExist) {
+		t.Fatalf("missing target repair type was lost: %+v", response)
+	}
+}
+
 func TestFuseStoppedTaskPreservesErrorType(t *testing.T) {
 	inputReader, inputWriter := io.Pipe()
 	outputReader, outputWriter := io.Pipe()

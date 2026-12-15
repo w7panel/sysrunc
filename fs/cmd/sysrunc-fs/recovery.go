@@ -148,6 +148,14 @@ func (r *recoveryRunner) repairNested(ctx context.Context, pid uint32, c state.R
 	return repairFailed
 }
 
+func repairTargetExited(pid uint32, err error) bool {
+	if !errors.Is(err, os.ErrNotExist) {
+		return false
+	}
+	_, probeErr := state.ProcessStartTime(pid)
+	return errors.Is(probeErr, os.ErrNotExist)
+}
+
 func prepareRecovery(css domain.ContainerStateServiceIface, fss *fuse.FuseServerService, root string, listenerCount int) (*recoveryRunner, error) {
 	brokerRecovery := os.Getenv("SYSRUNC_FD_BROKER_SOCKET") != ""
 	saved, err := readFSRestart(fsRestartFile, legacyFSRestartFile, brokerRecovery)
@@ -379,7 +387,7 @@ func (r *recoveryRunner) repair(ctx context.Context, pid uint32, c state.Restart
 			logrus.WithField("container", c.ID).WithField("pid", pid).Info("FUSE repair target stopped during recovery")
 			return repairFailed
 		}
-		if errors.Is(err, syscall.ESRCH) {
+		if errors.Is(err, syscall.ESRCH) || repairTargetExited(pid, err) {
 			r.statsMu.Lock()
 			r.stale++
 			r.statsMu.Unlock()
