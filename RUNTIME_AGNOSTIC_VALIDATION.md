@@ -2213,3 +2213,53 @@ installer Pod and also read the raw host value `2048` while the test Pod held
 Ready with zero restarts and its original UID. This confirms isolation of
 this virtual key during an actual value change. Other mutable sysctl keys
 remain untested.
+
+### 218 systemd CPU after a controlled FS restart (2026-12-15)
+
+The installed `sysrunc-fs` SHA-256 was
+`91b3c3fae610778459224f59a4ba9051085a1f7830afd73c0825f401764d9aa6`.
+It was restarted once on the 218 test node and became active at
+`10:14:50Z`. The three current `hostUsers:false` probes were kept at their
+existing UIDs: Rocky 10 `5c3de7d7-478a-4816-8d35-3e31ff50559c`, Ubuntu
+22.04 `c3197f3a-98f4-43b0-a5a2-b2bbfd5f5d60`, and Ubuntu 26.04
+`dac520a7-0c60-4528-bdbf-ec1f73d0009b`. Before the restart, each PID 1
+gained zero ticks over 15 seconds. Their app cgroups used respectively
+23,625, 10,142, and 15,224 microseconds; Ubuntu 22.04's
+`systemd-resolved` also gained zero ticks.
+
+During recovery, Ubuntu 26.04 briefly returned `Transport endpoint is not
+connected` for `/proc/sys/kernel/random/boot_id`. The pre-existing Rocky
+business Pod also briefly failed a `/proc/cpuinfo` read. Both recovered on
+the same Pod UIDs without restarts; Rocky again read two CPUs and
+`MemTotal: 3145728 kB`. The FS journal reported final recovery counters at
+`10:17:25Z`: 68 scan candidates, 158 attempts, 121 successes, 30
+unsupported, and zero failures. The three new probes stayed Ready with zero
+restarts and unchanged app start times. After their virtual files recovered,
+a second 15-second sample again showed zero PID 1 ticks in all three, zero
+`systemd-resolved` ticks in Ubuntu 22.04, and only 22,446, 11,010, and
+12,812 microseconds of app-cgroup CPU respectively. Their systemd state was
+`running`.
+
+Two **older dedicated test Pods** still had `systemd-resolved` processes
+holding stale FUSE descriptors after their paths were repaired:
+`oowy-ubuntu-default-runc-rootfs-218` (UID
+`a5e0a3a7-60e0-4648-ba6f-6a4df2df841d`, host PID 3787129) gained 1000
+CPU ticks in 10 seconds, and `oowy-ubuntu-varrun-rootfs-218` (UID
+`6a15372d-3cca-4446-a9b8-3fafc5a2129b`, host PID 3843960) gained 1001.
+The FS journal warned that those processes must reopen old descriptors.
+After the mounts recovered, `systemctl restart systemd-resolved` succeeded
+inside each named test Pod without recreating it. The replacement service
+processes were active and each gained zero ticks in a new 10-second sample;
+Pod UIDs, app start times, and zero restart counts were unchanged. Their
+historical systemd `degraded` state from unrelated failed mount units
+remains; the service CPU loop was removed.
+
+One original `sysbox-runc` **business** Ubuntu Pod,
+`oowy-ubuntu-ydcrvtfk-798cbb6b8-6tw2s` (UID
+`c099a8fe-de33-469a-9170-e22d36f8b14a`), still had a busy old
+`systemd-resolved` process (host PID 210575): 995 ticks in 10 seconds.
+It was left untouched. The current FS and OCI adapter avoid the loop in the
+fresh probes, but a rollout or FS restart cannot repair already-open FUSE
+descriptors in old processes. The business Pod needs a separately controlled
+service or Pod restart before claiming that the 100% CPU symptom is cleared
+for all workloads on the node.

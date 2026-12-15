@@ -8,6 +8,19 @@ This skill includes an [outer-cluster Ubuntu fixture](../fixtures/systemd-ubuntu
 
 Require Pod Ready, PID 1 `systemd`, `systemctl is-system-running=running`, zero failed units, active journald and SSH, cgroup2 at `/sys/fs/cgroup`, writable delegated `init.scope/cgroup.procs`, and active `basic.target` and `multi-user.target`. Record the app container restart count and `startedAt`; require them to remain unchanged over a stability window. If a rootfs layer is requested, write a marker in the dedicated PVC backed path, recreate the named Pod with the same PVC, and verify the marker from the new Pod UID.
 
+When checking the reported 100% systemd CPU symptom after an FS service
+restart, sample PID 1 and `systemd-resolved` CPU ticks over at least 10
+seconds, together with the app cgroup's `cpu.stat usage_usec`. Keep the Pod
+UID and process PID in the result. An old open descriptor can remain attached
+to the disconnected FUSE connection even after the file path recovers;
+`systemd-resolved` can then spin on epoll while PID 1 is idle. Wait for the
+FS recovery scan to finish, then re-read the virtual file in the same Pod.
+For a named disposable test Pod, restart only `systemd-resolved` if its old
+process remains busy, and repeat the CPU sample without recreating the Pod.
+Leave business workloads untouched; report any remaining busy process as an
+open rollout issue. Do not infer that a Ready Pod or a recovered path proves
+already-open descriptors are healthy.
+
 ## Docker inside a Sysrunc workload
 
 Use a disposable system container with its **own** `dockerd` and writable data root. For L0 CKM proof, the daemon must run inside the named CKM Server Pod; a sibling Pod is only a comparison. For L1, do not copy the outer CKM's `hostUsers:false` into the inner Docker Pod. Do not mount the L0/L1 host `/var/run/docker.sock`: that would test the host daemon instead. Confirm the daemon process belongs to the workload, `docker version` returns both client and server, and `docker info` reports the expected root directory and storage driver. If using systemd, also confirm `docker.service` is active; otherwise start `dockerd` by the workload's intended process manager.
