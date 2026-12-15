@@ -14,6 +14,7 @@ This skill covers the FS-owned OCI adapter experiment. `charts/sysrunc/values.ya
 Read [targets and runtime identity](references/targets.md) for L0 or L1 setup, installation, and handler checks. Read [workload checks](references/workloads.md) for systemd or Docker. For an outer Ubuntu 26.04 systemd test with `hostUsers:false`, use this skill's [fixture](fixtures/systemd-ubuntu-26.yaml) and [checker](scripts/check-systemd.sh), with distinct test names and PVCs.
 
 For the Oowy Ubuntu 22.04 and Rocky Linux 10 images on the host cluster's default runc handler, use the [two-image default runc acceptance](references/oowy-default-runc.md). It covers both omitted `hostUsers` and `hostUsers: false` without `runtimeClassName`.
+For a fresh, FS-enabled `hostUsers:false` systemd and `/proc` resource check on 218, use the [two-image fixture](fixtures/oowy-proc-systemd-userns-218.yaml) and the CPU and memory assertions in that reference. Use new Pod names for another run; a long-lived probe can retain failed systemd units from its original startup even when later FS reads recover.
 When validating an alternate outer OCI handler such as `sysrunc-crun`, repeat
 both images and both `hostUsers` modes. Check the current CRI sandbox handler
 separately from Docker's child runtime, and run the Docker pull, bridge DNS,

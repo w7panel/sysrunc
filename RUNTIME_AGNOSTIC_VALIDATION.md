@@ -2132,3 +2132,42 @@ cgroup2 was writable. The current CRI sandbox matched that UID, was
 options. This is an image host-key initialization issue, not a remaining
 adapter failure. The runtime-validation acceptance reference now records
 the bootstrap step for fresh Ubuntu 22.04 tests.
+
+### 218 fresh FS systemd and resource probes (2026-12-15)
+
+The older default-runc resource probes remained Ready and rendered the correct
+2 CPU / 3 GiB `/proc` values, but `systemctl is-system-running` returned
+`degraded`: both retained failed debugfs and tracefs mount units, Rocky also
+retained a failed configfs mount, and Ubuntu retained a failed SSH service.
+Their PID 1 capability masks still contained `CAP_SYS_RAWIO`; a failed unit
+from startup does not clear when FS recovers later. The Ubuntu image lacked
+SSH host keys at startup. This result must not be reported as a passing
+systemd acceptance check merely because `/proc` reads work.
+
+Fresh disposable Pods from
+`skills/sysrunc-runtime-validation/fixtures/oowy-proc-systemd-userns-218.yaml`
+used the same two images, the default CRI handler, `hostUsers:false`, FS and
+seccomp annotations, and 2 CPU / 3 GiB limits. Ubuntu generated SSH host
+keys before `exec /sbin/init`. Rocky UID
+`5c3de7d7-478a-4816-8d35-3e31ff50559c` and Ubuntu UID
+`c3197f3a-98f4-43b0-a5a2-b2bbfd5f5d60` both had a current
+`SANDBOX_READY` CRI sandbox with an empty `runtimeHandler`. The loaded runc
+handler used the `sysrunc` snapshotter and
+`BinaryName=/usr/bin/sysrunc-oci-runtime`; its adjacent runtime file selected
+the unmodified K3s runc at
+`/var/lib/rancher/k3s/data/18fd43a317b2366d41914bc17e9effe1cf7af9d12a97fcf5ec8909cb9cc4fdeb/bin/runc`.
+The installed FS and adapter SHA-256 hashes were
+`91b3c3fae610778459224f59a4ba9051085a1f7830afd73c0825f401764d9aa6`
+and `93e2e24f27cdaf4940da227f606cbb85d88b902fa1f934610b398f3b7119720e`.
+
+Both fresh Pods showed PID 1 capability mask `000001fffffdffff`, a
+nonidentity UID map, 14 `sysruncfs` mounts, two `/proc/cpuinfo` processors,
+two `/proc/stat` CPU rows, online CPUs `0-1`, and
+`MemTotal: 3145728 kB`. Their cgroups reported `cpu.max=200000 100000`
+and `memory.max=3221225472`. On the first check and again after more than
+30 seconds, each remained Ready with zero restarts and the original
+`2026-12-15T10:01:45Z` container start time. Systemd was `running` with
+zero failed units; `basic.target` and `multi-user.target` were active. The
+fresh probes remain available for inspection. This is a local 218 node test
+of the current installer image, not a published artifact or multi-node
+rollout.
