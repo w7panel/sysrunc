@@ -133,6 +133,11 @@ func (f *File) Open(
 		return nil, fmt.Errorf("Could not find container originating this request (pid %v)",
 			req.Pid)
 	}
+	if int(req.Flags)&syscall.O_ACCMODE != syscall.O_RDONLY {
+		if err := RejectHostNetworkSysctlWrite(f.path, req.Pid); err != nil {
+			return nil, err
+		}
+	}
 
 	ionode := f.server.service.ios.NewIOnode(f.name, f.path, f.attr.Mode)
 	ionode.SetOpenFlags(int(req.Flags))

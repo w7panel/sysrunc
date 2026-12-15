@@ -743,6 +743,38 @@ changing the host value. Any hostNetwork acceptance must define the intended
 write semantics and test them in an isolated network namespace or with a
 mock backing file before using a live node.
 
+### 218 hostNetwork write guard (2026-12-15)
+
+The FS now rejects writable opens of `/proc/sys/net/*` when the FUSE request
+PID shares `/proc/1/ns/net` (or its network namespace cannot be verified).
+`writeCntrData` checks the same boundary before opening a backing sysctl.
+This prevents the virtual sysctl's backing write from raising a host network
+limit. Read-only opens and writes from a distinct Pod network namespace are
+allowed. The rejection happens at `Open`, so the caller sees `EPERM` instead
+of the FUSE write path's `EIO`.
+
+The local image
+`ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:218-20261215-hostnet-sysctl-open`
+was imported into 218's containerd, not pushed to CCR. Helm release
+`default/w7panel-sysrunc` revision 39 used that image. Its installed and
+running `sysrunc-fs` SHA-256 was
+`3dfd5068fd296bdad049f26faa119764cb07bd2d9122816e8d4a3c3729937226`.
+The installer logged `Done.`; FS recovery completed with 119 attempts and
+zero failures. Sysrunc, FS, snapshotter, and K3s were active.
+
+Both disposable probes used AppArmor `Unconfined` to exercise the FS path.
+In `default/sysrunc-hostnet-sysctl-unconfined-218`, writing the existing value
+`32768` to `/proc/sys/net/core/somaxconn` failed at open with
+`Operation not permitted`. In `default/sysrunc-private-net-sysctl-guard-218`,
+the same write succeeded and read back `32768`. The value read in the host
+network namespace via `nsenter -t 1 -n` remained `32768`. No changed sysctl
+value was written on the host.
+
+After recovery, the four Ubuntu 22.04 and Rocky Linux 10 resource probes on
+default runc and `sysrunc-crun` stayed Running. Each exposed two processor
+entries in `/proc/cpuinfo` and `MemTotal: 3145728 kB` in `/proc/meminfo`.
+The dedicated `ckm-sysrunc-crun-k3s-1214` inner K3s node was Ready.
+
 ## 218 fresh default-runc FS and seccomp recheck (2026-12-14)
 
 The webhook and FS path were rechecked with a fresh, disposable nginx Pod

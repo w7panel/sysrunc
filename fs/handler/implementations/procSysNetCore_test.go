@@ -2,13 +2,54 @@ package implementations
 
 import (
 	"context"
+	"errors"
 	"io"
+	"os"
 	"path/filepath"
 	"sync"
+	"syscall"
 	"testing"
 
+	bazilfuse "bazil.org/fuse"
 	"github.com/w7panel/sysrunc/fs/domain"
+	"github.com/w7panel/sysrunc/fs/fuse"
 )
+
+func TestHostNetworkSysctlWriteGuard(t *testing.T) {
+	for _, pid := range []uint32{uint32(os.Getpid()), 0} {
+		err := fuse.RejectHostNetworkSysctlWrite("/proc/sys/net/core/somaxconn", pid)
+		if !errors.Is(err, syscall.EPERM) {
+			t.Fatalf("host or unverifiable network namespace pid %d: %v", pid, err)
+		}
+	}
+	if err := fuse.RejectHostNetworkSysctlWrite("/proc/sys/fs/nr_open", uint32(os.Getpid())); err != nil {
+		t.Fatalf("non-network sysctl rejected: %v", err)
+	}
+	node := hostNetworkSysctlNode{}
+	handler := &ProcSysNetCore{HandlerBase: domain.HandlerBase{
+		Service:        qdiscTestService{},
+		EmuResourceMap: ProcSysNetCore_Handler.EmuResourceMap,
+	}}
+	req := &domain.HandlerRequest{
+		Pid:       uint32(os.Getpid()),
+		Container: &qdiscTestContainer{data: make(map[string][]byte)},
+		Data:      []byte("32768\n"),
+	}
+	_, err := handler.Write(node, req)
+	if !errors.Is(err, syscall.EPERM) {
+		t.Fatalf("handler reached backing sysctl: %v", err)
+	}
+	if got := bazilfuse.ToErrno(err); got != bazilfuse.Errno(syscall.EPERM) {
+		t.Fatalf("FUSE errno = %v, want EPERM", got)
+	}
+}
+
+type hostNetworkSysctlNode struct{ domain.IOnodeIface }
+
+func (hostNetworkSysctlNode) Name() string     { return "somaxconn" }
+func (hostNetworkSysctlNode) Path() string     { return "/proc/sys/net/core/somaxconn" }
+func (hostNetworkSysctlNode) SetOpenFlags(int) {}
+func (hostNetworkSysctlNode) Open() error      { return errors.New("unexpected backing sysctl open") }
 
 type qdiscTestContainer struct {
 	domain.ContainerIface

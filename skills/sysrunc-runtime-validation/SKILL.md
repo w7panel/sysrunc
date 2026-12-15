@@ -26,4 +26,14 @@ Before changing a cluster, identify the kubeconfig, cluster, namespace, dedicate
 4. Run the systemd and/or Docker assertions in the workload reference. For a rootfs layer, verify the persistent marker after recreation with the same PVC and a new Pod UID. A first app `StartError` while its sidecar is starting counts as a pass only if the app retries and the Pod becomes Ready.
 5. Record pass, fail, or not run for each requested target and workload. Save exact failure events and daemon logs before changing implementation; fix the cause and rerun the same assertion. State whether the result covers source integration, an installed node, or a published artifact.
 
+For `hostNetwork: true` Pods with FS virtual network sysctls, verify the
+write boundary separately. Use a disposable Pod with AppArmor `Unconfined`
+when the default profile blocks the write before it reaches FS. Read the
+host value through the host network namespace, then write **only that same
+value** to a virtual `/proc/sys/net/*` entry. A host-network Pod must get
+`Operation not permitted` at open; a disposable Pod with its own network
+namespace must be able to write and read back the value. Recheck the host
+value afterward. Do not test by raising a live host sysctl. See the 218
+hostNetwork write guard section in `RUNTIME_AGNOSTIC_VALIDATION.md`.
+
 Do not infer L1 success from L0, systemd success from Docker, or ordinary container success from an FS enabled workload. The old [acceptance matrix](../sysrunc-in-sysrunc-test/references/acceptance-matrix.md) remains the detailed historical L0→L1→L2 record; use its evidence where a task specifically involves that topology.

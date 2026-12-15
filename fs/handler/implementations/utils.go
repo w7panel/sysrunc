@@ -117,6 +117,9 @@ func writeCntrData(
 
 	cntr := req.Container
 	path := n.Path()
+	if err := fuse.RejectHostNetworkSysctlWrite(path, req.Pid); err != nil {
+		return 0, err
+	}
 	ignoreFsErrors := h.GetService().IgnoreErrors()
 
 	cntr.Lock()
