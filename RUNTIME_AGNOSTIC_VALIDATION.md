@@ -2456,3 +2456,23 @@ was also checked against the correct application container. The injected
 sysrunc-fs.json}`. A server-side CREATE dry run of the same manifest with
 a different name produced the same container-specific result. Reading only
 `.spec.containers[0]` would incorrectly report a missing profile.
+
+### 218 old systemd-resolved CPU loop operational recovery (2026-12-15)
+
+The pre-existing Sysbox business Ubuntu Pod
+`oowy-ubuntu-ydcrvtfk-798cbb6b8-6tw2s` still had the old descriptor
+symptom after revision 43: its `systemd-resolved` PID 440 gained 10 seconds
+of CPU time in a 10-second wall-clock sample, while systemd PID 1 gained
+none. The user had authorized free testing on 218. Restarting only
+`systemd-resolved` in this Pod replaced it with PID 2653. The new process
+gained zero reported CPU time over the next 10 seconds, and DNS resolution
+of the CCR registry succeeded before and after that sample. Pod UID
+`c099a8fe-de33-469a-9170-e22d36f8b14a`, Ready state, and container
+restart counts were unchanged. The FS error-level journal since the
+revision 43 restart was empty at this check.
+
+This is an operational recovery for a process holding an old, disconnected
+FUSE descriptor. The replacement mount cannot reconnect an already-open
+descriptor, so the result does not establish that a future FS restart will
+leave old processes healthy. The TAPD CPU story received a follow-up reply
+with this distinction (comment `1162789787001014440`).
