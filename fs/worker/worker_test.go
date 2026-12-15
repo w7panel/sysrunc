@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/w7panel/sysrunc/fs/handler/implementations"
+	"github.com/w7panel/sysrunc/fs/recovery"
 )
 
 func TestFuseRepairCommand(t *testing.T) {
@@ -48,6 +50,31 @@ func TestFuseRepairCommand(t *testing.T) {
 	}
 	if got.Error != "" || len(got.Paths) != 1 || got.Paths[0] != "/proc" {
 		t.Fatalf("wrong repair response: %+v", got)
+	}
+}
+
+func TestFuseUnsupportedRepairPreservesErrorType(t *testing.T) {
+	var input, output bytes.Buffer
+	for _, command := range []message{
+		{Action: "add", Container: Container{ID: "c", PID: 42}},
+		{Action: "repair", Repair: RepairRequest{ContainerID: "c", PID: 42}},
+	} {
+		if err := json.NewEncoder(&input).Encode(command); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := RunWithRepair(context.Background(), Fuse, &input, &output, nil,
+		func(context.Context, RepairRequest) ([]string, error) {
+			return nil, fmt.Errorf("%w: shared child", recovery.ErrUnsupportedPropagation)
+		}); err != nil {
+		t.Fatal(err)
+	}
+	var response repairResponse
+	if err := json.NewDecoder(&output).Decode(&response); err != nil {
+		t.Fatal(err)
+	}
+	if !response.Unsupported || !errors.Is(repairResponseError(response), recovery.ErrUnsupportedPropagation) {
+		t.Fatalf("unsupported repair type was lost: %+v", response)
 	}
 }
 

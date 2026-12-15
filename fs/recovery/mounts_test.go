@@ -54,8 +54,22 @@ func TestMountPlanWhitelistAndAttributes(t *testing.T) {
 		}
 	}
 	sharedParent := "1 0 0:1 / /proc rw shared:2 - proc proc rw\n" + input
-	if _, err := mountPlan(strings.NewReader(sharedParent), []Device{{0, 21}}); !errors.Is(err, ErrUnsupportedPropagation) {
-		t.Fatal("accepted shared parent", err)
+	if plan, err := mountPlan(strings.NewReader(sharedParent), []Device{{0, 21}}); err != nil || len(plan) != 1 || plan[0].SharedParentID != 1 || plan[0].SharedParentTarget != "/proc" {
+		t.Fatal("proc parent not staged for slave conversion", plan, err)
+	}
+	sharedOther := "1 0 0:1 / /other rw shared:2 - tmpfs tmpfs rw\n" + input
+	if _, err := mountPlan(strings.NewReader(sharedOther), []Device{{0, 21}}); !errors.Is(err, ErrUnsupportedPropagation) {
+		t.Fatal("accepted unrelated shared parent", err)
+	}
+	for _, tc := range []struct{ parent, target string }{
+		{"/proc/sys/kernel", "/proc/sys/kernel/domainname"},
+		{"/sys/kernel", "/sys/kernel/debug"},
+	} {
+		mounts := fmt.Sprintf("1 0 0:1 / %s rw shared:2 - tmpfs tmpfs rw\n10 1 0:21 /value %s rw - fuse sysruncfs rw\n", tc.parent, tc.target)
+		plan, err := mountPlan(strings.NewReader(mounts), []Device{{0, 21}})
+		if err != nil || len(plan) != 1 || plan[0].SharedParentTarget != tc.parent {
+			t.Fatalf("nested shared parent %s: plan=%v err=%v", tc.parent, plan, err)
+		}
 	}
 	nested := input + "14 10 0:33 / /proc/meminfo/child rw - tmpfs tmpfs rw\n"
 	if plan, err := mountPlan(strings.NewReader(nested), []Device{{0, 21}}); err != nil || len(plan[0].Children) != 1 {
@@ -436,6 +450,109 @@ func TestMountRecoveryPrivileged(t *testing.T) {
 	paths, err = RepairMounts(ctx, os.Getpid(), filepath.Join(dir, "new"), "container", []Device{silentDevice})
 	if err != nil || len(paths) != 0 {
 		t.Fatalf("silent recovery repeated paths=%v err=%v", paths, err)
+	}
+	// The OCI setup bind-mounts individual FUSE files over procfs files.
+	// Exercise that exact mount shape as well as the temporary file targets.
+	procOldPath := filepath.Join(dir, "proc-old")
+	if err := os.Mkdir(procOldPath, 0755); err != nil {
+		t.Fatal(err)
+	}
+	procOld := mountFS(procOldPath, "proc-old")
+	procTarget := "/proc/meminfo"
+	if err := unix.Mount(filepath.Join(procOldPath, "value"), procTarget, "", unix.MS_BIND, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Stat(procTarget, &stat); err != nil {
+		t.Fatal(err)
+	}
+	procDevice := Device{uint32(unix.Major(stat.Dev)), uint32(unix.Minor(stat.Dev))}
+	if err := os.WriteFile(filepath.Join(control, fmt.Sprint(procDevice.Minor), "abort"), []byte("1"), 0200); err != nil {
+		t.Fatal(err)
+	}
+	procOld.Close()
+	paths, err = RepairMounts(ctx, os.Getpid(), filepath.Join(dir, "new"), "container", []Device{procDevice})
+	if err != nil || !slices.Contains(paths, procTarget) {
+		t.Fatalf("proc file recovery paths=%v err=%v", paths, err)
+	}
+	if data, err := os.ReadFile(procTarget); err != nil || string(data) != "new" {
+		t.Fatalf("proc file recovery read=%q err=%v", data, err)
+	}
+	// systemd services can have their own mount namespace with a shared /proc.
+	// The helper must first make that parent a slave so the replacement stays
+	// inside the service namespace.
+	if err := unix.Mount("", "/proc", "", unix.MS_SHARED, ""); err != nil {
+		t.Fatal(err)
+	}
+	sharedOldPath := filepath.Join(dir, "shared-proc-old")
+	if err := os.Mkdir(sharedOldPath, 0755); err != nil {
+		t.Fatal(err)
+	}
+	sharedOld := mountFS(sharedOldPath, "shared-proc-old")
+	sharedTarget := "/proc/cpuinfo"
+	if err := unix.Mount(filepath.Join(sharedOldPath, "value"), sharedTarget, "", unix.MS_BIND, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Stat(sharedTarget, &stat); err != nil {
+		t.Fatal(err)
+	}
+	sharedDevice := Device{uint32(unix.Major(stat.Dev)), uint32(unix.Minor(stat.Dev))}
+	if err := os.WriteFile(filepath.Join(control, fmt.Sprint(sharedDevice.Minor), "abort"), []byte("1"), 0200); err != nil {
+		t.Fatal(err)
+	}
+	sharedOld.Close()
+	paths, err = RepairMounts(ctx, os.Getpid(), filepath.Join(dir, "new"), "container", []Device{sharedDevice})
+	if err != nil || !slices.Contains(paths, sharedTarget) {
+		t.Fatalf("shared proc recovery paths=%v err=%v", paths, err)
+	}
+	if data, err := os.ReadFile(sharedTarget); err != nil || string(data) != "new" {
+		t.Fatalf("shared proc recovery read=%q err=%v", data, err)
+	}
+	// A nested FUSE mount must be repaired before its disconnected parent.
+	// The first pass leaves the parent untouched; the second preserves the
+	// already repaired child while replacing that parent.
+	nestedParentPath, nestedChildPath, nestedTarget := filepath.Join(dir, "nested-parent"), filepath.Join(dir, "nested-child"), filepath.Join(dir, "nested-target")
+	for _, path := range []string{nestedParentPath, nestedChildPath, nestedTarget} {
+		if err := os.Mkdir(path, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	nestedParent := mountFS(nestedParentPath, "parent-old")
+	nestedChild := mountFS(nestedChildPath, "child-old")
+	if err := unix.Mount(nestedParentPath, nestedTarget, "", unix.MS_BIND, ""); err != nil {
+		t.Fatal(err)
+	}
+	nestedChildTarget := filepath.Join(nestedTarget, "masked", "value")
+	if err := unix.Mount(filepath.Join(nestedChildPath, "value"), nestedChildTarget, "", unix.MS_BIND, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Stat(nestedTarget, &stat); err != nil {
+		t.Fatal(err)
+	}
+	nestedParentDevice := Device{uint32(unix.Major(stat.Dev)), uint32(unix.Minor(stat.Dev))}
+	if err := unix.Stat(nestedChildTarget, &stat); err != nil {
+		t.Fatal(err)
+	}
+	nestedChildDevice := Device{uint32(unix.Major(stat.Dev)), uint32(unix.Minor(stat.Dev))}
+	for _, dev := range []Device{nestedParentDevice, nestedChildDevice} {
+		if err := os.WriteFile(filepath.Join(control, fmt.Sprint(dev.Minor), "abort"), []byte("1"), 0200); err != nil {
+			t.Fatal(err)
+		}
+	}
+	nestedParent.Close()
+	nestedChild.Close()
+	paths, err = RepairMounts(ctx, os.Getpid(), filepath.Join(dir, "new"), "container", []Device{nestedParentDevice, nestedChildDevice})
+	if !errors.Is(err, ErrUnsupportedPropagation) || !slices.Contains(paths, nestedChildTarget) || slices.Contains(paths, nestedTarget) {
+		t.Fatalf("nested first pass paths=%v err=%v", paths, err)
+	}
+	if data, err := os.ReadFile(nestedChildTarget); err != nil || string(data) != "new" {
+		t.Fatalf("nested child recovery read=%q err=%v", data, err)
+	}
+	paths, err = RepairMounts(ctx, os.Getpid(), filepath.Join(dir, "new"), "container", []Device{nestedParentDevice})
+	if err != nil || !slices.Contains(paths, nestedTarget) {
+		t.Fatalf("nested parent recovery paths=%v err=%v", paths, err)
+	}
+	if data, err := os.ReadFile(filepath.Join(nestedTarget, "value")); err != nil || string(data) != "new" {
+		t.Fatalf("nested parent recovery read=%q err=%v", data, err)
 	}
 }
 

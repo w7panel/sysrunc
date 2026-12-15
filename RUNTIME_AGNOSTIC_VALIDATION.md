@@ -1459,3 +1459,53 @@ parent of /sys/devices/system/cpu/online is shared` and a failed detach of
 `/proc/cpuinfo`. Thus the fresh resource rendering passed, but recovery of
 existing FUSE mounts remains a separate failure. The business Pods were left
 untouched; all four new test Pods remain for inspection.
+
+### 218 FUSE recovery follow-up (2026-12-15)
+
+The failed reads above were reproduced before changing the node binary. The
+installed `sysrunc-fs` was active, but recovery repeatedly failed with
+`detach disconnected mount /proc/cpuinfo: no such file or directory`. Its
+mount helper ran in the host PID namespace after entering a container mount
+namespace, where the container's `/proc/self/fd` did not resolve the helper's
+host PID. The helper now pins the host procfs FD directory before namespace
+entry. An isolated host-PID-helper/child-PID-target regression test reproduced
+that lookup failure and passed with the pinned directory.
+
+The next live check exposed shared `/proc` and `/sys` parents in systemd
+service mount namespaces, followed by nested, disconnected FUSE children.
+Recovery now changes only shared parents under `/proc` or `/sys` to slave in
+the target namespace, repairs safe leaf FUSE mounts first, then rescans and
+repairs their parents. Other shared parents and unsupported child propagation
+remain rejected. The FUSE worker preserves the unsupported-error type across
+its IPC response, and the recovery runner retries a bounded number of times
+when a pass made partial progress.
+The recovered `systemd-resolved` namespace now has private `/proc` and `/sys`
+parents; later mount events from their former shared peer groups will not
+propagate into that namespace. This is the scoped tradeoff used to keep
+replacement mounts from propagating outward.
+
+`go test ./...` in `fs/` passed. The privileged recovery integration test,
+including a disconnected FUSE file bind-mounted over `/proc/meminfo`, a shared
+`/proc` parent, and nested FUSE mounts, passed locally and on 218's host
+namespace. The separate cross-PID-namespace regression and pinned-FD detach
+test also passed on 218. The final locally built static `sysrunc-fs` binary,
+SHA-256 `22dc06f06f155046ef962baf860cdea480ab84cf490ba2bffefdf4fe99afac85`,
+was staged only on 218 and the service restarted at `2026-12-15T04:26:34Z`;
+the original node binary, SHA-256
+`59874a5a9b192550ab7ff83e05fa54b052d5412480ce803a48b60289bd94369d`,
+was backed up as `/usr/bin/sysrunc-fs.backup-20261215-procfd`.
+
+After the restart, the pre-existing Rocky business Pod retained UID
+`4044a90a-1762-40be-ad1f-1028169f06da` and its app start time
+`2026-12-14T02:37:48Z`; it read 2 processors, 2 `/proc/stat` CPU rows, and
+`MemTotal: 3145728 kB`. The old dedicated Ubuntu and Rocky rootfs Pods also
+read their `/proc` files again without recreation. The original
+`systemd-resolved` process PID 3843960 in a shared child mount namespace
+remained alive and read `/proc/cpuinfo`, `/proc/meminfo`, and `/proc/stat`
+after layered recovery. All four resource-limit test Pods stayed Ready with
+zero restarts and retained their 2 CPU / 3 GiB virtual `/proc` values across
+the FS restart. No `FUSE recovery incomplete` entry appeared after
+`04:27:00Z` in the checked journal window. `nproc` and CPU affinity still
+expose 72 host CPUs; this change addresses FUSE recovery, not CPU affinity.
+This is a manually staged single-node source build, not a published installer
+or Helm rollout. An installer reconciliation could replace the binary.

@@ -29,15 +29,17 @@ var ErrUnsupportedPropagation = errors.New("unsupported mount propagation")
 type Device struct{ Major, Minor uint32 }
 
 type mountReplacement struct {
-	device      Device
-	ID          int
-	Target      string
-	Root        string
-	Attributes  uint64
-	Propagation uint64
-	SourceFD    int
-	Children    []mountReplacement
-	TargetFD    int
+	device             Device
+	ID                 int
+	Target             string
+	Root               string
+	Attributes         uint64
+	Propagation        uint64
+	SourceFD           int
+	Children           []mountReplacement
+	TargetFD           int
+	SharedParentID     int
+	SharedParentTarget string
 }
 
 type namespaceLock struct {
@@ -78,6 +80,15 @@ func lockNamespace(inode uint64) func() {
 	}
 }
 
+func safeRecoverySharedParent(parent, target string) bool {
+	for _, root := range []string{"/proc", "/sys"} {
+		if (parent == root || strings.HasPrefix(parent, root+"/")) && strings.HasPrefix(target, parent+"/") {
+			return true
+		}
+	}
+	return false
+}
+
 func mountPlan(reader io.Reader, allowed []Device) ([]mountReplacement, error) {
 	mounts, err := mountinfo.GetMountsFromReader(reader, nil)
 	if err != nil {
@@ -92,6 +103,7 @@ func mountPlan(reader io.Reader, allowed []Device) ([]mountReplacement, error) {
 		byID[mount.ID] = mount
 	}
 	var plan []mountReplacement
+	var unsupported error
 	for _, mount := range mounts {
 		if mount.FSType != "fuse" || mount.Source != "sysruncfs" || !devices[Device{uint32(mount.Major), uint32(mount.Minor)}] {
 			continue
@@ -100,14 +112,27 @@ func mountPlan(reader io.Reader, allowed []Device) ([]mountReplacement, error) {
 			return nil, fmt.Errorf("invalid FUSE mount path")
 		}
 		item := mountReplacement{device: Device{uint32(mount.Major), uint32(mount.Minor)}, ID: mount.ID, Target: mount.Mountpoint, Root: mount.Root, Propagation: unix.MS_PRIVATE}
-		// move_mount attaches over the target through its parent mount. A shared
-		// parent would propagate the replacement to peers outside this namespace.
+		skip := false
+		// move_mount attaches over the target through its parent. Convert only
+		// the container's proc/sys parent to a slave in the helper before any
+		// replacement, so recovery cannot propagate mounts out of this namespace.
 		if parent := byID[mount.Parent]; parent != nil {
 			for _, option := range strings.Fields(parent.Optional) {
 				if strings.HasPrefix(option, "shared:") {
-					return nil, fmt.Errorf("%w: parent of %s is shared", ErrUnsupportedPropagation, item.Target)
+					if !safeRecoverySharedParent(parent.Mountpoint, item.Target) {
+						if unsupported == nil {
+							unsupported = fmt.Errorf("%w: parent of %s is shared", ErrUnsupportedPropagation, item.Target)
+						}
+						skip = true
+						break
+					}
+					item.SharedParentID = parent.ID
+					item.SharedParentTarget = parent.Mountpoint
 				}
 			}
+		}
+		if skip {
+			continue
 		}
 		for _, option := range strings.Fields(mount.Optional) {
 			if option == "unbindable" {
@@ -151,6 +176,7 @@ func mountPlan(reader io.Reader, allowed []Device) ([]mountReplacement, error) {
 	}
 	plan = visible
 	// Keep complete child subtrees when replacing their FUSE parent.
+	skipped := make(map[int]bool)
 	for i := range plan {
 		parent := &plan[i]
 		for _, child := range mounts {
@@ -176,19 +202,36 @@ func mountPlan(reader io.Reader, allowed []Device) ([]mountReplacement, error) {
 					return nil, fmt.Errorf("invalid child mount path %s", m.Mountpoint)
 				}
 				if strings.Contains(m.Optional, "shared:") || strings.Contains(m.Optional, "master:") || strings.Contains(m.Optional, "propagate_from:") || strings.Contains(m.Optional, "unbindable") {
-					return nil, fmt.Errorf("%w: child mount %s", ErrUnsupportedPropagation, m.Mountpoint)
+					if unsupported == nil {
+						unsupported = fmt.Errorf("%w: child mount %s", ErrUnsupportedPropagation, m.Mountpoint)
+					}
+					skipped[parent.ID] = true
+					break
 				}
 				if m.FSType == "fuse" && m.Source == "sysruncfs" && devices[Device{uint32(m.Major), uint32(m.Minor)}] {
-					return nil, fmt.Errorf("nested disconnected FUSE child: %s", m.Mountpoint)
+					if unsupported == nil {
+						unsupported = fmt.Errorf("%w: nested disconnected FUSE child %s", ErrUnsupportedPropagation, m.Mountpoint)
+					}
+					skipped[parent.ID] = true
+					break
 				}
 				if m.ID != child.ID {
 					subtree.Children = append(subtree.Children, mountReplacement{ID: m.ID, Target: m.Mountpoint})
 				}
 			}
+			if skipped[parent.ID] {
+				break
+			}
 			parent.Children = append(parent.Children, subtree)
 		}
 	}
-	return plan, nil
+	visible = plan[:0]
+	for _, item := range plan {
+		if !skipped[item.ID] {
+			visible = append(visible, item)
+		}
+	}
+	return visible, unsupported
 }
 
 func openRootPath(rootfd int, path string) (int, error) {
@@ -237,6 +280,16 @@ func processAlive(pidfd int) error {
 	}
 }
 
+// The helper keeps a host procfs directory FD while it enters a container's
+// mount namespace. A container procfs mounted for a child PID namespace cannot
+// resolve the helper's host PID through /proc/self/fd.
+func detachPinnedMount(hostFDDir, targetFD int) error {
+	if err := unix.Fchdir(hostFDDir); err != nil {
+		return err
+	}
+	return unix.Unmount(strconv.Itoa(targetFD), unix.MNT_DETACH)
+}
+
 // RepairMounts replaces only explicitly allowed, dead sysruncfs devices. Paths
 // are resolved from pinned roots; only mount FDs cross into the helper process.
 // Success does not repair already-open file descriptors on the old connection.
@@ -269,16 +322,16 @@ func RepairMounts(ctx context.Context, pid int, base, containerID string, allowe
 	if err != nil {
 		return nil, err
 	}
-	plan, err := mountPlan(info, allowed)
+	plan, planErr := mountPlan(info, allowed)
 	info.Close()
-	if err != nil {
-		return nil, err
+	if planErr != nil && !errors.Is(planErr, ErrUnsupportedPropagation) {
+		return nil, planErr
 	}
 	if err := processAlive(pidfd); err != nil {
 		return nil, err
 	}
 	if len(plan) == 0 {
-		return nil, nil
+		return nil, planErr
 	}
 	sourceRoot, err := unix.Open(filepath.Join(base, containerID), unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
 	if err != nil {
@@ -388,7 +441,7 @@ func RepairMounts(ctx context.Context, pid int, base, containerID string, allowe
 		ready = append(ready, *item)
 	}
 	if len(ready) == 0 {
-		return nil, nil
+		return nil, planErr
 	}
 	data, err := json.Marshal(ready)
 	if err != nil {
@@ -434,7 +487,7 @@ func RepairMounts(ctx context.Context, pid int, base, containerID string, allowe
 	if decodeErr != nil {
 		return nil, fmt.Errorf("mount recovery helper result: %w", decodeErr)
 	}
-	return completed, nil
+	return completed, planErr
 }
 
 // RunMountHelper must run in a dedicated re-exec process which exits directly
@@ -455,6 +508,14 @@ func RunMountHelper() error {
 		return err
 	}
 	defer unix.Close(fdinfo)
+	// Keep the host procfs fd directory pinned before entering the container's
+	// mount namespace. Its /proc may belong to a child PID namespace and cannot
+	// resolve this helper's host PID through /proc/self/fd.
+	hostFDDir, err := unix.Open("/proc/self/fd", unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(hostFDDir)
 	helperMountID := func(fd int) (int, error) {
 		return mountIDAt(fdinfo, strconv.Itoa(fd))
 	}
@@ -500,6 +561,30 @@ func RunMountHelper() error {
 	if err := unix.Setns(3, unix.CLONE_NEWNS); err != nil {
 		return fmt.Errorf("enter target mount namespace: %w", err)
 	}
+	preparedParents := make(map[int]bool)
+	for _, item := range plan {
+		if item.SharedParentID == 0 || preparedParents[item.SharedParentID] {
+			continue
+		}
+		parent, err := openRootPath(4, item.SharedParentTarget)
+		if err != nil {
+			return fmt.Errorf("open shared parent %s: %w", item.SharedParentTarget, err)
+		}
+		id, err := helperMountID(parent)
+		if err != nil || id != item.SharedParentID {
+			unix.Close(parent)
+			return fmt.Errorf("shared parent changed: %s", item.SharedParentTarget)
+		}
+		// A slave never forwards the replacement to peers. If the shared mount
+		// has no master, Linux makes it private. This changes propagation only
+		// in the target namespace.
+		err = unix.MountSetattr(parent, "", unix.AT_EMPTY_PATH, &unix.MountAttr{Propagation: unix.MS_SLAVE})
+		unix.Close(parent)
+		if err != nil {
+			return fmt.Errorf("make recovery parent slave %s: %w", item.SharedParentTarget, err)
+		}
+		preparedParents[item.SharedParentID] = true
+	}
 	for _, item := range plan {
 		pinned, err := helperMountID(item.TargetFD)
 		if err != nil || pinned != item.ID {
@@ -536,7 +621,7 @@ func RunMountHelper() error {
 		// An overmount leaves the disconnected FUSE mount hidden in mountinfo.
 		// Detach it while it is still the visible target, then resolve the
 		// underlying destination and install the prepared replacement.
-		if err := unix.Unmount(fmt.Sprintf("/proc/self/fd/%d", target), unix.MNT_DETACH); err != nil {
+		if err := detachPinnedMount(hostFDDir, target); err != nil {
 			unix.Close(target)
 			return fmt.Errorf("detach disconnected mount %s: %w", item.Target, err)
 		}

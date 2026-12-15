@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/w7panel/sysrunc/fs/handler/implementations"
+	"github.com/w7panel/sysrunc/fs/recovery"
 )
 
 // Role identifies an independently supervised sysrunc-fs worker process.
@@ -62,10 +64,21 @@ type RepairRequest struct {
 }
 
 type repairResponse struct {
-	ID    uint64   `json:"id,omitempty"`
-	Paths []string `json:"paths,omitempty"`
-	Data  []byte   `json:"data,omitempty"`
-	Error string   `json:"error,omitempty"`
+	ID          uint64   `json:"id,omitempty"`
+	Paths       []string `json:"paths,omitempty"`
+	Data        []byte   `json:"data,omitempty"`
+	Error       string   `json:"error,omitempty"`
+	Unsupported bool     `json:"unsupported,omitempty"`
+}
+
+func repairResponseError(response repairResponse) error {
+	if response.Error == "" {
+		return nil
+	}
+	if response.Unsupported {
+		return fmt.Errorf("%w: %s", recovery.ErrUnsupportedPropagation, response.Error)
+	}
+	return fmt.Errorf("%s", response.Error)
 }
 
 type procRequest struct {
@@ -109,6 +122,7 @@ func runFuseContainer(ctx context.Context, requests <-chan fuseRequest,
 			response := repairResponse{Paths: paths}
 			if err != nil {
 				response.Error = err.Error()
+				response.Unsupported = errors.Is(err, recovery.ErrUnsupportedPropagation)
 			}
 			select {
 			case request.response <- response:
@@ -948,8 +962,8 @@ func (s *Supervisor) request(ctx context.Context, role Role, command message) (r
 		if reply.err != nil {
 			return repairResponse{}, reply.err
 		}
-		if reply.response.Error != "" {
-			return reply.response, fmt.Errorf("%s", reply.response.Error)
+		if err := repairResponseError(reply.response); err != nil {
+			return reply.response, err
 		}
 		return reply.response, nil
 	}

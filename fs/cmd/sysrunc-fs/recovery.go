@@ -123,7 +123,20 @@ const (
 	repairUnchanged
 	repairReplaced
 	repairUnsupported
+	repairProgress
 )
+
+const maxNestedRepairPasses = 16
+
+func (r *recoveryRunner) repairNested(ctx context.Context, pid uint32, c state.RestartContainer, devices []uint32) repairResult {
+	for range maxNestedRepairPasses {
+		result := r.repair(ctx, pid, c, devices)
+		if result != repairProgress {
+			return result
+		}
+	}
+	return repairFailed
+}
 
 func prepareRecovery(css domain.ContainerStateServiceIface, fss *fuse.FuseServerService, root string, listenerCount int) (*recoveryRunner, error) {
 	brokerRecovery := os.Getenv("SYSRUNC_FD_BROKER_SOCKET") != ""
@@ -311,7 +324,7 @@ func (r *recoveryRunner) repair(ctx context.Context, pid uint32, c state.Restart
 		if refreshErr := r.refreshMountPolicy(c.ID, paths, func(id string, paths []string) error {
 			return state.RefreshRecoveredMounts(r.css, id, paths)
 		}); refreshErr != nil {
-			err = fmt.Errorf("repair error: %v; refresh mount policy: %w", err, refreshErr)
+			err = errors.Join(err, fmt.Errorf("refresh mount policy: %w", refreshErr))
 		}
 	}
 	if err != nil {
@@ -325,6 +338,10 @@ func (r *recoveryRunner) repair(ctx context.Context, pid uint32, c state.Restart
 			r.statsMu.Lock()
 			r.skipped++
 			r.statsMu.Unlock()
+			if len(paths) > 0 {
+				logrus.WithField("container", c.ID).WithField("pid", pid).WithField("paths", len(paths)).Info("partial FUSE recovery; retrying parent mounts")
+				return repairProgress
+			}
 			logrus.WithError(err).WithField("container", c.ID).WithField("pid", pid).Warn("FUSE recovery skipped unsupported namespace")
 			return repairUnsupported
 		}
@@ -475,7 +492,7 @@ func (r *recoveryRunner) run(ctx context.Context) error {
 			}
 			// Only checkpointed, disconnected devices are eligible. Inspect
 			// mount metadata directly rather than block on a FUSE stat.
-			r.repair(ctx, c.PID, c, c.Devices)
+			r.repairNested(ctx, c.PID, c, c.Devices)
 		}
 		r.forgetRecords(dead)
 		r.pruneRepaired(active, complete)
@@ -579,7 +596,7 @@ func (r *recoveryRunner) handleFault(ctx context.Context, fault recovery.Fault) 
 			continue
 		}
 		// The helper pins and revalidates the namespace and mounts before mutation.
-		result := r.repair(ctx, pid, c, []uint32{fault.Device})
+		result := r.repairNested(ctx, pid, c, c.Devices)
 		if result == repairReplaced || result == repairUnchanged && len(owners) == 1 {
 			r.repaired.Store(key, struct{}{})
 			break
@@ -608,7 +625,7 @@ func (r *recoveryRunner) repairSilentNamespaces(ctx context.Context, c state.Res
 			if r.silentDone[c.ID][namespace] {
 				continue
 			}
-			if r.repair(ctx, pid, c, c.Devices) != repairFailed {
+			if r.repairNested(ctx, pid, c, c.Devices) != repairFailed {
 				if r.silentDone == nil {
 					r.silentDone = make(map[string]map[uint64]bool)
 				}

@@ -315,3 +315,27 @@ This is a one-node, two-Pod first-start check of the locally imported admission 
 The sidecar-first change exposed a validation edge: a rootfs entry named `sysrunc-rootfs` could previously pass entry validation and then be replaced by the canonical pause sidecar. Admission now rejects that reserved target. The updated local image `docker.io/library/sysrunc-runtime-agnostic:it-218-20261214d` (image ID `sha256:06f202f801325db86e8538eda5430d9b49155c0fd04123e065d7b98b845455f8`) ran on 218 with admission binary SHA-256 `55f3e03044ab5229f258e7813735beec36dab13f683cdece2e2654544c9a8ed0`. API server dry run denied the reserved target with `container name sysrunc-rootfs is reserved for the rootfs sidecar`, while a normal rootfs request still returned `sysrunc-rootfs,oowy-rockylinux`. An init-container target is rejected by the regular-container lookup and is covered by a unit test. This image was imported locally, not published.
 
 Keep the two test PVCs. The temporary installer DaemonSet image change used `kubectl patch`; the later admission Deployment image change used `kubectl set image`. Helm release values still name the prior image and may overwrite this test setup on a later Helm upgrade. This result covers locally imported images on one outer host node, not a published release or a multi-node rollout.
+
+## `/proc` CPU and memory acceptance
+
+For each Oowy image, create a named FS-enabled Pod with a known CPU and memory
+limit before judging virtualization. On 218, the disposable probes use
+`hostUsers: false`, `sysrunc.io/fs: "true"`,
+`sysrunc.io/seccomp-profile: "true"`, and limits of 2 CPUs and 3 GiB. Check
+the default runc handler and, when crun is in scope, `sysrunc-crun` separately.
+Require a `sysruncfs` mount for `/proc/cpuinfo`, `/proc/meminfo`, and
+`/proc/stat`; two `processor` entries; two numbered `cpu` rows;
+`MemTotal: 3145728 kB`; `cpu.max=200000 100000`; and
+`memory.max=3221225472`. Keep the Pod UID, container start time, and restart
+count with the result. `getconf _NPROCESSORS_ONLN` and `free -m` are useful
+cross-checks. `nproc` may report the host affinity set (72 on 218), because
+CPU quota does not itself narrow `sched_getaffinity`; report this separately
+from the virtual `/proc` result.
+
+When FS recovery is in scope, also re-read those files in pre-existing Pods
+after a graceful `sysrunc-fs` restart without recreating the Pods. Include a
+systemd service process with its own mount namespace, such as
+`systemd-resolved`: its `/proc` and `/sys` parents may be shared and contain
+nested FUSE mounts. Require readable files in both the app namespace and
+service namespace, unchanged Pod UID and app start time, and no continuing
+`FUSE recovery incomplete` errors. Keep business Deployments untouched.

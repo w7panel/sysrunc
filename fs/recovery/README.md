@@ -16,16 +16,24 @@ managed by the snapshotter.
 On startup, FS recreates registered views and listeners. BPF reports ENOTCONN/EIO
 on checkpointed FUSE devices, deduplicated per namespace/device for one second.
 The helper pins the target namespace and root, clones only the matching sysruncfs
-mounts, retains their access flags and overlays the old mounts. One startup scan
-checks registered containers and mount namespaces in their cgroup subtrees;
+mounts, retains their access flags and overlays the old mounts. It also pins the
+host procfs FD directory before entering a container mount namespace: the
+container's `/proc/self` may not resolve the helper's host PID. Nested FUSE
+mounts are repaired from leaves toward parents, with a fresh mount scan between
+passes. A shared parent under `/proc` or `/sys` is changed to a slave in the
+target namespace before replacement so the new mount cannot propagate outward.
+If that parent has no master, Linux makes it private; later mount propagation
+from its former peer group is no longer received in that namespace. One
+startup scan checks registered containers and mount namespaces in their cgroup subtrees;
 subsequent recovery uses BPF fault events. The scan does not inspect unrelated
 host processes. New opens recover; already-open descriptors remain attached to
 the disconnected session.
 No host `/proc` passthrough is used.
 
 This is same-boot graceful replacement, not crash recovery. A dirty checkpoint,
-PID reuse, unknown prior mounts, incomplete registration, a shared parent of a
-replacement target, unsupported child-mount propagation, or a replacement
+PID reuse, unknown prior mounts, incomplete registration, a shared parent
+outside `/proc` or `/sys`, unsupported child-mount propagation that remains
+after leaf repair, or a replacement
 hiding child mounts is rejected. The first installation over a
 legacy daemon requires recreating its affected containers: that daemon has neither
 a checkpoint nor retained listeners. Subsequent restart validation must preserve
