@@ -2355,3 +2355,50 @@ created UID `335dccd7-57bc-4197-a765-2b5038c11db5`. The skill's
 original writable rootfs configuration. This validates the locally imported
 installer image on one 218 node; it is not a published image or multi-node
 rollout.
+
+### 218 published recovery fixes and outer workload recheck (2026-12-15)
+
+The next published image,
+`ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:218-20261215-stopped-b9a362b`
+(digest `sha256:a8172e71bf07d191c3d92b309da9dabf771414d94305383b87bd8ac93fdfce85`),
+was installed as Helm revision 42. Its recovery scan had 68 candidates,
+61.277 seconds, 160 attempts, 120 successes, 34 unsupported attempts, one
+stopped task, and one failure. The failure was an `ENOENT` for PID 2835405
+of the `sysrunc-crun-rootfs-nginx-218` sidecar; that PID disappeared, and a
+later repair of the same container succeeded. Worker IPC now preserves
+`ENOENT`, and the manager counts it as an exited target only after verifying
+that `/proc/<pid>/stat` is also absent. The worker and manager regression
+tests, `go test -race -timeout=5m ./worker ./cmd/sysrunc-fs`, and
+`go test ./...` passed in `fs/`.
+
+Image `ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:218-20261215-stale-03513ed`
+(digest `sha256:434a1341890e151b8973b61ab83776c6236aaab7007a31074337c8b10ea054d6`)
+was installed as Helm revision 43. The installed `/usr/bin/sysrunc-fs`
+SHA-256 matched the image and local build:
+`5e6d38ad89dd2fd61159a787447d201ba073d8d891379cc51687b529af61c0ce`.
+The node returned Ready with `sysrunc-runtime=running`. Its completed scan
+reported 68 candidates, 71.165 seconds, 138 attempts, 108 successes, 27
+unsupported attempts, one stopped task, two old-FD events, and **zero
+failures**. This run did not naturally reproduce the vanished-PID race, so
+the specific `ENOENT` classification is established by regression tests;
+the installed-node run establishes zero failures for this scan.
+
+Across revision 43, the existing `hostUsers:false` Rocky 10 and Ubuntu 22.04
+FS systemd Pods retained UIDs `5c3de7d7-478a-4816-8d35-3e31ff50559c`
+and `c3197f3a-98f4-43b0-a5a2-b2bbfd5f5d60`, Ready state, zero restarts,
+and original start times. Both reported `systemctl is-system-running=running`,
+14 `sysruncfs` mounts, seccomp mode 2, two virtual processors, and virtual
+`MemTotal: 3145728 kB`. The Ubuntu 26.04 RuntimeClass test Pod was deleted
+by the installer. With its PVC retained, it was recreated as UID
+`d7eb70fb-5940-4088-84cd-dd2697dc88b8`; the skill's systemd checker
+passed its 30-second window with zero restarts.
+
+The Rocky Docker recheck Pod used its retained dedicated PVC. After a
+transient DNS UDP `EPERM` on its first pull, a retry pulled
+`ccr.ccs.tencentyun.com/afan-public/nginx:latest`; its runc child returned
+HTTP 200 through bridge networking and published port `18083`. After
+revision 43, Rocky and Ubuntu Docker services remained active with the
+`vfs` driver and running CCR nginx children. Rocky port `18083`, Ubuntu
+port `18082`, and the Ubuntu child bridge address returned HTTP 200; CCR
+`/v2/` returned the expected unauthenticated 401. These are outer 218
+workload results. CKM inner K3s was outside this recheck.
