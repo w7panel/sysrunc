@@ -22,6 +22,14 @@ external HTTP, and published port checks in each requested combination.
 
 Before changing a cluster, identify the kubeconfig, cluster, namespace, dedicated CKM if L1, workload name, selected upstream runtime, image or binary digest, Chart release/revision, and PVCs. Use named disposable workloads; keep persistent test data available for review. Do not select a business CKM or delete PVCs by discovery. A locally imported image proves a source build, not a published release.
 
+On 218, an installer update that changes Sysrunc binaries deletes Pods whose
+`runtimeClassName` is `sysrunc`; it does not select default-runc Pods by this
+rule. Record the old Pod UID before upgrading. If a named disposable systemd
+Pod is deleted, recreate it from its saved manifest with the same PVC and run
+the checker on the new UID. Recovery errors for containers stopped by that
+deletion must be correlated with the deletion log before classifying them as
+failures of still-running workloads.
+
 ## Proof sequence
 
 1. For code changes, run relevant tests in `fs/`. To prove actual FUSE and two unchanged runtimes, use the opt-in `TestOCIRealFuseIntegration` instructions in `RUNTIME_AGNOSTIC_VALIDATION.md`; its isolated containerd CRI case and real `/dev/fuse` are distinct from the mock mount RPC test. Record any skipped prerequisites.

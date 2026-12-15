@@ -2313,3 +2313,45 @@ restarts. A Pod can remain Ready while virtual-file reads fail during the
 remaining scan window. This is a manually staged source build, not an
 installer image, published release, or multi-node validation. The original
 Sysbox business Pod's old-descriptor CPU issue remains separate.
+
+### 218 Helm installer verification of parallel recovery (2026-12-15)
+
+The locally built image
+`ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:218-20261215-parallel-fc69a8d`
+was imported into 218 containerd without publishing it to CCR. With the
+revision 40 values preserved, Helm upgraded `default/w7panel-sysrunc` to
+revision 41. The rendered installer and admission workloads used that image,
+and the installer completed with node label `sysrunc-runtime=running`.
+`sysrunc-fs`, `sysrunc-snapshotter`, and K3s were active. The installed FS,
+OCI wrapper, and prep SHA-256 hashes were respectively
+`daf806960707bcbfa75a6e12b48158126adb7a57048077062f12d2c481678789`,
+`8a16dc2a770b18a86c95af021825d838d9d714a0267d315a0ab7eb5020732a3b`,
+and `cdfb584842c476e4d0aa1222267453b42e9de1613f281cda3291b8896f036b8f`,
+matching the image binaries. The loaded default `runc` handler retained the
+Sysrunc snapshotter and `/usr/bin/sysrunc-oci-runtime`; its runtime file
+selected K3s's unmodified runc. Both current Oowy systemd probe sandboxes
+had an empty CRI `runtimeHandler`.
+
+The installer's FS restart scanned 68 candidates in 48.088 seconds: 132
+attempts, 102 successes, 25 unsupported attempts, two old-FD events, and
+three failures. Those three logs said `FUSE container task stopped` while the
+installer was deleting `runtimeClassName: sysrunc` Pods. The installer
+deletion rule does not select the default-runc probes. Rocky 10 UID
+`5c3de7d7-478a-4816-8d35-3e31ff50559c` and Ubuntu 22.04 UID
+`c3197f3a-98f4-43b0-a5a2-b2bbfd5f5d60` retained their original container
+start times, Ready state, and zero restarts after the install and another
+30 seconds. Both remained `systemctl is-system-running=running` with no
+failed units, active basic and multi-user targets, 14 `sysruncfs` mounts,
+`Seccomp: 2`, a nonidentity UID map, two virtual CPUs, and virtual
+`MemTotal: 3145728 kB` against `cpu.max=200000 100000` and
+`memory.max=3221225472`. Ubuntu's `systemd-resolved` gained zero CPU ticks
+over a five-second sample. Virtual `boot_id`, CPU, and memory reads succeeded
+after recovery.
+
+The installer deleted the dedicated Ubuntu 26.04 `sysrunc` RuntimeClass test
+Pod; its PVC was retained. Reapplying the saved manifest with that PVC
+created UID `335dccd7-57bc-4197-a765-2b5038c11db5`. The skill's
+`check-systemd.sh` passed its 30-second window with zero restarts and the
+original writable rootfs configuration. This validates the locally imported
+installer image on one 218 node; it is not a published image or multi-node
+rollout.
