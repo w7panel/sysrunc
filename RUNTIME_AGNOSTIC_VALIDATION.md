@@ -2199,5 +2199,17 @@ Reading, writing the same value, and reading back passed for all three keys:
 `32768`, `1024`, and `0 2147483647`. The Pod stayed Ready with zero restarts
 and unchanged `2026-12-15T10:06:40Z` start time after more than 30 seconds.
 `Unconfined` is only a probe setting to isolate the FS write path, not an
-acceptance requirement for business Pods. This confirms same-value writes on
-one 218 node; it does not test changing a virtual value or other sysctl keys.
+acceptance requirement for business Pods. Same-value writes passed on this
+218 node.
+
+The same disposable Pod then tested a real virtual-value change on
+`/proc/sys/net/ipv4/neigh/default/gc_thresh1`. Its initial value was `2048`.
+An exit-trapped command wrote `2049`, read back `2049`, and restored `2048`.
+During a second 15-second changed-value window, the test Pod read `2049`,
+while a separate Rocky FS Pod read `2048` and the host-network probe read
+`2048`. A separate host check used `nsenter -t 1 -n -m` from the privileged
+installer Pod and also read the raw host value `2048` while the test Pod held
+`2049`. The auto-restore command exited successfully; the test Pod remained
+Ready with zero restarts and its original UID. This confirms isolation of
+this virtual key during an actual value change. Other mutable sysctl keys
+remain untested.

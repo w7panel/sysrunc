@@ -51,5 +51,11 @@ Recheck the host values afterward and require the Pod UID, Ready state,
 start time, and restart count to remain stable for 30 seconds. A default
 AppArmor profile can reject the open before FS handles it; record that as an
 AppArmor result, not a virtual-sysctl failure.
+To verify a changed virtual value without modifying a live host setting,
+use `net.ipv4.neigh.default.gc_thresh1` in this disposable Pod. Save its
+original value, change it by one, and restore it with a shell exit trap.
+While the changed value is still in effect, read the host's value from the
+host network and mount namespaces and read the same key in another Pod.
+Require only the test Pod to see the changed value, then verify restoration.
 
 Do not infer L1 success from L0, systemd success from Docker, or ordinary container success from an FS enabled workload. Use `RUNTIME_AGNOSTIC_VALIDATION.md` for this branch's recorded evidence and open validation gaps.
