@@ -1509,3 +1509,30 @@ the FS restart. No `FUSE recovery incomplete` entry appeared after
 expose 72 host CPUs; this change addresses FUSE recovery, not CPU affinity.
 This is a manually staged single-node source build, not a published installer
 or Helm rollout. An installer reconciliation could replace the binary.
+
+### 218 Ubuntu/Rocky resource view recheck (2026-12-15)
+
+The four 2 CPU / 3 GiB Oowy probes above remained Ready with zero restarts.
+Ubuntu 22.04 and Rocky Linux 10 under both default runc and `sysrunc-crun`
+again reported two `/proc/cpuinfo` processors, two `/proc/stat` CPU rows,
+`/sys/devices/system/cpu/online=0-1`, `MemTotal: 3145728 kB`,
+`cpu.max=200000 100000`, and `memory.max=3221225472`. `/proc/loadavg` and
+`/proc/pressure/cpu` were readable and cgroup scoped. `nproc` and
+`Cpus_allowed_list` still showed the host's 72 CPUs, so affinity based CPU
+discovery remains a separate gap. The two existing writable-rootfs probes
+without CPU or memory limits showed 72 CPUs and 63457612 kB, consistent with
+their unbounded cgroups.
+
+One default-runc Ubuntu probe initially exposed 34 host device rows through
+`/proc/diskstats` even though the file was FUSE mounted. Its cgroup `io.stat`
+existed but was empty; the renderer incorrectly fell back to host diskstats.
+The renderer now treats an empty `io.stat` as a valid empty cgroup view.
+`go test ./...` passed in `fs/`. The corrected static `sysrunc-fs`, SHA-256
+`8c20b92fd0395eb944e4e1176a0a0e707adebee5ea7ecd9d0cb3ac3a90dae8e0`,
+was staged on 218 and the service restarted. Its predecessor remains at
+`/usr/bin/sysrunc-fs.backup-20261215-diskstats`. After recovery completed,
+the Ubuntu probe had zero diskstats rows for zero `io.stat` rows; Rocky and
+the two crun probes had two scoped device rows each. All four again read two
+processors and 3 GiB, as did the pre-existing Rocky business Pod. Immediately
+after the FS restart, three probes briefly returned disconnected FUSE reads
+while mount recovery ran; a subsequent read succeeded without Pod restarts.

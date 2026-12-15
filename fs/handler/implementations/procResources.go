@@ -521,7 +521,9 @@ func passThroughProcResource(path string) resourceReader {
 
 func readDiskstats(req *domain.HandlerRequest) ([]byte, error) {
 	cg := pruneInitScopeCgroup(cgroupForReq(req))
-	if data, ok := cg.readV2("io.stat"); ok && data != "" {
+	// An empty io.stat means this cgroup has not done any accounted I/O yet.
+	// It is still a valid cgroup-scoped view; falling back would expose host I/O.
+	if data, ok := cg.readV2("io.stat"); ok {
 		return diskstatsFromIOStat(data), nil
 	}
 	if data, ok := diskstatsFromBlkIO(cg); ok {
