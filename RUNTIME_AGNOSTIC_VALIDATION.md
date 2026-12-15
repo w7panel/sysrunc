@@ -1732,16 +1732,16 @@ recreated pre-existing `sysrunc` Pods; the Rocky business Pod returned as
 `oowy-rockylinux-fidlvfwa-7cf48d5cdb-9jxh7`, 2/2 Ready with zero restarts,
 and read two CPUs and `MemTotal: 3145728 kB` through `/proc`.
 
-The two existing default-runc resource probes were still marked Ready after
-the FS service restart, but their `/proc/cpuinfo`, `/proc/stat`, and
-`/proc/meminfo` FUSE reads failed with `Transport endpoint is not connected`.
-Their cgroup limit files remained readable. These disposable Pods had no
-PVC; they were recreated from their saved original Pod manifests. New UIDs
-were `39846a22-7dd9-40d4-9263-0e5865582222` (Ubuntu) and
+The two existing default-runc resource probes were still marked Ready during
+the FS recovery scan, but their `/proc/cpuinfo`, `/proc/stat`, and
+`/proc/meminfo` FUSE reads briefly failed with `Transport endpoint is not
+connected`. Their cgroup limit files remained readable. These disposable
+Pods had no PVC and were recreated from their saved original manifests before
+the recovery scan's completion was checked. New UIDs were
+`39846a22-7dd9-40d4-9263-0e5865582222` (Ubuntu) and
 `9f069f24-0700-443a-aa4e-4de56924991c` (Rocky). Both became Ready with
-zero restarts and working `sysruncfs` mounts. This is a rollout recovery gap:
-an FS restart can leave an otherwise Ready, non-`sysrunc` Pod with stale FUSE
-mounts until that Pod is recreated.
+zero restarts and working `sysruncfs` mounts. This first rollout observation
+alone cannot establish whether recreation was necessary.
 
 All four 2 CPU / 3 GiB probes then passed the same checks: Ubuntu and Rocky
 under default runc and `sysrunc-crun` each showed two `/proc/cpuinfo`
@@ -1759,5 +1759,33 @@ The dedicated CKM `k3k-console-164315/ckm-sysrunc-crun-k3s-1214` remained
 the inner K3s node and all five inner Pods were Ready. The inner Nginx
 Service `10.53.10.8:80` returned its page, and the inner PVC marker
 `ckm-k3s-pvc-1214-ok` remained readable. The local installer rollout thus
-passed fresh resource probes and CKM health checks, with the stale-FUSE
-recovery gap above still open.
+passed fresh resource probes and CKM health checks. A controlled restart
+below tests whether old Pod mounts recover without recreation.
+
+### 218 controlled FS restart with existing Pod UIDs (2026-12-15)
+
+The same installed `sysrunc-fs` was restarted at 05:55:49 UTC, without a
+binary or Pod change. At 05:56:12 UTC, the existing Ubuntu and Rocky
+default-runc probes both returned `Transport endpoint is not connected` for
+`/proc/cpuinfo` and `/proc/meminfo` while the startup recovery scan was still
+running. The FS journal recorded mount repairs for their container IDs and
+reported `FUSE recovery counters` at 05:56:39 UTC: 53 candidates, 96
+successful repairs, four failed attempts, and 23 unsupported attempts.
+At 05:56:54 UTC, after that scan, both probes read two CPUs,
+`MemTotal: 3145728 kB`, and `procs_running 0`. Their UIDs remained
+`39846a22-7dd9-40d4-9263-0e5865582222` and
+`9f069f24-0700-443a-aa4e-4de56924991c`, with zero restarts. This proves
+the observed disconnected reads were transient during recovery; the earlier
+claim that these Pods required recreation was incorrect. Pod Ready status
+alone is not sufficient during the scan.
+
+The journal also recorded transient repairs failing at `/sys/kernel/debug`
+and `/sys/kernel/tracing` for the Ubuntu resource probe and an existing Oowy
+Ubuntu Pod. It had no further `FUSE recovery incomplete` entries after the
+scan; both Pods subsequently resolved those paths and read `/proc` files.
+The two unbounded writable-rootfs Ubuntu/Rocky Pods still had active Docker
+services with the configured `vfs` driver and read their node-capacity
+`/proc` values. The dedicated CKM Server remained Running with zero
+restarts; its inner K3s node was Ready and the inner Nginx Service returned
+its page. The test shows eventual FUSE recovery for these workloads, while
+reads during the recovery window can fail and callers need to retry.
