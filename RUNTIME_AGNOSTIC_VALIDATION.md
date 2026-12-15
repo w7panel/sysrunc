@@ -2486,7 +2486,7 @@ and reads the same value through the virtual `/proc/sys` mount. The test
 exposed a stale FS cache value of 4096 even though the kernel network
 namespace had 2048. `ContainerMount` now copies successful OCI sysctl
 values into the container cache and, for supported virtual keys, the proc
-worker. This source change has not been installed as a 218 Helm release.
+worker. The installed-node check follows below.
 
 Local `go test ./...` passed. On 218, the updated source was staged under
 `/tmp/sysrunc-oci-tty-20261215` and run from a host systemd unit in a private
@@ -2502,3 +2502,53 @@ The installer-container chroot entrance had previously caused OCI `exec` to
 return `ENOENT` even for a plain runc container without FS. The host systemd
 entrance passed the same `exec` assertion; the chroot result was a test
 entrance artifact, not an FS regression.
+
+### 218 installed OCI sysctl cache and host systemd recheck (2026-12-15)
+
+Commit `b843cb5` was built as a local, unpublished image
+`docker.io/library/sysrunc-runtime-agnostic:it-218-b843cb5` (image ID
+`sha256:da7b73cdd5138c2f8d916d4c9adc927205caa74b62320602e03e4a3082c86b91`),
+imported into 218 containerd, and installed with the revision 43 Helm values
+preserved as revision 44. The installed `/usr/bin/sysrunc-fs` SHA-256
+`b4085c08ea654c121f1239e90a7d979826a7fbb3302c23bde80eb222c021db3c`
+matched the local build. The node returned Ready with label
+`sysrunc-runtime=running`; FS, snapshotter, and K3s were active. The FS
+startup scan covered 68 candidates in 70.603 seconds: 144 attempts, 111
+successes, 27 unsupported, two stopped tasks, four old-FD events, and zero
+repair failures. The stopped tasks coincided with the installer's deletion
+of `runtimeClassName: sysrunc` Pods. The error-level FS journal was empty
+after the scan.
+
+The existing outer `hostUsers:false` Rocky 10 and Ubuntu 22.04 default-runc
+Pods retained UIDs `5c3de7d7-478a-4816-8d35-3e31ff50559c` and
+`c3197f3a-98f4-43b0-a5a2-b2bbfd5f5d60`, Ready state, and zero restarts.
+Both reported `systemctl is-system-running=running`, 14 `sysruncfs` mounts,
+two virtual processors, `MemTotal: 3145728 kB`, and a readable virtual
+`boot_id`. Ubuntu's `systemd-resolved` gained zero CPU ticks in a ten-second
+sample. The old Sysbox Ubuntu business Pod's replacement `systemd-resolved`
+also gained zero ticks in ten seconds; its historical systemd state remained
+`degraded`.
+
+The installer deleted the dedicated Ubuntu 26.04 RuntimeClass Pod. After
+deletion finished, its saved manifest was reapplied with the same PVC. The
+new UID `778a643d-e66f-4ded-9beb-1f6ca91bf8a0` passed the skill's
+systemd checker for 30 seconds with zero app restarts and retained the
+`/root/sysrunc-validation-marker` value `validation-218-20261215`. The
+existing Rocky Docker recheck Pod retained UID
+`5b4c4ca8-549b-4976-ba6d-8fed70212ce5`; Docker was active with the `vfs`
+driver, its CCR Nginx child was running, and published port `18083` returned
+HTTP 200.
+
+A separate outer Pod `sysrunc-oci-sysctl-userns-218` (UID
+`fd716392-ca3f-4f18-b916-9d1e5f44928b`) used default runc,
+`hostUsers:false`, FS, seccomp mode 2, and OCI safe sysctl
+`net.ipv4.ip_unprivileged_port_start=1024`. It was Ready with zero restarts,
+read `1024` through its virtual `/proc/sys`, and the host read the same
+value in that Pod's network namespace. The host network namespace retained
+value `0`. This installed-node check covers the safe sysctl path; the
+`net.core.somaxconn=2048` cache regression is covered by the real-FUSE
+source integration test above.
+The Pod's current CRI sandbox UID matched its Kubernetes UID and had an
+empty `runtimeHandler`. The loaded default `runc` handler used the Sysrunc
+snapshotter and `/usr/bin/sysrunc-oci-runtime`, whose `.runtime` file selected
+K3s's unchanged runc binary.
