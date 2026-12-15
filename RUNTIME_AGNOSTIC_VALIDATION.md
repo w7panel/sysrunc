@@ -1689,3 +1689,25 @@ the cgroup task sampler cannot determine all prior forks. `nproc` and
 `/proc/self/status` still report the host affinity of 72 CPUs. Neither gap
 is closed by the current task-state change. This is a manually staged
 single-node source build, not a published installer or Helm rollout.
+
+### Cumulative fork counter feasibility check (2026-12-15)
+
+The bounded Ubuntu probe was checked for a possible replacement for the host
+`/proc/stat processes` value. `/proc/sys/kernel/ns_last_pid` did not advance
+within a shell invocation even after a new child with a higher namespace PID
+started and one second passed (child PID 2550; reads both returned 2542).
+Moreover, the last allocated PID is not a cumulative fork counter after PID
+reuse or wrap. Neither that sysctl nor the current cgroup task count can
+correctly replace `processes`; the host counter remains an explicit gap.
+
+A local test installer image was built from this commit as
+`ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:218-20261215-procstat-d434d0b`
+(image ID `sha256:4cc5be7605d794792430ab86dc2b6b19f7d3c8ce93d3ccc6167b0dfba936f6fd`).
+Its packaged `sysrunc-fs` hash matches the binary staged on 218. The image
+has not been pushed or installed. A chart render with explicit
+`ociAdapter.upstreamRuntimePath`, `defaultRuncSystemd: true`,
+`defaultRuncRootfs: true`, admission, and snapshotter values kept the current
+default-handler settings; a Helm upgrade using only the release's stored
+values would omit these settings. The installer compares all packaged binary
+hashes and would run its host installation path, including service changes,
+on a full image rollout.

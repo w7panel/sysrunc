@@ -75,6 +75,34 @@ For an existing Pod that predates a handler configuration change, inspect its sa
 
 Record the restart count and `startedAt`, wait at least 30 seconds, and repeat Ready, restart count, `startedAt`, PID 1, cgroup, and systemd target checks. Count a Pod as passed only if it remains Ready, the start time and restart count are unchanged, and all assertions still pass. A Pod that briefly becomes Ready before systemd fails is a failure. Report the four rows individually, including any Pending, StartError, or image pull failure and its events. These Pods do not request a rootfs layer, so they do not establish rootfs persistence or FS mount behavior.
 
+## CPU and memory view for the two images
+
+When resource virtualization is in scope, run a separate FS-enabled Pod for
+each image and requested outer runtime. Give each Pod an explicit CPU and
+memory limit, such as `2` CPUs and `3Gi`, and record its current CRI handler,
+Pod UID, `sysruncfs` mounts, and the installed FS binary hash. Keep a matching
+unlimited Pod as a comparison. Check that `/proc/cpuinfo` processor entries,
+`/proc/stat` per-CPU rows, `/sys/devices/system/cpu/online`, and
+`/proc/meminfo` `MemTotal` agree with the effective cgroup `cpu.max` and
+`memory.max`. For an unlimited Pod, compare against the node capacity instead
+of expecting the limited Pod's values.
+
+Exercise live accounting: run a short, bounded CPU load and compare the
+increase in `cpu.stat usage_usec` with the increase in `/proc/stat` busy
+ticks; allocate and remove a temporary memory file and compare
+`memory.current` with `/proc/meminfo` `MemFree`. Check `btime` against
+`/proc/uptime`, and check that `procs_running` rises during the CPU load and
+returns afterward. Remove the test load and file. Recheck the same files
+after an FS service restart only when that restart is already authorized and
+controlled for the shared node.
+
+Report `/proc/stat` `processes`, `nproc`, and `/proc/self/status`
+`Cpus_allowed_list` separately. `processes` is cumulative forks, so a
+current-task count is not a valid substitute. `nproc` and
+`Cpus_allowed_list` reflect scheduler affinity; a CPU time quota does not
+restrict affinity by itself. Do not claim that every CPU or process view is
+virtualized merely because `/proc/cpuinfo` and `/proc/meminfo` match limits.
+
 ## FS and rootfs follow-up for annotated business Pods
 
 Before adding rootfs or a PVC, use a disposable nginx Pod with `sysrunc.io/fs: "true"` and `sysrunc.io/seccomp-profile: "true"`, no RuntimeClass, and `hostUsers` omitted. This isolates the TAPD seccompProfile webhook path from the rootfs sidecar and user namespace. Require the API server's server-side dry run to inject container `Localhost/sysrunc-fs.json`; an existing Pod `RuntimeDefault` seccomp profile must be rejected as a conflict. In the live Pod require an empty current CRI `runtimeHandler`, the adapter `binary_name`, `Seccomp: 2`, a real `sysruncfs` mount, a readable virtual sysctl, working HTTP, and stable Ready after 30 seconds. Check the host's generated `/var/lib/kubelet/seccomp/sysrunc-fs.json` for the fixed `/run/sysrunc/sysfs-seccomp.sock` listener and all seven notify syscalls. The same checks with `hostUsers: false` cover the user namespace case. Remove the disposable Pod when complete; it needs no PVC.
