@@ -2071,7 +2071,64 @@ real `sysruncfs` mount at `/proc/cpuinfo`, readable virtual `/proc/cpuinfo`
 and `/proc/meminfo`, and the original rootfs marker. DNS resolved
 `ccr.ccs.tencentyun.com`; an in-Pod TLS request to its `/v2/` endpoint
 returned HTTP 401, the expected unauthenticated registry response. The
-updated `check-systemd.sh` passed its 30-second UID, restart-count, and
-`startedAt` stability check. This passes the requested outer
+runtime-validation `check-systemd.sh` passed its 30-second UID, restart-count,
+and `startedAt` stability check. This passes the requested outer
 `hostUsers:false` Ubuntu workload and PVC recreation; other hostUsers modes
 were not revalidated in this run.
+
+The checked-in `skills/sysrunc-runtime-validation/fixtures/systemd-ubuntu-26.yaml`
+was also exercised as an independent outer-host test by changing only its
+Pod name, PVC name, and rootfs path to `sysrunc-systemd-ubuntu-26-fresh-218`.
+It used a new local-path PVC
+`sysrunc-systemd-ubuntu-26-fresh-218-rootfs`; the older fixture PVC was not
+reused. The first Pod UID `95c4ae62-8fb8-48c5-88fb-98c3116b3412` passed
+`skills/sysrunc-runtime-validation/scripts/check-systemd.sh` with zero
+restarts and 30 seconds of stable systemd `running`. It wrote
+`fixture-rootfs-persist-20261215` under `/root`. After
+deleting and recreating only that Pod, the UID changed to
+`dac520a7-0c60-4528-bdbf-ec1f73d0009b`; the new Pod was 2/2 Ready with
+zero restarts, retained the marker, and again passed the checker and its
+30-second stability window. CRI reported the current sandbox as
+`SANDBOX_READY` with handler `sysrunc` and matching Pod UID. The fresh Pod
+and PVC remain available for inspection.
+
+After moving the fixture and checker into `sysrunc-runtime-validation`, its
+own `scripts/check-systemd.sh` passed again against the recreated outer Pod
+with the same UID and zero restarts. The runtime-validation skill now owns
+this experiment-branch test; the older Sysrunc-in-Sysrunc skill is used only
+on `main` per `AGENTS.md`.
+
+A fresh Rocky Linux 10 default-handler Pod
+`default/oowy-rocky-default-runc-userns-fresh-218` was also created on the
+outer host with `hostUsers:false`, no `runtimeClassName`, and direct
+`/sbin/init`. Its UID was `c02567c6-f73d-49e5-b558-fe76498387f9`;
+the matching current CRI sandbox was `SANDBOX_READY` with empty
+`runtimeHandler`. Containerd recorded `sysrunc` as its snapshotter and
+`/usr/bin/sysrunc-oci-runtime` in the runc runtime options. The Pod was 1/1
+Ready with zero restarts and unchanged `startedAt` after more than 30
+seconds. PID 1 was systemd, `is-system-running` returned `running`, no units
+failed, journald and `sshd` were active, cgroup2 `init.scope` was writable,
+and the three kernel mount units each had `ConditionResult=no`. Its UID map
+was nonidentity. Older Rocky Pods created before host revision 40 still
+reported `degraded` from those three mount units; this fresh Pod verifies
+the behavior of the updated adapter without modifying business workloads.
+
+The matching Ubuntu 22.04 default-handler Pod
+`default/oowy-ubuntu-default-runc-userns-fresh-218` used `hostUsers:false`
+and no `runtimeClassName`. Its first direct-init instance (UID
+`2dd39bc6-a2de-4497-85c6-afcdfc5303f7`) became Ready but systemd was
+`degraded` solely because `ssh.service` reported `sshd: no hostkeys
+available`; the image contained no `/etc/ssh/ssh_host_*` files. Journald,
+both main targets, cgroup2, and all three expected kernel-mount condition
+skips were healthy. The same named Pod was recreated with the startup command
+`ssh-keygen -A; exec /sbin/init`. Its new UID
+`4286bea2-7ff0-4dc9-b605-6126d4ebc36a` remained 1/1 Ready with zero
+restarts and unchanged `startedAt` after more than 30 seconds. Systemd was
+`running` with zero failed units; SSH, journald, `basic.target`, and
+`multi-user.target` were active, the UID map was nonidentity, and delegated
+cgroup2 was writable. The current CRI sandbox matched that UID, was
+`SANDBOX_READY` with empty `runtimeHandler`, and containerd recorded the
+`sysrunc` snapshotter and `/usr/bin/sysrunc-oci-runtime` in the runtime
+options. This is an image host-key initialization issue, not a remaining
+adapter failure. The runtime-validation acceptance reference now records
+the bootstrap step for fresh Ubuntu 22.04 tests.

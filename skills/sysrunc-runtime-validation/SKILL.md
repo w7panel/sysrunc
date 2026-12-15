@@ -1,17 +1,17 @@
 ---
 name: sysrunc-runtime-validation
-description: Validate Sysrunc FS with an unchanged OCI runtime on L0 or nested L1, including systemd and Docker workloads. Use for runtime selection, installation, Pod behavior, and persistence checks; use sysrunc-in-sysrunc-test for the older dedicated CKM L2 acceptance history.
+description: Validate Sysrunc FS with an unchanged OCI runtime on the host cluster or inside CKM, including systemd and Docker workloads. Use for runtime selection, installation, Pod behavior, and persistence checks on the runtime-agnostic experiment branch.
 ---
 
 # Sysrunc runtime validation
 
-Validate the runtime that actually handled a workload, its FS behavior, and the workload's own behavior. Treat **L0/L1** as locations and **systemd/Docker** as workload types: run only the combinations relevant to the request, and report each combination separately. In the CKM topology, the L0 target is the explicitly named CKM Server Pod on the host Kubernetes cluster; L1 is K3s inside that CKM. An L1 application Pod is an L2 workload in the older skill's terminology. A sibling Pod on the host cluster is an auxiliary comparison, not proof for the L0 CKM target.
+Validate the runtime that actually handled a workload, its FS behavior, and the workload's own behavior. Treat **L0/L1** as locations and **systemd/Docker** as workload types: run only the combinations relevant to the request, and report each combination separately. In the CKM topology, the L0 target is the explicitly named CKM Server Pod on the host Kubernetes cluster; L1 is K3s inside that CKM. A sibling Pod on the host cluster is an auxiliary comparison, not proof for the L0 CKM target.
 
 This skill covers the FS-owned OCI adapter experiment. `charts/sysrunc/values.yaml` selects an absolute upstream binary with `ociAdapter.upstreamRuntimePath`; an empty value selects the bundled Sysrunc runtime. The wrapper, preparation tool, and hook live under `fs/cmd/sysrunc-oci-*`. Do not count a RuntimeClass name, a Ready Pod, or an FS socket alone as proof that an unchanged runc or crun was used.
 
 ## Choose the target and evidence
 
-Read [targets and runtime identity](references/targets.md) for L0 or L1 setup, installation, and handler checks. Read [workload checks](references/workloads.md) for systemd or Docker. The older [nested acceptance skill](../sysrunc-in-sysrunc-test/SKILL.md) supplies a known L0 systemd fixture and CKM/L2 probes; its fixed `check-status.sh` assumes `BinaryName` ends in `/sysrunc`, so adapt that assertion when the handler selects `sysrunc-oci-runtime`.
+Read [targets and runtime identity](references/targets.md) for L0 or L1 setup, installation, and handler checks. Read [workload checks](references/workloads.md) for systemd or Docker. For an outer Ubuntu 26.04 systemd test with `hostUsers:false`, use this skill's [fixture](fixtures/systemd-ubuntu-26.yaml) and [checker](scripts/check-systemd.sh), with distinct test names and PVCs.
 
 For the Oowy Ubuntu 22.04 and Rocky Linux 10 images on the host cluster's default runc handler, use the [two-image default runc acceptance](references/oowy-default-runc.md). It covers both omitted `hostUsers` and `hostUsers: false` without `runtimeClassName`.
 When validating an alternate outer OCI handler such as `sysrunc-crun`, repeat
@@ -40,4 +40,4 @@ namespace must be able to write and read back the value. Recheck the host
 value afterward. Do not test by raising a live host sysctl. See the 218
 hostNetwork write guard section in `RUNTIME_AGNOSTIC_VALIDATION.md`.
 
-Do not infer L1 success from L0, systemd success from Docker, or ordinary container success from an FS enabled workload. The old [acceptance matrix](../sysrunc-in-sysrunc-test/references/acceptance-matrix.md) remains the detailed historical L0→L1→L2 record; use its evidence where a task specifically involves that topology.
+Do not infer L1 success from L0, systemd success from Docker, or ordinary container success from an FS enabled workload. Use `RUNTIME_AGNOSTIC_VALIDATION.md` for this branch's recorded evidence and open validation gaps.

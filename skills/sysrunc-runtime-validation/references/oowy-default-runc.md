@@ -8,6 +8,16 @@ On 218, use the host cluster kubeconfig and `server1`. Record the kubeconfig con
 
 Create four named disposable Pods, one per matrix row. Each uses `restartPolicy: Always`, `nodeName: server1`, a single `systemd` container, `imagePullPolicy: IfNotPresent`, and `command: ["/sbin/init"]`. Do **not** set `runtimeClassName` or an FS/rootfs annotation. Set `hostUsers` exactly as shown:
 
+For a fresh Ubuntu 22.04 rootfs, the image can lack SSH host keys. Direct
+`/sbin/init` then leaves `ssh.service` failed with `sshd: no hostkeys
+available`, so `is-system-running` is `degraded` even when the OCI adapter
+and systemd targets work. Record that direct-init result, then test a fresh
+named Pod with `command: ["/bin/sh", "-ec", "ssh-keygen -A; exec /sbin/init"]`
+under the same runtime and `hostUsers` mode. Require
+`is-system-running=running`, zero failed units, and active `ssh.service` in
+this initialized Pod. Do not attribute missing image host keys to a runtime
+failure.
+
 | Pod suffix | Image | `hostUsers` |
 | --- | --- | --- |
 | `ubuntu-no-userns` | `registry.cdn.w7.cc/oowy/systemd:ubuntu-22.04` | omit field |
