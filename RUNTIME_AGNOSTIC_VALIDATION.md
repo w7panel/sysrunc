@@ -1451,7 +1451,31 @@ became Ready and read the same marker; the PVC was kept. The outer
 `sysrunc-crun-k3s-rootfs-218` remained 2/2 Running and the host FS service
 remained active. The mirror image edits and containerd tag are test-cluster
 state, not a durable K3s registry configuration. The separate CKM controller
-annotation gap described above remains.
+annotation gap was still unresolved at this point.
+
+### CKM CR with outer `sysrunc-crun` (2026-12-15)
+
+The CKM controller's literal-`sysrunc` check was broadened to recognize
+`sysrunc-*` OCI adapter RuntimeClasses in an isolated `w7panel-ckm` checkout.
+The corresponding API, Deployment generation, and pinned reconciliation tests
+passed. A test image
+`ccr.ccs.tencentyun.com/afan-public/w7panel-ckm:218-20261215-sysrunc-crun-adapter`
+(digest `sha256:65d0ef5e6fc23f6a0afcddfa697838be4bb0e15eca95e151165a6dd910d94f59`)
+was installed on 218's `default/w7panel-ckm` Deployment; its new Pod held
+the `w7panel-ckm.leader.w7panel-ckm` lease.
+
+Only the dedicated `k3k-console-164315/ckm-sysrunc-crun-k3s-1214` CR was
+switched from `sysrunc` to `sysrunc-crun`. The CKM-managed Deployment retained
+`sysrunc.io/rootfs-rw-layer`, set `K3S_SNAPSHOTTER=native`, and created
+Server Pod UID `83c13bb6-95d9-474e-870a-1c2e1bf98841`. It became 2/2
+Ready with zero restarts and `hostUsers: false`; the host CRI sandbox was
+`SANDBOX_READY` with runtime handler `sysrunc-crun`. The CR reported
+`ready/Ready`, its inner K3s node was Ready, and CoreDNS, local-path
+provisioner, and metrics-server were each 1/1 Available. The original inner
+PVC marker `ckm-k3s-pvc-1214-ok` survived the Server replacement, and the
+inner `10.53.10.8:80` Nginx Service returned the welcome page. This closes
+the CKM controller annotation gap noted above for the tested adapter class.
+The controller image is a 218 test tag, not a released CKM version.
 
 ## 218 Oowy `/proc` CPU and memory view (2026-12-14)
 
