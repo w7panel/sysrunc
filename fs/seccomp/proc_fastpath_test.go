@@ -357,6 +357,31 @@ func TestIPVSSnapshotRequiresBackingDirectory(t *testing.T) {
 	}
 }
 
+func TestProcVirtualReadFlagsPreserveNonblockingOpens(t *testing.T) {
+	for _, flags := range []uint64{
+		unix.O_RDONLY,
+		unix.O_RDONLY | unix.O_NONBLOCK,
+		unix.O_RDONLY | unix.O_NONBLOCK | unix.O_CLOEXEC | unix.O_LARGEFILE,
+	} {
+		if !procVirtualReadFlags(flags, 0) {
+			t.Fatalf("rejected virtual read flags %#x", flags)
+		}
+	}
+	for _, flags := range []uint64{
+		unix.O_WRONLY | unix.O_NONBLOCK,
+		unix.O_RDWR | unix.O_NONBLOCK,
+		unix.O_PATH | unix.O_NONBLOCK,
+		unix.O_DIRECTORY | unix.O_NONBLOCK,
+	} {
+		if procVirtualReadFlags(flags, 0) {
+			t.Fatalf("accepted unsupported virtual read flags %#x", flags)
+		}
+	}
+	if procVirtualReadFlags(unix.O_RDONLY|unix.O_NONBLOCK, RESOLVE_IN_ROOT) {
+		t.Fatal("accepted restricted nonblocking open")
+	}
+}
+
 func TestEmulatedFileReadPathCoverage(t *testing.T) {
 	resources := map[string]map[string]*domain.EmuResource{
 		"/proc/sys/fs":                        implementations.ProcSysFs_Handler.EmuResourceMap,

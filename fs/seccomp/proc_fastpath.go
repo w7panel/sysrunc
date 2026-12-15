@@ -101,6 +101,13 @@ func procPlainReadFlags(flags, resolve uint64) bool {
 	return resolve == 0 && flags&^uint64(unix.O_CLOEXEC|unix.O_LARGEFILE) == 0
 }
 
+// O_NONBLOCK has no effect on reads from a regular proc snapshot, but callers
+// such as systemd-resolved use it when opening hostname. Preserve the status
+// flag on the injected descriptor so they do not fall back to a FUSE inode.
+func procVirtualReadFlags(flags, resolve uint64) bool {
+	return procPlainReadFlags(flags&^uint64(unix.O_NONBLOCK), resolve)
+}
+
 func virtualSnapshotAvailable(path string) bool {
 	if virtualSnapshotFiles[path] != "/proc/sys/net/ipv4/vs" {
 		return true
@@ -415,7 +422,7 @@ func readProcHandlerSnapshot(handler domain.HandlerIface, node domain.IOnodeIfac
 }
 
 func (t *syscallTracer) tryProcVirtualOpen(req *sysRequest, notifyFD int32, cntr domain.ContainerIface, path string, flags, resolve uint64) (*sysResponse, bool) {
-	if !procPlainReadFlags(flags, resolve) || procPathMasked(path, cntr.ProcMaskPaths()) || !virtualSnapshotAvailable(path) {
+	if !procVirtualReadFlags(flags, resolve) || procPathMasked(path, cntr.ProcMaskPaths()) || !virtualSnapshotAvailable(path) {
 		return nil, false
 	}
 	if _, ok := t.procVirtualHandler(path); !ok {
@@ -473,6 +480,11 @@ func (t *syscallTracer) tryProcVirtualOpen(req *sysRequest, notifyFD int32, cntr
 		return nil, false
 	}
 	defer unix.Close(memfd)
+	if flags&unix.O_NONBLOCK != 0 {
+		if err := unix.SetNonblock(memfd, true); err != nil {
+			return nil, false
+		}
+	}
 	opener := openat2SyscallInfo{flags: flags, notifyFd: notifyFD, syscallCtx: syscallCtx{reqId: req.ID}}
 	newFD, err := opener.injectFd(memfd)
 	if err != nil {

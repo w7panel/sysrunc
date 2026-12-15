@@ -26,6 +26,7 @@ const ociFuseProbe = `#define _GNU_SOURCE
 #include <stdio.h>
 #include <string.h>
 #include <signal.h>
+#include <fcntl.h>
 #include <sys/statfs.h>
 #include <sys/ioctl.h>
 #include <unistd.h>
@@ -79,6 +80,23 @@ int main(int argc, char **argv) {
         }
         fclose(sysctl);
     }
+    if (argc > 1 && strcmp(argv[1], "foreground-nonblock") == 0) {
+        int fd = open("/proc/sys/kernel/hostname", O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+        if (fd < 0 || !(fcntl(fd, F_GETFL) & O_NONBLOCK)) return 21;
+        char link[128];
+        char path[64];
+        snprintf(path, sizeof(path), "/proc/self/fd/%d", fd);
+        ssize_t size = readlink(path, link, sizeof(link) - 1);
+        if (size < 0 || size >= (ssize_t)sizeof(link) - 1) return 22;
+        link[size] = 0;
+        if (!strstr(link, "memfd:sysrunc-hostname")) {
+            fprintf(stderr, "nonblocking hostname FD is %s, want memfd snapshot\n", link);
+            return 23;
+        }
+        char hostname[128];
+        if (read(fd, hostname, sizeof(hostname)) <= 0) return 24;
+        close(fd);
+    }
     if (argc > 1 && strcmp(argv[1], "foreground-tty") == 0) {
         if (!isatty(0) || !isatty(1) || !isatty(2)) return 17;
         puts("real-fuse-tty-ok");
@@ -98,6 +116,7 @@ int main(int argc, char **argv) {
     if (argc > 1 && (strcmp(argv[1], "foreground") == 0 ||
                      strcmp(argv[1], "foreground-fd") == 0 ||
                      strcmp(argv[1], "foreground-tty") == 0 ||
+                     strcmp(argv[1], "foreground-nonblock") == 0 ||
                      strcmp(argv[1], "foreground-sysctl") == 0)) return 0;
     if (argc > 1 && strcmp(argv[1], "foreground-exit") == 0) return 42;
     if (argc > 1 && strcmp(argv[1], "foreground-signal") == 0) {
@@ -270,7 +289,7 @@ func TestOCIRealFuseIntegration(t *testing.T) {
 		t.Run(filepath.Base(runtimePath), func(t *testing.T) {
 			for _, security := range []string{"standard", "nested-system"} {
 				t.Run(security, func(t *testing.T) {
-					for _, mode := range []string{"create", "run-detached", "run-foreground", "run-foreground-exit", "run-foreground-cleanup", "run-foreground-signal", "run-foreground-fd", "run-foreground-tty", "run-foreground-sysctl"} {
+					for _, mode := range []string{"create", "run-detached", "run-foreground", "run-foreground-exit", "run-foreground-cleanup", "run-foreground-signal", "run-foreground-fd", "run-foreground-tty", "run-foreground-sysctl", "run-foreground-nonblock"} {
 						t.Run(mode, func(t *testing.T) {
 							testOCIRealFuseRuntime(t, binDir, probe, runtimeEnv, security, mode)
 						})
@@ -628,6 +647,8 @@ func testOCIRealFuseRuntime(t *testing.T, binDir, probe, runtimeEnv, security, m
 			spec.Process.Args[1] = "foreground-tty"
 		} else if mode == "run-foreground-sysctl" {
 			spec.Process.Args[1] = "foreground-sysctl"
+		} else if mode == "run-foreground-nonblock" {
+			spec.Process.Args[1] = "foreground-nonblock"
 		}
 	}
 	spec.Process.Terminal = mode == "run-foreground-tty"
