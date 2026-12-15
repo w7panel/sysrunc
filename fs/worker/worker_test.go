@@ -104,6 +104,56 @@ func TestFuseExitedTargetPreservesErrorType(t *testing.T) {
 	}
 }
 
+func TestFuseStoppedTaskPreservesErrorType(t *testing.T) {
+	inputReader, inputWriter := io.Pipe()
+	outputReader, outputWriter := io.Pipe()
+	defer inputWriter.Close()
+	defer outputReader.Close()
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	t.Cleanup(func() { releaseOnce.Do(func() { close(release) }) })
+	done := make(chan error, 1)
+	go func() {
+		defer outputWriter.Close()
+		done <- RunWithRepair(context.Background(), Fuse, inputReader, outputWriter, nil,
+			func(ctx context.Context, _ RepairRequest) ([]string, error) {
+				close(started)
+				<-release
+				return nil, ctx.Err()
+			})
+	}()
+	encoder := json.NewEncoder(inputWriter)
+	for _, command := range []message{
+		{Action: "add", Container: Container{ID: "c", PID: 42}},
+		{ID: 1, Action: "repair", Repair: RepairRequest{ContainerID: "c", PID: 42}},
+	} {
+		if err := encoder.Encode(command); err != nil {
+			t.Fatal(err)
+		}
+	}
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("repair did not start")
+	}
+	if err := encoder.Encode(message{Action: "remove", Container: Container{ID: "c"}}); err != nil {
+		t.Fatal(err)
+	}
+	var response repairResponse
+	if err := json.NewDecoder(outputReader).Decode(&response); err != nil {
+		t.Fatal(err)
+	}
+	if !response.Stopped || !errors.Is(repairResponseError(response), ErrTaskStopped) {
+		t.Fatalf("stopped task repair type was lost: %+v", response)
+	}
+	inputWriter.Close()
+	releaseOnce.Do(func() { close(release) })
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestFuseRepairRequiresLiveContainerTask(t *testing.T) {
 	var input, output bytes.Buffer
 	for _, command := range []message{

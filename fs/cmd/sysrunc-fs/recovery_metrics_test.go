@@ -32,7 +32,7 @@ func TestRecoveryMetricsDoNotWaitForMountRepair(t *testing.T) {
 
 func TestRecoveryMetricsSocket(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "metrics.sock")
-	r := &recoveryRunner{attempts: 3, succeeded: 2, failed: 1, faultEvents: 4, frequentFaults: 1, fallbackScanDuration: 3 * time.Second, fallbackScanCount: 2, fallbackScanCandidates: 7}
+	r := &recoveryRunner{attempts: 3, succeeded: 2, failed: 1, stopped: 1, faultEvents: 4, frequentFaults: 1, fallbackScanDuration: 3 * time.Second, fallbackScanCount: 2, fallbackScanCandidates: 7}
 	for _, elapsed := range []time.Duration{5 * time.Millisecond, 200 * time.Millisecond, 1200 * time.Millisecond} {
 		r.observeDuration(elapsed)
 	}
@@ -56,6 +56,7 @@ func TestRecoveryMetricsSocket(t *testing.T) {
 		"sysrunc_fs_recovery_attempts_total 3\n",
 		"sysrunc_fs_recovery_successes_total 2\n",
 		"sysrunc_fs_recovery_failures_total 1\n",
+		"sysrunc_fs_recovery_stopped_tasks_total 1\n",
 		"sysrunc_fs_recovery_fault_events_total 4\n",
 		"sysrunc_fs_recovery_frequent_fault_processes_total 1\n",
 		"# TYPE sysrunc_fs_recovery_duration_seconds histogram\n",

@@ -27,6 +27,9 @@ const (
 	Ticker Role = "ticker"
 )
 
+// ErrTaskStopped means a container's FUSE worker stopped during a repair.
+var ErrTaskStopped = errors.New("FUSE container task stopped")
+
 type Container struct {
 	ID            string    `json:"id"`
 	PID           int32     `json:"pid"`
@@ -70,6 +73,7 @@ type repairResponse struct {
 	Error       string   `json:"error,omitempty"`
 	Unsupported bool     `json:"unsupported,omitempty"`
 	Stale       bool     `json:"stale,omitempty"`
+	Stopped     bool     `json:"stopped,omitempty"`
 }
 
 func repairResponseError(response repairResponse) error {
@@ -81,6 +85,9 @@ func repairResponseError(response repairResponse) error {
 	}
 	if response.Stale {
 		return fmt.Errorf("%w: %s", syscall.ESRCH, response.Error)
+	}
+	if response.Stopped {
+		return fmt.Errorf("%w: %s", ErrTaskStopped, response.Error)
 	}
 	return fmt.Errorf("%s", response.Error)
 }
@@ -302,7 +309,7 @@ func RunWithRepair(ctx context.Context, role Role, input io.Reader, output io.Wr
 				select {
 				case requests <- fuseRequest{repair: command.Repair, response: responseCh}:
 				case <-done:
-					return repairResponse{Error: "FUSE container task stopped"}
+					return repairResponse{Error: ErrTaskStopped.Error(), Stopped: true}
 				case <-ctx.Done():
 					return repairResponse{Error: ctx.Err().Error()}
 				}
@@ -310,7 +317,7 @@ func RunWithRepair(ctx context.Context, role Role, input io.Reader, output io.Wr
 				case response := <-responseCh:
 					return response
 				case <-done:
-					return repairResponse{Error: "FUSE container task stopped"}
+					return repairResponse{Error: ErrTaskStopped.Error(), Stopped: true}
 				case <-ctx.Done():
 					return repairResponse{Error: ctx.Err().Error()}
 				}

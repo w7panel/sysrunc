@@ -70,6 +70,7 @@ type recoveryRunner struct {
 	silentDone                                      map[string]map[uint64]bool
 	pendingMounts                                   map[string][]string
 	attempts, succeeded, failed, stale, skipped     uint64
+	stopped                                         uint64
 	faultEvents, frequentFaults, droppedFaultEvents uint64
 	duration                                        time.Duration
 	durationCount                                   uint64
@@ -371,6 +372,13 @@ func (r *recoveryRunner) repair(ctx context.Context, pid uint32, c state.Restart
 		}
 	}
 	if err != nil {
+		if errors.Is(err, worker.ErrTaskStopped) {
+			r.statsMu.Lock()
+			r.stopped++
+			r.statsMu.Unlock()
+			logrus.WithField("container", c.ID).WithField("pid", pid).Info("FUSE repair target stopped during recovery")
+			return repairFailed
+		}
 		if errors.Is(err, syscall.ESRCH) {
 			r.statsMu.Lock()
 			r.stale++
@@ -579,7 +587,7 @@ func (r *recoveryRunner) run(ctx context.Context) error {
 		r.fallbackScanDuration += time.Since(scanStarted)
 		r.fallbackScanCount++
 		r.fallbackScanCandidates = candidates
-		logrus.WithFields(logrus.Fields{"attempts": r.attempts, "successes": r.succeeded, "failures": r.failed, "old_fd_events": r.stale, "unsupported": r.skipped, "scan_candidates": candidates, "scan_duration_ms": time.Since(scanStarted).Milliseconds()}).Info("FUSE recovery counters")
+		logrus.WithFields(logrus.Fields{"attempts": r.attempts, "successes": r.succeeded, "failures": r.failed, "old_fd_events": r.stale, "unsupported": r.skipped, "stopped_tasks": r.stopped, "scan_candidates": candidates, "scan_duration_ms": time.Since(scanStarted).Milliseconds()}).Info("FUSE recovery counters")
 		r.statsMu.Unlock()
 	}()
 	err := r.runEvents(ctx, r.handleFault)
@@ -734,7 +742,7 @@ func (r *recoveryRunner) metrics(w http.ResponseWriter, req *http.Request) {
 
 func (r *recoveryRunner) writeMetrics(w io.Writer) {
 	r.statsMu.Lock()
-	values := [8]uint64{r.attempts, r.succeeded, r.failed, r.stale, r.skipped, r.faultEvents, r.frequentFaults, r.droppedFaultEvents}
+	values := [9]uint64{r.attempts, r.succeeded, r.failed, r.stale, r.skipped, r.stopped, r.faultEvents, r.frequentFaults, r.droppedFaultEvents}
 	duration := r.duration
 	durationCount := r.durationCount
 	durationBuckets := r.durationBuckets
@@ -744,7 +752,7 @@ func (r *recoveryRunner) writeMetrics(w io.Writer) {
 	r.statsMu.Unlock()
 	for i, name := range [...]string{
 		"recovery_attempts", "recovery_successes", "recovery_failures", "recovery_old_fd_events",
-		"recovery_unsupported", "recovery_fault_events", "recovery_frequent_fault_processes", "recovery_dropped_fault_events",
+		"recovery_unsupported", "recovery_stopped_tasks", "recovery_fault_events", "recovery_frequent_fault_processes", "recovery_dropped_fault_events",
 	} {
 		fmt.Fprintf(w, "sysrunc_fs_%s_total %d\n", name, values[i])
 	}
