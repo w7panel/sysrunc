@@ -3100,3 +3100,13 @@ IDs. The standalone K3s Deployment was 1/1 Available, its inner projected
 Service returned `default`, its inner PVC marker remained
 `2026-12-16T08:27:36Z`, and all five inner Deployments were Available.
 The standalone test PVC still contributed zero host mount entries.
+
+The follow-up host check listed about 1,373 systemd mount units. A separate
+10-second `perf record -p 1` after cleanup captured 72 samples with no lost
+samples. The visible hot paths included `mnt_reset_table` / `mnt_free_table`
+and path comparison or lookup. This supports continued mount-table work as
+part of the residual PID 1 CPU, but the short sample cannot attribute that
+work to one remaining CKM or prove that all residual CPU is caused by mounts.
+The temporary host perf data file was removed after inspection. A current
+`sysrunc-crun` FS nginx Pod also remained Ready with zero restarts,
+`Seccomp: 2`, and 14 `sysruncfs` mounts.
