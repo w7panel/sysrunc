@@ -11,6 +11,18 @@ This skill covers the FS-owned OCI adapter experiment. `charts/sysrunc/values.ya
 
 ## Choose the target and evidence
 
+For repeated acceptance, use the [scoped acceptance runner](references/runner.md).
+Choose `smoke` for an existing workload, `fresh` after a runtime or FS change,
+`persistence` for rootfs/PVC or recovery changes, and `full` for the requested
+release matrix. Configure explicit disposable Pod names, node-local CRI
+commands, expected handler and runtime, and existing PVCs. The runner checks
+the current sandbox and, with a node command, installed binary hashes. It also
+checks real FS behavior, workload assertions, and stable Pod identity. Its JSON
+result is evidence for those checks only. Keep the manual target, Docker
+network, recovery, and published artifact checks below when they are relevant.
+A 30-second stability window remains required for fresh and persistence
+acceptance.
+
 Read [targets and runtime identity](references/targets.md) for L0 or L1 setup, installation, and handler checks. Read [workload checks](references/workloads.md) for systemd or Docker. For an outer Ubuntu 26.04 systemd test with `hostUsers:false`, use this skill's [fixture](fixtures/systemd-ubuntu-26.yaml) and [checker](scripts/check-systemd.sh), with distinct test names and PVCs.
 
 For the Oowy Ubuntu 22.04 and Rocky Linux 10 images on the host cluster's default runc handler, use the [two-image default runc acceptance](references/oowy-default-runc.md). It covers both omitted `hostUsers` and `hostUsers: false` without `runtimeClassName`.
