@@ -286,10 +286,13 @@ func RunContainerMountHelper() error {
 }
 
 func specialMountPropagation(path string) uint64 {
-	if path == "/var/lib/docker" {
-		// Docker creates overlay rootfs mounts beneath its data directory.
-		// Do not propagate them back into the host's PVC mount: a leftover
-		// child mount would keep the PVC busy after the Pod is deleted.
+	switch path {
+	case "/var/lib/docker", "/var/lib/kubelet", "/var/lib/k0s",
+		"/var/lib/rancher/k3s", "/var/lib/rancher/rke2", "/var/lib/buildkit",
+		"/var/lib/containerd/io.containerd.snapshotter.v1.overlayfs", "/run/k3s":
+		// Runtime and kubelet submounts are live kernel state, not persistent
+		// rootfs data. Keep child mounts off the host PVC so repeated nested
+		// container starts cannot stack mounts in the host namespace.
 		return unix.MS_SLAVE
 	}
 	return unix.MS_SHARED

@@ -2938,3 +2938,40 @@ not contain that tool; rerunning with its installed `curl` passed in all
 four combinations. The fresh four-Pod matrix validates new crun sandbox
 startup; the Docker checks validate recovery of the older crun Pods across
 the Helm upgrade, not fresh Docker package installation in the new Pods.
+
+### 218 standalone K3s Deployment and host mount propagation (2026-12-16)
+
+The `default/sysrunc-standalone-k3s-218` Deployment uses its own `local-path`
+PVC, `hostUsers:false`, `runtimeClassName: sysrunc`, the rootfs sidecar, and
+`rancher/k3s:v1.35.6-k3s1` with the native snapshotter. It has no `Ckm` or
+k3k `Cluster` owner. The initial Pod UID
+`a7e16b6c-89ec-4977-b835-be54fc79f950` reached 2/2 Running with an inner
+Ready node. An inner BusyBox Pod with the default projected service account
+volume reached Running and read its namespace. Inner Docker Hub pulls timed
+out, so the exact pause and BusyBox images were imported from the host K3s
+containerd into the inner containerd before this check.
+
+The first candidate kept the extra `/run/k3s` special mount shared. Host
+PID 1 mountinfo then showed 10 mounts under this test PVC's
+`system/special/run/k3s`, including inner native-snapshotter rootfs binds.
+The test PVC had zero host mounts under `system/special/var/lib/kubelet`.
+This is a failed propagation check even though the inner Pod ran. The fix
+adds `/run/k3s` to the `MS_SLAVE` special paths. Helm revision 55 installed
+`sysrunc-fs` SHA256
+`6afe0f8a26e897f9b2e2c8bac990217f4865ba2145e7b20b49c218a585312b4c`
+on the host and completed with node label `sysrunc-runtime=running`.
+The replacement Pod UID `9a859026-2e2b-4aee-87d3-6e9353ebd4b6` used CRI
+handler `sysrunc`, reached 2/2 Running, and retained the marker under
+`/var/lib/rancher/k3s`. Its `/run/k3s` mount showed `master:1` without a
+`shared:` tag. The inner node again became Ready, and a new BusyBox Pod
+with a projected service account volume reached Running and read its
+namespace. Host mounts under the test PVC's `system/special/run/k3s`
+declined from 10 to 1 during old-Pod teardown; the sole remaining entry
+was the old inner `sysrunc-inner-projected` sandbox's `shm` mount. The new
+inner Pod added no host mount entries under that path. The old inner Pod
+was `Unknown`, and inner `crictl pods --id` reported its sandbox as
+`SANDBOX_NOTREADY`. Deleting only that stale inner test Pod through the
+new K3s API cleared the final host mount: the count reached zero. Before
+this cleanup, the outer kubelet had repeatedly reported `Resource busy`
+while unmounting the old outer Pod's PVC. The PVC and new inner test Pod
+were retained.

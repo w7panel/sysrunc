@@ -1,0 +1,81 @@
+# Standalone K3s acceptance target. No Ckm or k3k Cluster CR owns these objects.
+# Keep the PVC when recreating the Deployment to check persistent rootfs data.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: sysrunc-standalone-k3s-218
+  namespace: default
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 8Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sysrunc-standalone-k3s-218
+  namespace: default
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: sysrunc-standalone-k3s-218
+  template:
+    metadata:
+      labels:
+        app: sysrunc-standalone-k3s-218
+      annotations:
+        sysrunc.io/rootfs-rw-layer: '[{"name":"k3s-server","volumeName":"system-rootfs","path":"system-rootfs/sysrunc-standalone-k3s-218/system","persistentSpecialMounts":true,"specialPath":["/run/k3s"]}]'
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: server1
+      runtimeClassName: sysrunc
+      hostUsers: false
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      volumes:
+        - name: system-rootfs
+          persistentVolumeClaim:
+            claimName: sysrunc-standalone-k3s-218
+      containers:
+        - name: k3s-server
+          image: rancher/k3s:v1.35.6-k3s1
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              mkdir -p /run/k3s /var/lib/kubelet/pods
+              exec /bin/k3s server \
+                --snapshotter=native \
+                --token=standalone-sysrunc-test-218 \
+                --cluster-cidr=10.52.0.0/16 \
+                --service-cidr=10.53.0.0/16 \
+                --node-name=standalone-sysrunc-218 \
+                --node-ip="$POD_IP" \
+                --disable=traefik \
+                --disable-network-policy
+          env:
+            - name: POD_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: "4"
+              memory: 8Gi
+          startupProbe:
+            tcpSocket:
+              port: 6443
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            tcpSocket:
+              port: 6443
+            periodSeconds: 10

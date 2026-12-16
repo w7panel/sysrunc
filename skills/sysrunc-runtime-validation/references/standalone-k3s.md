@@ -1,0 +1,66 @@
+# Standalone K3s Deployment on 218
+
+Use `../fixtures/standalone-k3s-218.yaml` to exercise K3s inside a Sysrunc
+Pod without the `w7panel-ckm` controller. The fixture keeps the K3s image,
+native snapshotter, rootfs annotation, private user namespace, and inner
+network CIDRs used by `w7panel-ckm/pkg/resources/k3s_deployment.go`, while
+removing its CR, token Secret, Service, registry sync, and generated script.
+The Deployment is named `default/sysrunc-standalone-k3s-218` and has a
+dedicated `local-path` PVC of the same name. The Deployment uses `Recreate`
+so two K3s servers do not write the same data directory concurrently.
+
+1. Check the 218 kubeconfig, installed Sysrunc image and FS binary digest,
+   RuntimeClass handler, node label, and existing PVC. Record the current
+   Pod UID and host `/proc/1/mountinfo` count. Apply the fixture. Do not
+   delete or reuse a business CKM or its PVC.
+2. Require the Pod to become 2/2 Ready with `hostUsers:false`,
+   `runtimeClassName: sysrunc`, the injected `sysrunc-rootfs` sidecar, and
+   `sysrunc.io/rootfs-rw-layer`. A first app `StartError` is acceptable only
+   when the normal retry reaches Ready. Check current sandbox handler and
+   snapshotter. This fixture exercises the rootfs path; it does not set
+   `sysrunc.io/fs: "true"` for virtual `/proc` files.
+3. In the `k3s-server` container, use `/bin/kubectl --kubeconfig
+   /etc/rancher/k3s/k3s.yaml get nodes -o wide` and `get pods -A`. Require
+   the inner node to be Ready. Start one disposable inner Pod with a projected
+   service account volume, then require it to be Ready and exercise the
+   inner container. This proves K3s and its kubelet mount propagation work.
+   On 218, inner containerd may time out pulling Docker Hub's
+   `rancher/mirrored-pause:3.6` and `busybox:1.36`. If so, copy those exact
+   images from the host's K3s containerd to the inner containerd with
+   `k3s ctr images export - IMAGE | kubectl exec -i ... -- /bin/ctr
+   --address /run/k3s/containerd/containerd.sock --namespace k8s.io images
+   import -`, then retry the inner Pod. Check `crictl images` in the inner
+   container. Record the pull timeout separately from runtime startup.
+4. In the outer container, inspect `/var/lib/kubelet` and
+   `/var/lib/rancher/k3s` mount propagation in `/proc/self/mountinfo`. In the
+   host PID 1 mount namespace, compare `/proc/1/mountinfo` entries under the
+   dedicated PVC's `system/special/var/lib/kubelet`,
+   `system/special/var/lib/rancher/k3s`, and `system/special/run/k3s`
+   before and after the inner Pod starts. New inner kubelet or containerd
+   mounts must not propagate onto the host PVC. `/run/k3s` is an additional
+   special path in this fixture; it must use `MS_SLAVE` too, because native
+   snapshotter rootfs binds appear beneath it. A `master:` entry without a
+   `shared:` entry in the outer container's mountinfo is the expected state.
+   Record host systemd PID 1 CPU over several two-second `top` samples, but
+   do not claim this new Pod fixes existing old mount stacks.
+5. Write a marker under `/var/lib/rancher/k3s`, recreate only this
+   Deployment's Pod, and require a new UID, the same marker, Ready inner
+   node, and no new host PVC child mounts. Keep the PVC for review. Record
+   any failed startup, kubelet, FS, or unmount events before another edit.
+
+If the `local-path` PVC stays Pending, inspect the provisioner's helper Pod
+and events first. On a busy 218 host, it can take longer than the API
+object creation; a Pending PVC is not a Sysrunc runtime result. A stuck
+deleting CKM Server Pod with mounts in the host namespace is a separate
+cleanup task. Deleting its `Ckm` CR alone does not prove those mounts were
+unmounted and may remove its PVC. Do not delete a CKM or PVC by discovery.
+
+After replacing this standalone K3s Pod, an old inner test Pod may appear
+`Unknown` while its persisted containerd sandbox is `SANDBOX_NOTREADY`.
+If the host still shows a mount under this fixture's
+`system/special/run/k3s/.../sandboxes/OLD_ID/shm`, confirm `OLD_ID` belongs
+to that old inner test Pod with inner `crictl pods --id OLD_ID -o json`.
+Delete only that named, disposable inner Pod through the new K3s API and
+recheck host mountinfo. On 218 this removed the final stale `shm` mount;
+the outer kubelet could not unmount the old PVC while it remained. Keep
+the PVC and the new inner Pod intact.

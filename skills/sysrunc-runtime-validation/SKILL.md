@@ -5,7 +5,7 @@ description: Validate Sysrunc FS with an unchanged OCI runtime on the host clust
 
 # Sysrunc runtime validation
 
-Validate the runtime that actually handled a workload, its FS behavior, and the workload's own behavior. Treat **L0/L1** as locations and **systemd/Docker** as workload types: run only the combinations relevant to the request, and report each combination separately. In the CKM topology, the L0 target is the explicitly named CKM Server Pod on the host Kubernetes cluster; L1 is K3s inside that CKM. A sibling Pod on the host cluster is an auxiliary comparison, not proof for the L0 CKM target.
+Validate the runtime that actually handled a workload, its FS behavior, and the workload's own behavior. Treat **L0/L1** as locations and **systemd/Docker** as workload types: run only the combinations relevant to the request, and report each combination separately. For new nested K3s tests, use the [standalone Deployment](fixtures/standalone-k3s-218.yaml) and [standalone acceptance](references/standalone-k3s.md). It runs K3s without a `Ckm` or k3k `Cluster` resource, so a controller cannot add unrelated changes or rotate the test Pod. Historical CKM results in this skill remain evidence for their named CKMs, not for the standalone Deployment.
 
 This skill covers the FS-owned OCI adapter experiment. `charts/sysrunc/values.yaml` selects an absolute upstream binary with `ociAdapter.upstreamRuntimePath`; an empty value selects an upstream runc built with this image (`/usr/bin/sysrunc`) on the host or K3s' `/bin/runc` when nested. The wrapper, preparation tool, and hook live under `fs/cmd/sysrunc-oci-*`. Do not count a RuntimeClass name, a Ready Pod, or an FS socket alone as proof that an unchanged runc or crun was used.
 
@@ -24,6 +24,7 @@ A 30-second stability window remains required for fresh and persistence
 acceptance.
 
 Read [targets and runtime identity](references/targets.md) for L0 or L1 setup, installation, and handler checks. Read [workload checks](references/workloads.md) for systemd or Docker. For an outer Ubuntu 26.04 systemd test with `hostUsers:false`, use this skill's [fixture](fixtures/systemd-ubuntu-26.yaml) and [checker](scripts/check-systemd.sh), with distinct test names and PVCs.
+On 218, prefer the standalone K3s Deployment for new L0/L1 diagnostics. Do not create a new `Ckm` CR for Sysrunc acceptance. Preserve its dedicated PVC across Pod recreation and check host mount propagation before and after an inner Pod starts. See [standalone K3s acceptance](references/standalone-k3s.md).
 
 For the Oowy Ubuntu 22.04 and Rocky Linux 10 images on the host cluster's default runc handler, use the [two-image default runc acceptance](references/oowy-default-runc.md). It covers both omitted `hostUsers` and `hostUsers: false` without `runtimeClassName`.
 For a fresh, FS-enabled `hostUsers:false` systemd and `/proc` resource check on 218, use the [two-image fixture](fixtures/oowy-proc-systemd-userns-218.yaml) and the CPU and memory assertions in that reference. Use new Pod names for another run; a long-lived probe can retain failed systemd units from its original startup even when later FS reads recover.

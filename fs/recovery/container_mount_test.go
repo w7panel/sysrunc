@@ -9,12 +9,17 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func TestSpecialMountPropagationKeepsDockerMountsOffPVC(t *testing.T) {
-	if got := specialMountPropagation("/var/lib/docker"); got != unix.MS_SLAVE {
-		t.Fatalf("Docker special mount propagation = %d, want MS_SLAVE", got)
+func TestSpecialMountPropagationKeepsRuntimeMountsOffPVC(t *testing.T) {
+	for _, path := range builtinSpecialPaths {
+		if got := specialMountPropagation(path); got != unix.MS_SLAVE {
+			t.Errorf("%s special mount propagation = %d, want MS_SLAVE", path, got)
+		}
 	}
-	if got := specialMountPropagation("/var/lib/rancher/k3s"); got != unix.MS_SHARED {
-		t.Fatalf("K3s special mount propagation = %d, want MS_SHARED", got)
+	if got := specialMountPropagation("/run/k3s"); got != unix.MS_SLAVE {
+		t.Errorf("/run/k3s special mount propagation = %d, want MS_SLAVE", got)
+	}
+	if got := specialMountPropagation("/srv/custom"); got != unix.MS_SHARED {
+		t.Errorf("custom special mount propagation = %d, want MS_SHARED", got)
 	}
 }
 
