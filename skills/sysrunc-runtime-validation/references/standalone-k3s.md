@@ -37,6 +37,11 @@ so two K3s servers do not write the same data directory concurrently.
    Deployments to become Available. Check their image-pull events and the
    generated `agent/etc/containerd/certs.d/docker.io/hosts.toml` for the
    configured mirror; a copied YAML alone does not prove K3s used it.
+   For inner storage, apply `../fixtures/standalone-inner-pvc-218.yaml`,
+   require its `local-path` PVC to bind and its Deployment to become
+   Available, then record `/data/marker`. Keep this PVC across the outer
+   restart. Afterward, recreate only the inner test Deployment's Pod and
+   require a new UID with the same marker value.
    On 218, if inner containerd still times out pulling Docker Hub's
    `rancher/mirrored-pause:3.6` and `busybox:1.36`, copy those exact
    images from the host's K3s containerd to the inner containerd with
@@ -59,10 +64,10 @@ so two K3s servers do not write the same data directory concurrently.
 5. Write a marker under `/var/lib/rancher/k3s`, recreate only this
    Deployment's Pod, and require a new UID, the same marker, Ready inner
    node, and no new host PVC child mounts. Keep the inner test Deployment
-   running during recreation; require it and the three K3s system
-   Deployments to return to Available, then read the projected namespace
-   again through the Service. Container restarts during inner K3s recovery
-   are possible; check final readiness and behavior. A disposable inner Pod with
+   and inner PVC Deployment running during recreation; require both and the
+   three K3s system Deployments to return to Available, then read the
+   projected namespace again through the Service. Container restarts during
+   inner K3s recovery are possible; check final readiness and behavior. A disposable inner Pod with
    `restartPolicy: Never` can become `Unknown` after the outer K3s process
    restarts; delete that named Pod and create a fresh projected-volume Pod to
    verify recovery. Keep the PVC for review. Record

@@ -3043,3 +3043,24 @@ restarted once and again fetched `default` through its ClusterIP Service.
 `kubectl top nodes` returned metrics, the persistent marker retained
 `2026-12-16T07:46:01Z`, and host PID 1 mountinfo still had zero entries
 under this test PVC's `system/special` path.
+
+### 218 standalone inner PVC persistence (2026-12-16)
+
+The inner `local-path` provisioner bound dedicated PVC
+`default/sysrunc-inner-pvc-218` to PV
+`pvc-3b406c86-f7fd-4547-a67c-7dbbf185adc0`. Its BusyBox Deployment
+reached 1/1 Available and wrote `/data/marker` with value
+`2026-12-16T08:27:36Z`. The outer standalone K3s Pod was then recreated,
+changing UID from `cdcec750-24b7-433e-a114-20ddc68a6d49` to
+`1fdd3020-34f9-4b74-96c7-4e6945bb2346`. The inner PVC remained Bound;
+its Deployment and the four other inner Deployments recovered to 1/1
+Available. The marker value and projected-volume Service response remained
+unchanged. Host PID 1 mountinfo under the outer test PVC's `system/special`
+path remained at zero entries.
+
+An independent rollout of only the inner PVC Deployment changed its Pod
+from `sysrunc-inner-pvc-218-56c875c4f8-ppl49` to
+`sysrunc-inner-pvc-218-86dcf5b8c-84sdz` (UID
+`f25e5265-e636-4afc-a2fa-e805159efe6d`). The new Pod became Ready and
+read the same `/data/marker` value. Both the inner and outer test PVCs were
+retained.
