@@ -2710,7 +2710,13 @@ and path .../pinned-namespaces/user: invalid argument`. gVisor upstream
 [PR #14996](https://github.com/gvisor/gvisor/pull/14996) describe this
 specific CRI `hostUsers:false` failure. The newer bundle fixes the handler
 advertisement gap observed with the 2024 binary, but does not make the Pod
-start. No `hostUsers:false` gVisor workload passed.
+start. The open PR describes the immediate cause: gofer tries to join the
+pinned Pod user namespace and receives `EINVAL`. It proposes keeping gofer
+in the host user namespace during bind-mount setup because a newly mapped
+namespace cannot access the host-owned mount sources. The PR remains open
+and unmerged as of 2026-12-16; GitHub lists `release-20261207.4` as the
+latest release, matching the tested build. No `hostUsers:false` gVisor
+workload passed.
 
 With `hostUsers` omitted, a direct BusyBox Pod UID
 `9d636d3a-fb36-4a8e-b482-2c8d1ebe8d6a` started with matching CRI handler

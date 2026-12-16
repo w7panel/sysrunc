@@ -64,8 +64,15 @@ failed runsc sandbox creation: `gofer: error setting namespace of type user
 and path .../pinned-namespaces/user: invalid argument`. gVisor upstream issue
 [#13303](https://github.com/gvisor/gvisor/issues/13303) and unmerged fix
 [#14996](https://github.com/gvisor/gvisor/pull/14996) describe this exact
-CRI pod user namespace path. Do not count `user_namespaces: true` as a pass:
-require the Pod to start and inspect its UID map.
+CRI pod user namespace path. The proposed fix keeps gofer in the host user
+namespace while setting up bind mounts: joining the pinned Pod user namespace
+from gofer fails, and a newly mapped namespace cannot access host-owned mount
+sources. The PR also covers sandbox user namespace preparation and rejects
+the unsupported combination of a Pod user namespace with runsc's host
+network mode. As of 2026-12-16 the PR is open and unmerged. Do not count
+`user_namespaces: true` as a pass: require the Pod to start and inspect its
+UID map. Re-test with a gVisor build that contains the fix before treating
+`hostUsers:false` as supported.
 
 With `hostUsers` omitted, a direct BusyBox Pod started under the runsc
 handler. Its default sandbox network could not reach cluster DNS, while a
