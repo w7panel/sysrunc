@@ -3064,3 +3064,39 @@ from `sysrunc-inner-pvc-218-56c875c4f8-ppl49` to
 `f25e5265-e636-4afc-a2fa-e805159efe6d`). The new Pod became Ready and
 read the same `/data/marker` value. Both the inner and outer test PVCs were
 retained.
+
+### 218 host PID 1 systemd CPU and stale CKM mounts (2026-12-16)
+
+The host PID 1 `systemd` stayed near 87%–100% CPU before cleanup. Its
+`/proc/1/mountinfo` contained 18,331 `rootfs/special` entries, mostly from
+three older, named test CKMs: `ckm-sysrunc-fresh-1125` (11,146),
+`ckm-sysrunc-it-1123` (3,858), and `ckm-sysrunc-security-1125` (3,104).
+A host `perf record` sample showed PID 1 processing mount units, paths, and
+dependencies. The standalone K3s test PVC contributed zero host
+`rootfs/special` mounts throughout this check. The mount accumulation and
+the CPU drop after cleanup strongly implicate the stale propagated mounts;
+the sample does not isolate the cost of each individual mount.
+
+Only these three dedicated test CKMs were paused with `spec.pause: true`.
+Their old Server Pods had exited, but retained shared PVC bind copies and
+mount stacks beneath the PVC source paths. For those identified copies,
+the shared bind was first changed to `rprivate`, then normally unmounted
+with `umount -R`. Remaining mounts beneath each named PVC's
+`rootfs/special` source path were then normally unmounted deepest first.
+No lazy unmount was used, no business CKM was selected, and the three PVCs
+`disk-vi9jk`, `disk-z4tt2`, and `disk-2jhpx` were retained.
+
+The three targeted CKMs each reached zero host mounts. Total host
+`rootfs/special` entries fell to 223 and total PID 1 mountinfo entries to
+1,443. The first six two-second PID 1 `top` samples after cleanup were
+0%, 16%, 19.4%, 7%, 18%, and 10.5%. A later six-frame sample ranged from
+3.5% to 20% after its initial frame. This is a substantial reduction, but
+PID 1 still consumes measurable CPU and 223 special mounts remain from
+other workloads; neither was changed by this cleanup.
+
+A later 218 recheck confirmed `spec.pause: true` on all three named CKMs,
+all three PVCs Bound, and zero host mountinfo entries containing those PVC
+IDs. The standalone K3s Deployment was 1/1 Available, its inner projected
+Service returned `default`, its inner PVC marker remained
+`2026-12-16T08:27:36Z`, and all five inner Deployments were Available.
+The standalone test PVC still contributed zero host mount entries.

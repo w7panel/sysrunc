@@ -80,6 +80,18 @@ deleting CKM Server Pod with mounts in the host namespace is a separate
 cleanup task. Deleting its `Ckm` CR alone does not prove those mounts were
 unmounted and may remove its PVC. Do not delete a CKM or PVC by discovery.
 
+If host PID 1 CPU is high, count its `rootfs/special` mountinfo entries and
+attribute them to named PVCs before changing anything. The 2026-12-16 218
+case had 18,331 such entries, mainly from three old test CKMs, while this
+standalone PVC contributed zero. Cleanup is limited to a CKM explicitly
+identified as disposable, paused, and without a running Server Pod; preserve
+its PVC. For a stale shared PVC bind copy, change only that copy to
+`rprivate`, then use normal recursive unmount. Unmount remaining entries
+beneath that PVC's `rootfs/special` source path deepest first, verifying the
+target prefix for each mount and stopping on errors. Do not use lazy unmount
+or extend the operation to business CKMs. Recount host mounts and sample PID
+1 CPU afterward; see `RUNTIME_AGNOSTIC_VALIDATION.md` for the measured result.
+
 After replacing this standalone K3s Pod, an old inner test Pod may appear
 `Unknown` while its persisted containerd sandbox is `SANDBOX_NOTREADY`.
 If the host still shows a mount under this fixture's
