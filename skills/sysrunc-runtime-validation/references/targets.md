@@ -35,6 +35,17 @@ establish that the outer Kubernetes sandbox used crun. If the test handler
 is configured through a node-local containerd drop-in, record it and the
 required K3s reload as test setup, not as a chart-managed installation.
 
+For the Oowy Ubuntu 22.04 image, a fresh crun Pod that starts `/sbin/init`
+without first generating SSH host keys can become Ready but report
+`systemctl is-system-running=degraded`: `ssh.service` fails its `sshd -t`
+precheck because `/etc/ssh/ssh_host_*` is absent. This is image startup
+setup, not evidence that crun or Sysrunc FS failed. Recreate the named test
+Pod with `command: ["/bin/sh", "-ec", "ssh-keygen -A; exec /sbin/init"]`;
+require `running` systemd, active `ssh.service`, and zero failed units on
+the new Pod UID. Apply the same bootstrap for both omitted `hostUsers` and
+`hostUsers: false`. See the [default runc Oowy check](oowy-default-runc.md)
+for the equivalent image behavior.
+
 For L1, test the FS state channel itself (`sysrunc-oci-prep --check-fs` when the installed release supports it). A listening `sysfs.sock` does not establish that the pathname reaches FS: compare its Unix `SO_PEERCRED` PID with `sysfs.pid` if RPC reports `unknown service`. Also check that the snapshotter's socket pathname exists and its RPC responds. Preserve running FS and snapshotter processes when rootfs workloads depend on them; collect socket path, listener inode, peer PID, and daemon logs before recovery.
 
 The repo's `RUNTIME_AGNOSTIC_VALIDATION.md` records source level FUSE/CRI proof with upstream runc and crun. It does not substitute for L0 or L1 installed node checks.

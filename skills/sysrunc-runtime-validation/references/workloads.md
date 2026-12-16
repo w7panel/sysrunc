@@ -55,6 +55,12 @@ docker run --rm "$DOCKER_TEST_IMAGE" sh -ec 'printf "nested-docker-ok\n"'
 ```
 
 Use a staged image with `/bin/sh` for this example. `docker image inspect` distinguishes a missing image from a daemon or child-runtime failure. Capture the daemon log and the `docker run` exit code when it fails.
+For the CCR nginx child used in the outer crun checks, `getent hosts` and
+`curl` are available, but `wget` is not. A `wget: not found` exit 127 is a
+test command error, not a network failure. Confirm the available client
+inside the child, then run `docker exec <child> curl -fsS --max-time 10 -o
+/dev/null -w '%{http_code}' http://example.com/` and require HTTP 200.
+Check the outer Pod's published localhost port separately.
 
 If FS is enabled, require a real `sysruncfs` mount and a successful virtual file read inside the **outer** workload before testing Docker's child container. A successful child `docker run` does not by itself prove FS registration, seccomp notification, or persistent rootfs behavior.
 

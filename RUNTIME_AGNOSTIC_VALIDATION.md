@@ -2904,3 +2904,37 @@ reported two CPUs and 3 GiB in both Pods.
 In a further ten-second idle sample on the recreated Pods, PID 1 systemd
 CPU ticks did not increase (Ubuntu 218→218; Rocky 209→209), so the reported
 100% systemd CPU symptom did not recur in this installed-image test.
+
+### 218 outer crun recheck after Helm revision 53 (2026-12-16)
+
+The node-local `sysrunc-crun` handler still selected
+`/usr/bin/sysrunc-oci-runtime-crun`, whose `.runtime` file selected
+`/usr/local/bin/crun-1.30.1` (`crun version 1.30.1`). Four fresh, FS-enabled
+Oowy Pods used that RuntimeClass: Ubuntu 22.04 and Rocky Linux 10, each
+with `hostUsers` omitted and `hostUsers: false`. The current CRI sandbox
+for every Pod matched its Kubernetes UID, reported `runtimeHandler:
+sysrunc-crun`, and used the Sysrunc snapshotter. All four became 1/1 Ready
+with zero restarts, seccomp mode 2, 14 real `sysruncfs` mounts, a readable
+virtual hostname, working DNS, and PID 1 systemd. Rocky reported `running`
+systemd in both modes.
+
+The first two fresh Ubuntu Pods became Ready but reported `degraded` because
+their image contained no SSH host keys; `ssh.service` failed `sshd -t`.
+Their UIDs were `725036df-5b50-4ff7-ac2a-9f7c6fa25fb9` (omitted
+`hostUsers`) and `5076f329-b199-41c5-ac68-c02976a56d64` (`false`).
+Recreating only those named Pods with `ssh-keygen -A; exec /sbin/init`
+changed the UIDs to `2a8218b3-1dc1-4fe3-ae47-faf727df12e8` and
+`991d4e8b-d5fe-4768-80b7-37e92f0d9104`. Both then reported `running`
+systemd, active SSH, zero failed units, and zero container restarts. The
+Rocky omitted/false UIDs were `e21dc5ce-10bc-437f-a447-e27181d9614f`
+and `976fc61b-0416-48b6-90ca-b6d5121d2b45`.
+
+The four older, dedicated crun Oowy Pods with Docker survived revision 53:
+each still had active Docker, a running CCR nginx child, 14 `sysruncfs`
+mounts, and HTTP 200 on its published localhost port. Each child resolved
+`example.com` and returned HTTP 200 from `http://example.com/`. An initial
+network probe used `wget` and exited 127 because the CCR nginx image does
+not contain that tool; rerunning with its installed `curl` passed in all
+four combinations. The fresh four-Pod matrix validates new crun sandbox
+startup; the Docker checks validate recovery of the older crun Pods across
+the Helm upgrade, not fresh Docker package installation in the new Pods.
