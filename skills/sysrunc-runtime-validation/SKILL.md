@@ -57,6 +57,14 @@ failures of still-running workloads.
 ## Proof sequence
 
 1. For code changes, run relevant tests in `fs/`. To prove actual FUSE and two unchanged runtimes, use the opt-in `TestOCIRealFuseIntegration` instructions in `RUNTIME_AGNOSTIC_VALIDATION.md`; its isolated containerd CRI case and real `/dev/fuse` are distinct from the mock mount RPC test. Record any skipped prerequisites.
+   For isolated recovery on 218, `TestMountRecoveryPrivileged` needs real
+   `/dev/fuse`, `fusermount3`, and mounted tracefs. The offline-agent Pod has
+   `/dev/fuse` but lacks the latter two in its own mount/root view. Build the
+   current `fs/recovery` test binary, copy it to a named host `/tmp` path,
+   and run it through that Pod with `nsenter -t 1 -m -p -r`; the test itself
+   unshares a child mount namespace. Remove the test binary afterward and
+   verify the host FS service and mount count. A pass here proves isolated
+   mount recovery, not full daemon restart or live-container pidfd cleanup.
    When changing the bundled runtime or replacing its source with upstream runc,
    start a fresh FS enabled `hostUsers:false` Pod and inspect FS logs for
    `unexpected nsenter preliminary setup byte`. The old fork prefixed PID JSON

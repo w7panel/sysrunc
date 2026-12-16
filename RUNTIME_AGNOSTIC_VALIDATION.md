@@ -3171,3 +3171,29 @@ check contained 1,443 and 1,438 entries. The `rootfs/special` count stayed
 at 223; there were no new mount IDs and five removed entries from normal
 projected-volume, CNI, and containerd teardown. This narrow window found
 no renewed special-mount propagation. The local snapshot files were removed.
+
+### 218 isolated real-FUSE recovery and pidfd checks (2026-12-16)
+
+`go test ./recovery -count=1` passed locally. The current source was compiled
+as a `fs/recovery` test binary with SHA-256
+`b8bf5ba057f0abf9ef1165becae67042bd94fbcd2f12de5b52c3ce1e2fb5c20e`.
+The 218 offline-agent Pod had `/dev/fuse` and privileges, but its own root
+did not contain `fusermount3` and its mount namespace lacked tracefs. The
+first two attempts stopped on those prerequisites, before recovery
+assertions. The host root and mount namespace had both prerequisites, so
+the same binary was run through `nsenter -t 1 -m -p -r`. Its
+`TestMountRecoveryPrivileged` case unshared a child mount namespace and
+passed in 2.58 seconds. It covers disconnected FUSE faults, concurrent
+fault deduplication, batch repair, retained mount flags, and stale open
+descriptors in that isolated namespace. The host `sysrunc-fs` service was
+not restarted.
+
+Local `go test -race -v ./ipc` with the five exit-watcher cases passed:
+cleanup after init exit, registration, checkpoint retry, explicit unregister,
+and stale watcher versus reused container ID. The targeted seccomp test for
+an unknown exec listener's separate init pidfd also passed under `-race`.
+After the host kernel test, `sysrunc-fs` was active, the standalone K3s
+Deployment was Available, and host PID 1 still had 223 `rootfs/special`
+mounts. Test binaries were removed from local, Pod, and host `/tmp` paths.
+These checks narrow the recovery risk but do not establish full daemon
+restart behavior or pidfd cleanup for live Kubernetes containers.
