@@ -488,8 +488,23 @@ function active_fs_fd_broker() {
 	nsenter -t 1 -m -p -r -- test -S /run/sysrunc/fd-broker.sock
 }
 
+function fs_fd_broker_listener_count() {
+	local broker_pid
+	broker_pid=$(systemctl show sysrunc-fd-broker.service -p MainPID --value) || return 1
+	[[ "$broker_pid" =~ ^[1-9][0-9]*$ ]] || return 1
+	nsenter -t 1 -m -p -r -- sh -c '
+		count=0
+		for fd in "/proc/$1"/fd/*; do
+			if [ "$(readlink "$fd" 2>/dev/null)" = "anon_inode:seccomp notify" ]; then
+				count=$((count + 1))
+			fi
+		done
+		printf "%s\n" "$count"
+	' sh "$broker_pid"
+}
+
 function precheck_fs_upgrade() {
-	local mounts pid args store preserve stored_fds checkpoint_pending=false checkpoint broker_enabled=false
+	local mounts pid args store preserve stored_fds broker_listeners checkpoint_pending=false checkpoint broker_enabled=false
 	legacy_fs_migration_required="false"
 	checkpoint="${host_run}/sysrunc/fs-restart.json"
 	if [[ -e "$checkpoint" ]]; then
@@ -539,6 +554,12 @@ function precheck_fs_upgrade() {
 		active_fs_fd_broker ||
 			die "running sysrunc-fs expects FD broker but broker is unavailable; preserve existing Pods and mounts"
 		broker_enabled=true
+		if [[ "$stored_fds" == 0 ]]; then
+			broker_listeners=$(fs_fd_broker_listener_count) ||
+				die "cannot inspect FD broker listeners before FS upgrade"
+			[[ "$broker_listeners" =~ ^[1-9][0-9]*$ ]] ||
+				die "FD broker has no retained seccomp listeners; preserve existing Pods and mounts"
+		fi
 	fi
 	if [[ " $args" == *" --session-recovery "* && "$store" =~ ^[1-9][0-9]*$ &&
 		"$preserve" == yes ]] &&

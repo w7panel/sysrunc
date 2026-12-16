@@ -3457,3 +3457,18 @@ and returned to 89 on deletion. All 25 host-installer Bats cases and shell
 syntax checks passed. This is a locally imported image check on an already
 broker-enabled host; first-time migration from systemd FD Store to broker
 through the image installer remains untested.
+
+The installer precheck now counts retained seccomp listener descriptors in
+the live broker before stopping an FS that has existing mounts and no
+systemd-stored listeners. A broker service can be restarted with an empty
+listener map while its socket and unit are both active; allowing an FS
+restart in that state would lose recovery data. The precheck refuses the
+upgrade if the count is zero. Inside the running 218 installer container,
+the pending script's read-only precheck found 89 broker listeners, existing
+FS mounts, and `legacy_fs_migration_required=false`. An isolated host-script
+test also confirmed that an old session-recovery FS with 89 listeners in
+systemd FD Store and no broker can pass the first-install precheck without
+draining Pods. The zero-listener and unavailable-broker cases fail before
+mutation. All 26 host-installer Bats cases and shell syntax checks passed.
+The actual first-time image-installer migration with live Kubernetes Pods
+remains untested.

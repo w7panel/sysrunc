@@ -444,10 +444,16 @@ EOF
       *) return 0 ;;
     esac
   }
+  fs_fd_broker_listener_count() { printf '89\n'; }
 
   precheck_fs_upgrade
   [ "$fs_mounts_present" = true ]
   [ "$legacy_fs_migration_required" = false ]
+
+  fs_fd_broker_listener_count() { printf '0\n'; }
+  run precheck_fs_upgrade
+  [ "$status" -ne 0 ]
+  [[ "$output" == *'FD broker has no retained seccomp listeners'* ]]
 
   systemctl() {
     if [[ "$*" == *"is-active --quiet sysrunc-fd-broker.service"* ]]; then return 1; fi
@@ -462,4 +468,31 @@ EOF
   run precheck_fs_upgrade
   [ "$status" -ne 0 ]
   [[ "$output" == *'expects FD broker but broker is unavailable'* ]]
+}
+
+@test "old FS with retained systemd listeners can enter first broker installation" {
+  host_run="$test_root/run"
+  mkdir -p "$host_run"
+  nsenter() {
+    case "$*" in
+      *" sh -c "*) printf 'present\n' ;;
+      *"cat /proc/123/cmdline"*) printf '/usr/bin/sysrunc-fs\000--session-recovery\000' ;;
+      *"cat /proc/123/environ"*) printf 'PATH=/usr/bin\000' ;;
+      *"test -r /proc/123/environ"*) return 0 ;;
+      *) return 1 ;;
+    esac
+  }
+  systemctl() {
+    case "$*" in
+      *"-p MainPID"*) printf '123\n' ;;
+      *"-p FileDescriptorStoreMax"*) printf '65536\n' ;;
+      *"-p FileDescriptorStorePreserve"*) printf 'yes\n' ;;
+      *"-p NFileDescriptorStore"*) printf '89\n' ;;
+      *) return 0 ;;
+    esac
+  }
+
+  precheck_fs_upgrade
+  [ "$fs_mounts_present" = true ]
+  [ "$legacy_fs_migration_required" = false ]
 }
