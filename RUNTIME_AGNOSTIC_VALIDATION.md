@@ -2886,3 +2886,21 @@ matched the candidate. Both retained Ubuntu and Rocky rootfs Pods remained
 port, `/proc/cpuinfo` showed two processors, `/proc/meminfo` showed 3 GiB,
 and `cpu.max` was `200000 100000`. The temporary offline webhook
 `failurePolicy` was restored to `Fail` after the upgrade.
+
+On the installed revision 53, the Docker child was running in each rootfs
+Pod when both named Pods were deleted. Deletion completed without a forced
+delete or manual unmount. The host PID 1 mount table then contained zero
+mounts for either dedicated PVC, including zero Docker overlay submounts.
+The PVCs were retained and the same manifest was applied again. Ubuntu UID
+changed from `24affd20-4757-4d72-8173-cc8690867912` to
+`8f666ab2-095a-4cd5-aefc-b6df38986e84`; Rocky UID changed from
+`6df56054-c213-4487-acf9-81dc2b04abe8` to
+`d65cd3c6-d6c8-4d71-aadf-b48837314e0b`. Both new Pods became 2/2 Ready
+with zero restarts, `running` systemd and active Docker. The original
+`/root/sysrunc-no-runc-final-marker` values and CCR nginx image remained.
+After an explicit `docker start`, both retained nginx children returned HTTP
+200 on ports 18084 and 18085. `/proc/cpuinfo` and `/proc/meminfo` still
+reported two CPUs and 3 GiB in both Pods.
+In a further ten-second idle sample on the recreated Pods, PID 1 systemd
+CPU ticks did not increase (Ubuntu 218→218; Rocky 209→209), so the reported
+100% systemd CPU symptom did not recur in this installed-image test.
