@@ -192,10 +192,10 @@ unshare -m --propagation private go test -race -v ./seccomp \
    systemd FD store barrier delays under heavy Pod recreation. The isolated
    containerd/CRI handler and real FUSE pass with both runtimes; the dedicated
    218 CKM L1 and outer host Kubernetes cases with upstream runc passed.
-4. Foreground `--no-subreaper` currently returns a clear error for FS
-   containers. Real-FUSE OCI console input and a 40×100 resize passed on
-   218, and host Kubernetes `exec -it` input passed below. A live kubelet
-   TTY resize stream remains to be checked separately.
+4. Decide whether foreground `--no-subreaper` needs support for FS
+   containers; it currently returns a clear error. Real-FUSE OCI console
+   input and resize, plus host Kubernetes `exec -it` input and live resize,
+   passed on 218 as recorded below.
 5. Recheck full daemon recovery and pidfd cleanup during real FUSE workloads.
 6. Validate the opt-in `sysrunc.io/seccomp-profile` webhook path on other
    Kubernetes nodes and runtimes. The dedicated 218 CKM L1 runc case passed
@@ -3154,6 +3154,17 @@ were `39846a22-7dd9-40d4-9263-0e5865582222` (Ubuntu/default),
 Kubernetes exec input and PTY setup, but does not exercise a live resize
 event from the kubectl client. The separate OCI real-FUSE test above covers
 the adapter's terminal resize path.
+
+A PTY-driven `kubectl exec -it` check then changed the client terminal size
+while the remote shell was still running. The default-runc Ubuntu Pod and
+`sysrunc-crun` Rocky Pod each reported `24 80` before the resize and
+`40 100` afterward in the same session, with exit status zero. This checks
+the live Kubernetes resize stream through both installed handlers. The
+reusable helper is
+`skills/sysrunc-runtime-validation/scripts/check-tty-resize.py`; it was run
+successfully on both named Pods. A resize was not repeated for the other two
+image/runtime combinations because both handlers had already passed the
+same interactive input check.
 
 Two host PID 1 mountinfo snapshots taken ten seconds apart during the same
 check contained 1,443 and 1,438 entries. The `rootfs/special` count stayed

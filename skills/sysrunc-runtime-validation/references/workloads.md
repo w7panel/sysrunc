@@ -13,7 +13,12 @@ each requested image and runtime combination. Send a command through the
 session, require `test -t 0` and `test -t 1` to pass inside the container,
 and read `stty size`. Check that the Pod remains Ready with the same UID and
 restart count afterward. A noninteractive `kubectl exec -- command` does not
-cover the TTY input path; test terminal resize separately when it is in scope.
+cover the TTY input path. For a live kubectl resize event, run
+`python3 skills/sysrunc-runtime-validation/scripts/check-tty-resize.py
+--kubeconfig "$L0_KUBECONFIG" --pod POD --container CONTAINER` on one
+`hostUsers:false` Pod per requested runtime. The script requires the same
+session to report `24 80` before the client resize and `40 100` afterward.
+Recheck Pod readiness and restart count after it exits.
 
 When checking the reported 100% systemd CPU symptom after an FS service
 restart, sample PID 1 and `systemd-resolved` CPU ticks over at least 10
