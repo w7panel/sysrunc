@@ -196,7 +196,9 @@ unshare -m --propagation private go test -race -v ./seccomp \
    containers; it currently returns a clear error. Real-FUSE OCI console
    input and resize, plus host Kubernetes `exec -it` input and live resize,
    passed on 218 as recorded below.
-5. Recheck full daemon recovery and pidfd cleanup during real FUSE workloads.
+5. Validate behavior after an unclean daemon exit. A controlled graceful
+   restart and live-container pidfd cleanup passed on 218 below; an already
+   open disconnected FUSE descriptor still requires its process to reopen it.
 6. Validate the opt-in `sysrunc.io/seccomp-profile` webhook path on other
    Kubernetes nodes and runtimes. The dedicated 218 CKM L1 runc case passed
    below. This profile uses an allow default and replaces runtime default
@@ -3197,3 +3199,40 @@ Deployment was Available, and host PID 1 still had 223 `rootfs/special`
 mounts. Test binaries were removed from local, Pod, and host `/tmp` paths.
 These checks narrow the recovery risk but do not establish full daemon
 restart behavior or pidfd cleanup for live Kubernetes containers.
+
+### 218 controlled FS restart and live container cleanup (2026-12-16)
+
+Before the restart, all 35 existing FS-annotated Pods were Ready. A fresh
+`hostUsers:false` crun nginx Pod was added from the dedicated fixture; UID
+`8d3f3c6e-0a20-42c4-85de-e44ed7375524`, app container ID beginning
+`b74092ba3cd3`, and sandbox ID beginning `5de655ec405a`. It had zero
+restarts, 14 `sysruncfs` mounts, and a readable virtual hostname. The host
+FS PID was 3266574 and its systemd FD Store count was 90.
+
+A controlled `systemctl restart sysrunc-fs` changed the FS PID to 1182573.
+Recovery scanned 82 candidates in 9.675 seconds and recorded 202 attempts,
+155 successes, 44 unsupported attempts, three old-FD events, zero stopped
+tasks, and **zero repair failures**. The service was active, with no
+error-priority journal entries in the restart window. All 35 baseline FS
+Pods retained their UIDs, Ready states, and exact restart counts. The test
+Pod also kept its UID and zero restarts, read its virtual hostname, and
+returned HTTP 200 after recovery. The bounded default-runc Ubuntu and
+crun Rocky probes still read two virtual CPUs and 3145728 kB MemTotal.
+
+Those two older probes reported systemd `degraded`, but their failed mount
+units date to their original starts on December 15 and 14, respectively;
+Ubuntu's failed SSH unit also dates to December 15. Two newer
+`hostUsers:false` Ubuntu/Rocky Pods remained systemd `running`, Ready, and
+at zero restarts. In the newer Ubuntu Pod, `systemd-resolved` PID 318 gained
+zero CPU ticks over ten seconds after the FS restart.
+
+The disposable test Pod was then deleted. FS logged successful
+unregistration of both `b74092ba3cd3` and `5de655ec405a`; the systemd FD
+Store count fell from 90 to 88. The outer standalone K3s Deployment and all
+five inner Deployments remained Available, while host PID 1 still had 223
+`rootfs/special` mounts. Four post-restart PID 1 `top` frames were 0%, 6.5%,
+31%, and 12.4% CPU; the prior sustained near-100% pattern did not recur in
+that sample. Local status snapshots were removed. This checks
+one graceful host daemon restart and live Kubernetes container cleanup; it
+does not prove recovery from an unclean exit or repair of already-open FUSE
+descriptors.

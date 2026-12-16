@@ -74,6 +74,14 @@ failures of still-running workloads.
 3. When FS is enabled, check its behavior inside the workload before evaluating systemd or Docker: inspect `/proc/self/mountinfo` for `sysruncfs`, read a virtual file such as `/proc/cpuinfo`, and exercise a relevant seccomp-backed operation. A successful socket connection is only a health signal.
    After an installer upgrade or FS restart, repeat the virtual-file read in Pods that were already running. A Pod can remain Ready while FUSE recovery is still scanning, and a read can temporarily return `Transport endpoint is not connected`. Check the FS recovery journal or counters, then retry the same Pod after the scan; record a persistent failure only if reads still fail after recovery completes. Preserve its UID until that distinction is clear.
    On a node with many restored containers, record the recovery metrics socket's scan candidate count, scan duration, attempts, successes, failures, and old-FD events. Compare the post-scan virtual reads and app start times of the same Pods. An exited target during the scan is a stale process, not a repaired mount; verify the final counters and workload behavior before judging it.
+   For a controlled host FS restart, snapshot every FS-annotated Pod's UID,
+   Ready state, and restart count before and after. Keep a named, disposable
+   `hostUsers:false` FS Pod with no PVC through the restart; require its
+   virtual read and app response to recover with the same UID. After deleting
+   that Pod, match its app and sandbox IDs to FS unregistration logs and
+   inspect the service's FD Store count. If an older systemd Pod is
+   `degraded`, compare its failed-unit timestamps with the FS restart time
+   before calling it a regression.
 4. Run the systemd and/or Docker assertions in the workload reference. For a rootfs layer, verify the persistent marker after recreation with the same PVC and a new Pod UID. A first app `StartError` while its sidecar is starting counts as a pass only if the app retries and the Pod becomes Ready.
 5. Record pass, fail, or not run for each requested target and workload. Save exact failure events and daemon logs before changing implementation; fix the cause and rerun the same assertion. State whether the result covers source integration, an installed node, or a published artifact.
 
