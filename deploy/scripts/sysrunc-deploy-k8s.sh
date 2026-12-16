@@ -79,6 +79,7 @@ sys_arch=""
 # Installation flags
 do_sysrunc_install="true"
 do_sysrunc_update="false"
+do_sysrunc_pod_refresh="false"
 do_crio_install="false"  # only set to true if containerd does not support user-namespaces with alternative runtimes.
 do_kubelet_use_crio="false"
 sysrunc_install_in_progress="false"
@@ -479,8 +480,16 @@ function install_sysrunc() {
 	start_sysrunc
 }
 
+function active_fs_fd_broker() {
+	local broker_pid
+	systemctl is-active --quiet sysrunc-fd-broker.service || return 1
+	broker_pid=$(systemctl show sysrunc-fd-broker.service -p MainPID --value) || return 1
+	[[ "$broker_pid" =~ ^[1-9][0-9]*$ ]] || return 1
+	nsenter -t 1 -m -p -r -- test -S /run/sysrunc/fd-broker.sock
+}
+
 function precheck_fs_upgrade() {
-	local mounts pid args store preserve stored_fds checkpoint_pending=false checkpoint
+	local mounts pid args store preserve stored_fds checkpoint_pending=false checkpoint broker_enabled=false
 	legacy_fs_migration_required="false"
 	checkpoint="${host_run}/sysrunc/fs-restart.json"
 	if [[ -e "$checkpoint" ]]; then
@@ -523,8 +532,17 @@ function precheck_fs_upgrade() {
 	store=$(systemctl show sysrunc-fs -p FileDescriptorStoreMax --value) || die "cannot inspect sysrunc-fs FD store"
 	preserve=$(systemctl show sysrunc-fs -p FileDescriptorStorePreserve --value) || die "cannot inspect sysrunc-fs FD store"
 	stored_fds=$(systemctl show sysrunc-fs -p NFileDescriptorStore --value) || die "cannot inspect sysrunc-fs FD store"
+	nsenter -t 1 -m -p -r -- test -r "/proc/${pid}/environ" ||
+		die "cannot inspect running sysrunc-fs environment"
+	if nsenter -t 1 -m -p -r -- cat "/proc/${pid}/environ" |
+		tr '\0' '\n' | grep -qxF 'SYSRUNC_FD_BROKER_SOCKET=/run/sysrunc/fd-broker.sock'; then
+		active_fs_fd_broker ||
+			die "running sysrunc-fs expects FD broker but broker is unavailable; preserve existing Pods and mounts"
+		broker_enabled=true
+	fi
 	if [[ " $args" == *" --session-recovery "* && "$store" =~ ^[1-9][0-9]*$ &&
-		"$preserve" == yes && "$stored_fds" =~ ^[1-9][0-9]*$ ]]; then
+		"$preserve" == yes ]] &&
+		{ [[ "$stored_fds" =~ ^[1-9][0-9]*$ ]] || [[ "$broker_enabled" == true ]]; }; then
 		return
 	fi
 	legacy_fs_migration_required="true"
@@ -1177,6 +1195,45 @@ function is_sysrunc_artifact_changed() {
 	return 1
 }
 
+# A same-version image can also change only its systemd units. Compare the
+# rendered files, since the installed FS and parent units contain settings
+# applied by config_sysrunc_env and config_sysrunc.
+function is_sysrunc_unit_changed() {
+	local render_dir name source_hash installed_hash changed=false
+	local -a names=(sysrunc.service sysrunc-fs.service sysrunc-fd-broker.service)
+	render_dir=$(mktemp -d) || die "cannot prepare Sysrunc unit comparison"
+	mkdir -p "$render_dir/systemd" || die "cannot prepare Sysrunc unit comparison"
+	for name in "${names[@]}" sysrunc-snapshotter.service; do
+		cp "${sysrunc_artifacts}/systemd/${name}" "$render_dir/systemd/${name}" ||
+			die "cannot render Sysrunc unit ${name}"
+	done
+	local sysrunc_artifacts="$render_dir"
+	config_sysrunc_env || die "cannot render Sysrunc FS unit"
+	config_sysrunc || die "cannot render Sysrunc units"
+	if [[ "${sysrunc_snapshotter_enabled}" == "true" ]]; then
+		names+=(sysrunc-snapshotter.service)
+	elif [[ -e "${host_systemd}/sysrunc-snapshotter.service" ]]; then
+		changed=true
+	fi
+	for name in "${names[@]}"; do
+		if [[ ! -f "${host_systemd}/$name" ]]; then
+			echo "Sysrunc unit $name is not installed; updating."
+			changed=true
+			continue
+		fi
+		source_hash=$(sha256sum "$render_dir/systemd/$name" | cut -c1-64) ||
+			die "cannot hash packaged Sysrunc unit $name"
+		installed_hash=$(sha256sum "${host_systemd}/$name" | cut -c1-64) ||
+			die "cannot hash installed Sysrunc unit $name"
+		if [[ "$source_hash" != "$installed_hash" ]]; then
+			echo "Sysrunc unit $name changed; updating."
+			changed=true
+		fi
+	done
+	rm -rf -- "$render_dir"
+	[[ "$changed" == true ]]
+}
+
 # Check if the sysrunc operational config has changed.
 function is_sysrunc_config_changed() {
 	local sysrunc_fs_config=""
@@ -1337,8 +1394,12 @@ function install_precheck() {
 		sysrunc_install_in_progress="true"
 	fi
 
-	# Update if the same-version image contains rebuilt binaries, too.
+	# Updating runtime binaries or behavior refreshes sysrunc Pods. A unit-only
+	# change still restarts the services but preserves those Pod identities.
 	if is_kernel_upgraded || is_sysrunc_upgraded || is_sysrunc_config_changed || is_sysrunc_artifact_changed; then
+		do_sysrunc_update="true"
+		do_sysrunc_pod_refresh="true"
+	elif is_sysrunc_unit_changed; then
 		do_sysrunc_update="true"
 	fi
 }
@@ -1684,11 +1745,10 @@ function main() {
 			add_label_to_node "crio-runtime=running"
 		fi
 
-		# Remove all the sysrunc pods in the node to ensure that the newly installed/updated
-		# sysrunc binaries are used. No action will be taken if this daemonset is being updated
-		# with no changes to the sysrunc runtime or any of its dependencies.
+		# Refresh sysrunc Pods when runtime binaries or behavior change. A
+		# systemd unit-only update can recover the existing FS mounts in place.
 		if [[ "$do_sysrunc_install" == "true" ]] ||
-			[[ "$do_sysrunc_update" == "true" ]] ||
+			[[ "$do_sysrunc_pod_refresh" == "true" ]] ||
 			[[ "$sysrunc_install_in_progress" == "true" ]]; then
 			delete_sysrunc_pods
 		fi

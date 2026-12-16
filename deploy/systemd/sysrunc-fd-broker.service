@@ -1,6 +1,7 @@
 [Unit]
 Description=Sysrunc seccomp listener FD broker
 Documentation=https://github.com/w7panel/sysrunc
+# Keep this unit independent so its listeners survive an FS service restart.
 
 [Service]
 Type=notify

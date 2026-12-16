@@ -3402,3 +3402,58 @@ This validates a locally imported image and Helm upgrade against an already
 broker-enabled host. Because the installed binary and units were staged
 before the upgrade, it does not prove first-time broker migration by the
 image installer. It is not a published-image result.
+
+### 218 unit-only installer update and broker precheck fix (2026-12-16)
+
+The Helm check above exposed a same-version update gap: the installer
+compared binary and operational settings but did not compare systemd unit
+files. A changed broker or FS unit could therefore be skipped. The installer
+now renders its expected units, compares their hashes with the installed
+units, and requests an update if any differ. Unit-only updates restart the
+services without deleting `runtimeClassName: sysrunc` Pods; binary or runtime
+configuration updates retain the existing Pod-refresh behavior. The 218
+installer image has `sha256sum` but no `cmp`, so the comparison uses SHA-256.
+
+The first local unit-only image deliberately added one broker-unit comment.
+Helm revision 57 detected the changed unit, but the upgrade precheck treated
+the broker-enabled FS's zero systemd FD Store as a legacy FS. It attempted to
+validate a legacy Pod migration and stopped before deleting any Pod because
+one old CKM Pod referenced a missing ReplicaSet. The broker and FS remained
+active, and all 40 tracked Pods kept their UIDs, Ready states, and restart
+counts. Helm was rolled back to revision 56, producing revision 58.
+
+The precheck now recognizes a live broker through the running FS process's
+`SYSRUNC_FD_BROKER_SOCKET` environment, an active broker unit with a valid
+PID, and the host broker socket. It accepts zero systemd-stored listeners in
+that mode. If FS expects the broker but it is unavailable, the precheck
+stops before changing Pods or services. A read-only check inside the 218
+installer container confirmed `legacy_fs_migration_required=false` with
+FS mounts present after the fix.
+
+A corrected local image,
+`docker.io/library/sysrunc-runtime-agnostic:it-218-broker-unit-detect-fix-20261216`
+(image ID `sha256:6635eea42855657aea52f8ce6fd4713c8bf11facbed02fb87d8b177285ef9905`),
+changed only the installer script and broker-unit comment relative to the
+previous local image. Helm revision 59 ran that image and completed the unit
+update. The broker PID stayed `4150031` with 89 listeners; FS restarted as
+PID `2435143` and reported 80 scan candidates, 199 attempts, 153 successes,
+44 unsupported attempts, two old-FD events, and zero failures. The installed
+broker unit hash changed from `df79ea3dde9f10349d86a6ff7aa1974ad7f99729cfa56323741453ff1c5e7e7c`
+to `c66ffd84998fd41f630c8b1bab597d1534764b816849bb537956eca41778b7fc`.
+K3s containerd configuration was unchanged and K3s was not restarted.
+
+All 35 FS Pods and five additional `sysrunc` RuntimeClass Pods kept their
+UIDs, Ready states, and restart counts immediately and after more than 30
+seconds. Existing crun nginx and Ubuntu/Rocky systemd Pods read virtual
+hostnames; nginx returned HTTP 200 and both systemd instances reported
+`running`. Host `rootfs/special` mounts stayed at 223, and the FS/broker
+journals had no error-priority entries. A new disposable `hostUsers:false`
+crun FS Pod was admitted with `Localhost/sysrunc-fs.json`; its current sandbox
+used `sysrunc-crun` and matched UID
+`abc79b5b-98e4-43e8-8660-f8c446d692d3`. It had a nonidentity UID map,
+`Seccomp: 2`, 14 `sysruncfs` mounts, a virtual hostname, HTTP 200, and zero
+restarts after more than 30 seconds. Its broker listeners rose from 89 to 91
+and returned to 89 on deletion. All 25 host-installer Bats cases and shell
+syntax checks passed. This is a locally imported image check on an already
+broker-enabled host; first-time migration from systemd FD Store to broker
+through the image installer remains untested.

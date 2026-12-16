@@ -53,6 +53,13 @@ Pod is deleted, recreate it from its saved manifest with the same PVC and run
 the checker on the new UID. Recovery errors for containers stopped by that
 deletion must be correlated with the deletion log before classifying them as
 failures of still-running workloads.
+For a same-version systemd unit-only update, verify the installer detects the
+changed unit but does not delete `sysrunc` RuntimeClass Pods. A broker-enabled
+FS normally has zero listeners in systemd FD Store because the broker holds
+them. Before an installer restart, confirm that the FS process points to the
+live broker, then compare all FS and `sysrunc` Pod UIDs, readiness, and restart
+counts before and after. The 218 unit-only check and the legacy-precheck fix
+are recorded in `RUNTIME_AGNOSTIC_VALIDATION.md`.
 
 ## Proof sequence
 

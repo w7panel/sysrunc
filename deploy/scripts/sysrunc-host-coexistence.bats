@@ -268,6 +268,63 @@ EOF
   [ "$status" -eq 1 ]
 }
 
+@test "same-version systemd unit changes trigger host update" {
+  cp -a "$BATS_TEST_DIRNAME/../systemd" "$test_root/artifacts/systemd"
+  sysrunc_artifacts="$test_root/artifacts"
+  host_systemd="$test_root/systemd"
+  mkdir -p "$host_systemd"
+  cp "$sysrunc_artifacts"/systemd/sysrunc*.service "$host_systemd/"
+  sysrunc_snapshotter_enabled=true
+
+  run is_sysrunc_unit_changed
+  [ "$status" -eq 1 ]
+
+  printf 'old broker unit\n' > "$host_systemd/sysrunc-fd-broker.service"
+  run is_sysrunc_unit_changed
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'sysrunc-fd-broker.service changed'* ]]
+
+  cp "$sysrunc_artifacts/systemd/sysrunc-fd-broker.service" "$host_systemd/"
+  run is_sysrunc_unit_changed
+  [ "$status" -eq 1 ]
+}
+
+@test "unit comparison accepts configured FS options without a false update" {
+  cp -a "$BATS_TEST_DIRNAME/../systemd" "$test_root/artifacts/systemd"
+  sysrunc_artifacts="$test_root/artifacts"
+  host_systemd="$test_root/systemd"
+  mkdir -p "$host_systemd"
+  cp "$sysrunc_artifacts"/systemd/sysrunc*.service "$host_systemd/"
+  SYSRUNC_FS_CONFIG="--example-option"
+  sed -i 's@/usr/bin/sysrunc-fs --session-recovery@/usr/bin/sysrunc-fs --example-option --session-recovery@' "$host_systemd/sysrunc-fs.service"
+  sysrunc_snapshotter_enabled=true
+
+  run is_sysrunc_unit_changed
+  [ "$status" -eq 1 ]
+}
+
+@test "unit-only update preserves sysrunc Pods while a binary update refreshes them" {
+  NODE_NAME=server1
+  runtime_precheck() { :; }
+  systemctl() { return 0; }
+  kubectl() { :; }
+  is_kernel_upgraded() { return 1; }
+  is_sysrunc_upgraded() { return 1; }
+  is_sysrunc_config_changed() { return 1; }
+  is_sysrunc_artifact_changed() { return 1; }
+  is_sysrunc_unit_changed() { return 0; }
+
+  install_precheck
+  [ "$do_sysrunc_update" = true ]
+  [ "$do_sysrunc_pod_refresh" = false ]
+
+  do_sysrunc_update=false
+  is_sysrunc_artifact_changed() { return 0; }
+  install_precheck
+  [ "$do_sysrunc_update" = true ]
+  [ "$do_sysrunc_pod_refresh" = true ]
+}
+
 @test "K3s configuration preserves old handler and adds sysrunc only" {
   cat > "$host_k3s_containerd_conf_template" <<'EOF'
 version = 3
@@ -364,4 +421,45 @@ EOF
   }
   precheck_fs_upgrade
   [ "$legacy_fs_migration_required" = false ]
+}
+
+@test "live FD broker permits FS upgrade with an empty systemd FD store" {
+  host_run="$test_root/run"
+  mkdir -p "$host_run"
+  nsenter() {
+    case "$*" in
+      *" sh -c "*) printf 'present\n' ;;
+      *"cat /proc/123/cmdline"*) printf '/usr/bin/sysrunc-fs\000--session-recovery\000' ;;
+      *"cat /proc/123/environ"*) printf 'SYSRUNC_FD_BROKER_SOCKET=/run/sysrunc/fd-broker.sock\000' ;;
+      *"test -r /proc/123/environ"*|*"test -S /run/sysrunc/fd-broker.sock"*) return 0 ;;
+      *) return 1 ;;
+    esac
+  }
+  systemctl() {
+    case "$*" in
+      *"-p MainPID"*) if [[ "$*" == *sysrunc-fd-broker* ]]; then printf '234\n'; else printf '123\n'; fi ;;
+      *"-p FileDescriptorStoreMax"*) printf '65536\n' ;;
+      *"-p FileDescriptorStorePreserve"*) printf 'yes\n' ;;
+      *"-p NFileDescriptorStore"*) printf '0\n' ;;
+      *) return 0 ;;
+    esac
+  }
+
+  precheck_fs_upgrade
+  [ "$fs_mounts_present" = true ]
+  [ "$legacy_fs_migration_required" = false ]
+
+  systemctl() {
+    if [[ "$*" == *"is-active --quiet sysrunc-fd-broker.service"* ]]; then return 1; fi
+    case "$*" in
+      *"-p MainPID"*) printf '123\n' ;;
+      *"-p FileDescriptorStoreMax"*) printf '65536\n' ;;
+      *"-p FileDescriptorStorePreserve"*) printf 'yes\n' ;;
+      *"-p NFileDescriptorStore"*) printf '0\n' ;;
+      *) return 0 ;;
+    esac
+  }
+  run precheck_fs_upgrade
+  [ "$status" -ne 0 ]
+  [[ "$output" == *'expects FD broker but broker is unavailable'* ]]
 }
