@@ -28,8 +28,11 @@ so two K3s servers do not write the same data directory concurrently.
    the inner node to be Ready. Apply
    `../fixtures/standalone-inner-deployment-218.yaml` through the inner
    `/bin/kubectl`, require its Deployment to become Available, and read the
-   projected service account namespace from its container. This proves K3s
-   and its kubelet mount propagation work.
+   projected service account namespace from its HTTP response. Resolve the
+   fixture's Service name with `nslookup` and fetch
+   `http://sysrunc-inner-projected-218.default.svc.cluster.local/` from the
+   inner container; require the response `default`. This proves the projected
+   volume, K3s Service DNS, Service routing, and kubelet mount propagation.
    Require the inner CoreDNS, local-path-provisioner, and metrics-server
    Deployments to become Available. Check their image-pull events and the
    generated `agent/etc/containerd/certs.d/docker.io/hosts.toml` for the
@@ -58,8 +61,8 @@ so two K3s servers do not write the same data directory concurrently.
    node, and no new host PVC child mounts. Keep the inner test Deployment
    running during recreation; require it and the three K3s system
    Deployments to return to Available, then read the projected namespace
-   again. Container restarts during inner K3s recovery are possible; check
-   final readiness and behavior. A disposable inner Pod with
+   again through the Service. Container restarts during inner K3s recovery
+   are possible; check final readiness and behavior. A disposable inner Pod with
    `restartPolicy: Never` can become `Unknown` after the outer K3s process
    restarts; delete that named Pod and create a fresh projected-volume Pod to
    verify recovery. Keep the PVC for review. Record

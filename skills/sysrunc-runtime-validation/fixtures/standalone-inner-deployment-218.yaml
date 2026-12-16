@@ -19,4 +19,27 @@ spec:
           imagePullPolicy: IfNotPresent
           command: ["sh", "-c"]
           args:
-            - "cat /var/run/secrets/kubernetes.io/serviceaccount/namespace; sleep 3600"
+            - |
+              mkdir -p /www
+              cat /var/run/secrets/kubernetes.io/serviceaccount/namespace > /www/index.html
+              exec httpd -f -p 8080 -h /www
+          ports:
+            - containerPort: 8080
+              name: http
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: sysrunc-inner-projected-218
+  namespace: default
+spec:
+  selector:
+    app: sysrunc-inner-projected-218
+  ports:
+    - name: http
+      port: 80
+      targetPort: http

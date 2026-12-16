@@ -3022,3 +3022,24 @@ mountinfo count under the test PVC's `system/special` path remained zero
 with the inner Deployment running. This test demonstrates eventual workload
 recovery; the temporary metrics-server API timeout remains observable during
 the outer restart.
+
+### 218 standalone inner Service and DNS (2026-12-16)
+
+The inner projected-volume test Deployment now serves the namespace file via
+BusyBox `httpd` on port 8080, with a dedicated ClusterIP Service on port 80.
+The rollout created Pod `sysrunc-inner-projected-218-6dc7d6cdd9-66gkl` at
+`10.52.0.6`; its old Pod completed termination. From the new Pod,
+`nslookup sysrunc-inner-projected-218.default.svc.cluster.local` returned
+Service IP `10.53.120.62`, and `wget` through that Service returned
+`default`. The host PID 1 mountinfo count under the test PVC's
+`system/special` path remained zero. This checks inner CoreDNS and Service
+routing as well as the projected volume.
+
+With that Service running, the outer Deployment was recreated again. Its new
+Pod UID `cdcec750-24b7-433e-a114-20ddc68a6d49` reached 2/2 Ready with
+zero restarts. The inner test Deployment and all three system Deployments
+were briefly `Unknown`, then returned to 1/1 Available. The test container
+restarted once and again fetched `default` through its ClusterIP Service.
+`kubectl top nodes` returned metrics, the persistent marker retained
+`2026-12-16T07:46:01Z`, and host PID 1 mountinfo still had zero entries
+under this test PVC's `system/special` path.
