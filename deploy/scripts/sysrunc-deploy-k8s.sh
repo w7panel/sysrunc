@@ -1900,6 +1900,10 @@ function main() {
 		# The host cleanup DaemonSet stays alive, but must become Ready only
 		# after the node-level removal and pod deletion have completed.
 		touch /tmp/sysrunc-cleanup-complete
+	else
+		# Helm must not mark the host installer Ready before reconciliation
+		# finishes; the process remains alive after this point.
+		touch /tmp/sysrunc-install-complete
 	fi
 
 	sleep infinity

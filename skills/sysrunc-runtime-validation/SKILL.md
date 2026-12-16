@@ -71,6 +71,11 @@ After an installer start, require `sysrunc.service`,
 `sysrunc-snapshotter.service` when enabled. The wrapper has a `Wants=`
 dependency, so its active state alone does not establish FS startup. Do not
 refresh Pods or report a successful installation when a component failed.
+For host installs, require the installer Pod's
+`/tmp/sysrunc-install-complete` readiness marker and final `Done.` log before
+accepting a Helm `--wait` result. Earlier chart revisions could mark the Pod
+Ready while the host script was still restarting FS; inspect the actual
+DaemonSet probe and all host components on the target node.
 
 ## Proof sequence
 

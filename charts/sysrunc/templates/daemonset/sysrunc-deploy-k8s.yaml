@@ -126,6 +126,13 @@ spec:
           periodSeconds: 5
           timeoutSeconds: 5
           failureThreshold: 120
+        {{- else }}
+        readinessProbe:
+          exec:
+            command: ["/bin/sh", "-c", "test -f /tmp/sysrunc-install-complete"]
+          periodSeconds: 5
+          timeoutSeconds: 5
+          failureThreshold: 120
         {{- end }}
         volumeMounts:
         - name: host

@@ -3619,3 +3619,53 @@ virtual `sysruncfs` `/proc/cpuinfo` reads, and zero PID 1 CPU ticks over 12
 seconds. This is a source-level installer gate and installed-component check;
 the full first-time image-installer handoff from systemd FD Store to the broker
 still needs an isolated installation with live listeners.
+
+### 218 installed health gate and Helm readiness (2026-12-16)
+
+The local image `it-218-installer-health-b17acbd` (image ID
+`sha256:dcf0809f53938552a53a0de157e8420f709e960022156e19286e63528912a731`)
+packaged the committed installer script, SHA-256
+`5750263f9fe8acac00b97ca241e91e456766710468852d7281b60a485b9bef59`,
+and the unchanged installed FS binary, SHA-256
+`08627dc00893a0da62d17b4c89a3206560029ec71bdbd0e758fe8b890c092635`.
+One comment in the FS unit triggered a unit-only update. Helm revision 63
+completed the host install with no K3s restart or Pod deletion. The wrapper,
+broker, FS, and snapshotter services all became active; the broker kept PID
+`4150031` and 89 listeners, and systemd FD Store stayed empty. The recovery
+scan reported 80 candidates, 199 attempts, 151 successes, 46 unsupported,
+one old-FD event, and one failed attempt. That attempt targeted PID `1757838`,
+which had exited by inspection time; CRI no longer had the corresponding
+container ID, and a later recovery log for the same container ID succeeded
+on another PID. The 40 pre-existing FS or `sysrunc` Pods preserved their
+UIDs, Ready states, and restart counts. Existing Ubuntu/Rocky systemd Pods
+reported `running`, and an existing crun nginx Pod returned HTTP 200.
+
+A new disposable `hostUsers:false` crun Pod,
+`sysrunc-installer-health-crun-218`, received container-level
+`Localhost/sysrunc-fs.json` on server-side dry-run. Its actual sandbox UID
+matched Pod UID `bdbec3c8-00ac-4bf2-82cb-0953d3f50dc2`; containerd's
+sandbox runtime options selected `/usr/bin/sysrunc-oci-runtime-crun`, whose
+`.runtime` file selected `/usr/local/bin/crun-1.30.1`. It had a nonidentity
+UID map, `Seccomp: 2`, 14 `sysruncfs` mounts, a virtual hostname, HTTP 200,
+and zero restarts after more than 30 seconds. `crictl inspectp` returned
+NotFound for this `SANDBOX_READY` ID, so containerd's sandbox info provided
+the binary identity. The test Pod was deleted, and the broker returned to
+89 listeners. This is a local-image installed-node check, not a published
+artifact or first-time systemd-FD-Store-to-broker migration.
+
+Helm revision 63 exposed another acceptance gap: `--wait` returned while the
+host installation was still running because that mode had no readiness probe.
+The host installer now creates `/tmp/sysrunc-install-complete` only after
+reconciliation succeeds, and the chart probes that file. The local image
+`it-218-installer-ready-b17acbd` (image ID
+`sha256:60eaa314a3ddc6669ecf0760d51d1d5c6a03e0f996eb37a1c333dbb765f56244`)
+packaged the marker script with SHA-256
+`16021947efff6263d3941839b076602916bb5014aa386caefb33557160410114`.
+Helm revision 64 returned with `Done.` in installer logs, the marker present,
+and the installer container Ready under its new probe. The log timestamp for
+`Done.` was `12:57:54.683Z`; Pod Ready transitioned at `12:57:56Z`.
+This script-only
+upgrade did not restart the host components. All 40 pre-existing Pods again
+matched the original UIDs, Ready states, and restart counts; FS and broker
+remained active, and both existing `hostUsers:false` systemd Pods read their
+virtual `/proc/cpuinfo` and reported `running`.
