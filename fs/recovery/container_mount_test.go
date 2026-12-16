@@ -9,6 +9,15 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+func TestSpecialMountPropagationKeepsDockerMountsOffPVC(t *testing.T) {
+	if got := specialMountPropagation("/var/lib/docker"); got != unix.MS_SLAVE {
+		t.Fatalf("Docker special mount propagation = %d, want MS_SLAVE", got)
+	}
+	if got := specialMountPropagation("/var/lib/rancher/k3s"); got != unix.MS_SHARED {
+		t.Fatalf("K3s special mount propagation = %d, want MS_SHARED", got)
+	}
+}
+
 func TestPrepareContainerFuseDeviceRejectsSymlink(t *testing.T) {
 	root := t.TempDir()
 	if err := os.Mkdir(filepath.Join(root, "dev"), 0o755); err != nil {

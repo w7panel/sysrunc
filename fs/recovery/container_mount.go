@@ -241,7 +241,7 @@ func RunContainerMountHelper() error {
 		if err == nil {
 			target, err = openRootPath(4, path)
 			if err == nil {
-				err = unix.MountSetattr(target, "", unix.AT_EMPTY_PATH|unix.AT_RECURSIVE, &unix.MountAttr{Propagation: unix.MS_SHARED})
+				err = unix.MountSetattr(target, "", unix.AT_EMPTY_PATH|unix.AT_RECURSIVE, &unix.MountAttr{Propagation: specialMountPropagation(path)})
 				unix.Close(target)
 			}
 		}
@@ -283,6 +283,16 @@ func RunContainerMountHelper() error {
 		}
 	}
 	return nil
+}
+
+func specialMountPropagation(path string) uint64 {
+	if path == "/var/lib/docker" {
+		// Docker creates overlay rootfs mounts beneath its data directory.
+		// Do not propagate them back into the host's PVC mount: a leftover
+		// child mount would keep the PVC busy after the Pod is deleted.
+		return unix.MS_SLAVE
+	}
+	return unix.MS_SHARED
 }
 
 func ensureContainerDirectory(rootfd int, path string) (int, error) {

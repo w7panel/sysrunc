@@ -2803,3 +2803,86 @@ container returned the nginx welcome page. The outer container resolved
 `ccr.ccs.tencentyun.com`, and Docker still held the CCR image. This is a
 recheck of the existing Rocky Docker workload, not a fresh Docker install
 inside the new rootfs Pods.
+
+After revision 51, the existing `hostUsers:false` Ubuntu Docker Pod
+`sysrunc-oowy-ubuntu-default-218-5656794c6f-j5jpp` also retained active
+`docker.service` (server 29.1.3) and a running CCR nginx child published at
+`18082:80`. Its outer `sysruncfs` `/proc/cpuinfo` was readable, DNS resolved
+the CCR registry, and `curl 127.0.0.1:18082` returned the nginx welcome page.
+The Rocky Docker Pod likewise retained an active service, readable
+`sysruncfs` `/proc/cpuinfo`, CCR DNS, and a working published nginx endpoint
+at `18083:80`. The Ubuntu workload has no CPU limit and correctly reported
+72 host CPUs; the bounded Rocky workload reported two CPUs. These are
+post-upgrade checks on existing Pods, not cold-start tests of Docker in the
+newly created rootfs PVCs.
+
+Both fresh rootfs PVC Pods subsequently passed a Docker cold start on the
+same revision 51 build. Ubuntu installed distribution `docker.io` 29.1.3;
+Rocky installed Docker CE 29.10.2 from Docker's official CentOS 10 repo.
+`systemctl start docker` made both services active, and `docker info` showed
+`/var/lib/docker` with the `overlayfs` storage driver. Each daemon pulled
+`ccr.ccs.tencentyun.com/afan-public/nginx:latest` at digest
+`sha256:29cf9892ca1103e0b8c97db86f819fac1d9457b176bc77dd4f18ed2da4dd159f`
+and started a named nginx child. Ubuntu published `18084:80`; Rocky
+published `18085:80`. Curling each endpoint from the outer container
+returned the nginx welcome page. Both child containers resolved the CCR
+hostname and reached its HTTPS `/v2/` endpoint, which returned the expected
+unauthenticated HTTP 401. The outer Pod UIDs remained
+`f9859d04-e299-4891-a352-ec86259f03b0` and
+`61b289b7-9555-4ec9-ade3-1f05ef48511f`, 2/2 Ready with zero restarts;
+both original `/root` persistence markers survived package installation.
+These tests did not yet recreate the Pods after Docker installation to check
+automatic daemon startup and child recovery from the persistent data root.
+
+### 218 Docker child mount propagation and PVC deletion (2026-12-16)
+
+The Docker data-root recreation exposed a failure on revision 51. Ubuntu's
+Pod deleted, but Rocky UID `61b289b7-9555-4ec9-ade3-1f05ef48511f` remained
+in deletion after its running nginx child had created an overlay mount under
+the host PVC's `special/var/lib/docker/rootfs/overlayfs` directory. Kubelet
+repeatedly reported `UnmountVolume.TearDown ... Resource busy` for PVC
+`pvc-0c2bcdb1-36dd-4355-9afd-b8b686b09e30`. The outer `/var/lib/docker`
+mount was `shared`. Only the named test overlay mount was manually unmounted;
+the next kubelet retry removed the Pod and the PVC was retained. The
+replacement Pods automatically started their enabled Docker services,
+retained the CCR image and `/root` markers, and manually restarted the
+persisted nginx children.
+
+`RunContainerMountHelper` had set every persistent special mount to
+`MS_SHARED`. The experiment now sets `/var/lib/docker` to `MS_SLAVE`, keeping
+Docker's child mounts from propagating back into kubelet's PVC mount while
+leaving the other special paths unchanged. The targeted recovery test and
+full `make test` passed. Static FS SHA-256
+`d5910cd07e43128f7c757cba46278daba57ddc3bac0ebaf81612d0ac674e8722`
+was staged directly on 218 and `sysrunc-fs` restarted. Existing Ubuntu and Rocky Pods
+recovered `sysruncfs` reads, `running` systemd, and active Docker services.
+
+Fresh Ubuntu UID `db706380-b567-44e5-8d89-5e4dd8f5d665` and Rocky UID
+`7c205a96-6e96-4b8e-89d1-f536524b7fd9` both reported
+`/var/lib/docker` propagation `private,slave`, active Docker, preserved
+markers, two virtual CPUs, and `running` systemd. Their persisted nginx
+children restarted and returned the welcome page on ports 18084 and 18085.
+The host PVC mount trees had no overlay submounts while those children ran.
+Deleting both outer Pods with the children still running completed without
+manual cleanup; kubelet logged successful `UnmountVolume.TearDown` for the
+Rocky PVC. Recreating both with the same PVCs produced new UIDs
+`24affd20-4757-4d72-8173-cc8690867912` and
+`6df56054-c213-4487-acf9-81dc2b04abe8`. Both were 2/2 Ready with
+`running` systemd, active Docker, `private,slave` Docker mounts, the
+original markers, and the retained CCR image. As expected for children
+without a Docker restart policy, the nginx children need an explicit
+`docker start` after the outer Pod is recreated. Both were explicitly
+started, and their published endpoints again returned the nginx page after
+the brief startup window.
+
+The corrected FS was then packaged in local image
+`docker.io/library/sysrunc-runtime-agnostic:it-218-docker-propagation-20261216`
+(`sha256:9862d3c7246eb6d59fe2ebf4b275027310fcb914eb230ed86b6f39de3004ffe7`),
+imported into 218's K3s containerd, and installed through Helm revision 53.
+The installer logged `Done.` and the host `/usr/bin/sysrunc-fs` SHA-256
+matched the candidate. Both retained Ubuntu and Rocky rootfs Pods remained
+2/2 Ready with zero restarts. In each, systemd was `running`, Docker was
+`active`, the named nginx child returned its welcome page on the published
+port, `/proc/cpuinfo` showed two processors, `/proc/meminfo` showed 3 GiB,
+and `cpu.max` was `200000 100000`. The temporary offline webhook
+`failurePolicy` was restored to `Fail` after the upgrade.

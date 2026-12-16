@@ -34,6 +34,15 @@ start it explicitly; enable it only when testing automatic startup across a
 second recreation. A child restored from Docker's persistent data root can
 be stopped after its outer Pod is replaced: restart the named test child and
 wait for its HTTP endpoint before checking the published port.
+For a PVC-backed `/var/lib/docker`, also test Pod deletion **while a Docker
+child is running**. Before deletion, check the outer container's
+`/var/lib/docker` mount propagation and the host's PVC mount tree. After
+deletion, require kubelet to unmount the PVC without `Resource busy` or a
+manual child-mount cleanup, then recreate the named Pod with the same PVC.
+Require a new Pod UID, active Docker service, retained image and marker, and
+a working child after an explicit restart. A host-visible overlay mount under
+the PVC's `special/var/lib/docker` path is a failed propagation boundary even
+if the child serves HTTP before deletion.
 
 From a shell **inside the workload**, a minimal check is:
 
