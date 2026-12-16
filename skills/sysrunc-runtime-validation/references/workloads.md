@@ -8,6 +8,13 @@ This skill includes an [outer-cluster Ubuntu fixture](../fixtures/systemd-ubuntu
 
 Require Pod Ready, PID 1 `systemd`, `systemctl is-system-running=running`, zero failed units, active journald and SSH, cgroup2 at `/sys/fs/cgroup`, writable delegated `init.scope/cgroup.procs`, and active `basic.target` and `multi-user.target`. Record the app container restart count and `startedAt`; require them to remain unchanged over a stability window. If a rootfs layer is requested, write a marker in the dedicated PVC backed path, recreate the named Pod with the same PVC, and verify the marker from the new Pod UID.
 
+For host `hostUsers:false` interactive access, run `kubectl exec -it` into
+each requested image and runtime combination. Send a command through the
+session, require `test -t 0` and `test -t 1` to pass inside the container,
+and read `stty size`. Check that the Pod remains Ready with the same UID and
+restart count afterward. A noninteractive `kubectl exec -- command` does not
+cover the TTY input path; test terminal resize separately when it is in scope.
+
 When checking the reported 100% systemd CPU symptom after an FS service
 restart, sample PID 1 and `systemd-resolved` CPU ticks over at least 10
 seconds, together with the app cgroup's `cpu.stat usage_usec`. Keep the Pod

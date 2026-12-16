@@ -193,7 +193,9 @@ unshare -m --propagation private go test -race -v ./seccomp \
    containerd/CRI handler and real FUSE pass with both runtimes; the dedicated
    218 CKM L1 and outer host Kubernetes cases with upstream runc passed.
 4. Foreground `--no-subreaper` currently returns a clear error for FS
-   containers. Exercise interactive console input and terminal resizing.
+   containers. Real-FUSE OCI console input and a 40×100 resize passed on
+   218, and host Kubernetes `exec -it` input passed below. A live kubelet
+   TTY resize stream remains to be checked separately.
 5. Recheck full daemon recovery and pidfd cleanup during real FUSE workloads.
 6. Validate the opt-in `sysrunc.io/seccomp-profile` webhook path on other
    Kubernetes nodes and runtimes. The dedicated 218 CKM L1 runc case passed
@@ -3135,3 +3137,26 @@ unchanged, and the virtual read and HTTP 200 still passed. Host PID 1
 adapter and webhook path for this focused workload; it does not replace the
 two-image systemd and Docker matrix. The disposable Pod was deleted after
 the check; it had no PVC.
+
+### 218 hostUsers false interactive exec matrix (2026-12-16)
+
+The existing bounded Ubuntu 22.04 and Rocky Linux 10 resource Pods under
+the default runc handler and `sysrunc-crun` were all Ready with
+`hostUsers:false`. An interactive `kubectl exec -it` shell was opened in
+each of the four app containers. Each shell received a command through
+stdin, reported both stdin and stdout as terminals, printed its distinct
+marker, and returned `stty size` as `24 80`. All four sessions exited zero.
+Afterward, all four Pods remained Ready with zero app restarts. Their UIDs
+were `39846a22-7dd9-40d4-9263-0e5865582222` (Ubuntu/default),
+`9f069f24-0700-443a-aa4e-4de56924991c` (Rocky/default),
+`9ce55822-171d-4a97-b9e3-5235ce7a6beb` (Ubuntu/crun), and
+`60df357d-be05-4fa4-b88a-e72bf7f119fb` (Rocky/crun). This checks live
+Kubernetes exec input and PTY setup, but does not exercise a live resize
+event from the kubectl client. The separate OCI real-FUSE test above covers
+the adapter's terminal resize path.
+
+Two host PID 1 mountinfo snapshots taken ten seconds apart during the same
+check contained 1,443 and 1,438 entries. The `rootfs/special` count stayed
+at 223; there were no new mount IDs and five removed entries from normal
+projected-volume, CNI, and containerd teardown. This narrow window found
+no renewed special-mount propagation. The local snapshot files were removed.
