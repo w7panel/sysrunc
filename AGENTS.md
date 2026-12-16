@@ -18,12 +18,9 @@
 
 ## Validation skills by branch
 
-- On `main`, use `skills/sysrunc-in-sysrunc-test/SKILL.md` for the dedicated
-  Sysrunc-in-Sysrunc CKM and L2 acceptance workflow. That skill is kept on
-  `main` only.
 - On `experiment/runtime-agnostic-fs`, use
   `skills/sysrunc-runtime-validation/SKILL.md` for runtime, FS, systemd, and
-  Docker validation. This branch does not contain the main-only skill.
+  Docker validation.
 
 ## L2 rootfs startup
 
