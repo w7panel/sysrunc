@@ -3000,3 +3000,25 @@ mountinfo showed zero entries under this test PVC's `system/special` path
 while the new inner Pod ran. This verifies the mirror-backed pull and the
 recreated outer Pod on the 218 test cluster; it does not identify which
 configured endpoint served each image.
+
+### 218 standalone inner Deployment recovery (2026-12-16)
+
+A separate inner BusyBox Deployment with the default projected service
+account volume reached 1/1 Available before an outer restart. The outer
+Deployment rolled from UID `4a3ac6f5-7c54-4b48-bf9e-615faa27392e` to
+`2be99259-e22f-4e6d-ba49-e7fbdd6cb25c` and returned to 2/2 Ready with
+zero container restarts. Its persistent K3s marker retained
+`2026-12-16T07:46:01Z`. The inner test Deployment recovered to 1/1
+Available; its Pod kept UID `2f83f5c1-2eed-41be-8145-3db536d5d137`,
+restarted its container once, and again read `default` from the projected
+namespace file.
+
+Inner CoreDNS and local-path-provisioner were briefly `Unknown` after the
+outer restart, then both returned to 1/1 Available with one additional
+container restart. Metrics-server restarted twice more while its request
+for the inner API Service at `10.53.0.1:443` timed out; it subsequently
+became 1/1 Available and `kubectl top nodes` returned metrics. The host PID 1
+mountinfo count under the test PVC's `system/special` path remained zero
+with the inner Deployment running. This test demonstrates eventual workload
+recovery; the temporary metrics-server API timeout remains observable during
+the outer restart.

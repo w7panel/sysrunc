@@ -25,9 +25,11 @@ so two K3s servers do not write the same data directory concurrently.
    `sysrunc.io/fs: "true"` for virtual `/proc` files.
 3. In the `k3s-server` container, use `/bin/kubectl --kubeconfig
    /etc/rancher/k3s/k3s.yaml get nodes -o wide` and `get pods -A`. Require
-   the inner node to be Ready. Start one disposable inner Pod with a projected
-   service account volume, then require it to be Ready and exercise the
-   inner container. This proves K3s and its kubelet mount propagation work.
+   the inner node to be Ready. Apply
+   `../fixtures/standalone-inner-deployment-218.yaml` through the inner
+   `/bin/kubectl`, require its Deployment to become Available, and read the
+   projected service account namespace from its container. This proves K3s
+   and its kubelet mount propagation work.
    Require the inner CoreDNS, local-path-provisioner, and metrics-server
    Deployments to become Available. Check their image-pull events and the
    generated `agent/etc/containerd/certs.d/docker.io/hosts.toml` for the
@@ -53,7 +55,11 @@ so two K3s servers do not write the same data directory concurrently.
    do not claim this new Pod fixes existing old mount stacks.
 5. Write a marker under `/var/lib/rancher/k3s`, recreate only this
    Deployment's Pod, and require a new UID, the same marker, Ready inner
-   node, and no new host PVC child mounts. A disposable inner Pod with
+   node, and no new host PVC child mounts. Keep the inner test Deployment
+   running during recreation; require it and the three K3s system
+   Deployments to return to Available, then read the projected namespace
+   again. Container restarts during inner K3s recovery are possible; check
+   final readiness and behavior. A disposable inner Pod with
    `restartPolicy: Never` can become `Unknown` after the outer K3s process
    restarts; delete that named Pod and create a fresh projected-volume Pod to
    verify recovery. Keep the PVC for review. Record

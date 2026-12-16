@@ -1,0 +1,22 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sysrunc-inner-projected-218
+  namespace: default
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: sysrunc-inner-projected-218
+  template:
+    metadata:
+      labels:
+        app: sysrunc-inner-projected-218
+    spec:
+      containers:
+        - name: projected
+          image: busybox:1.36
+          imagePullPolicy: IfNotPresent
+          command: ["sh", "-c"]
+          args:
+            - "cat /var/run/secrets/kubernetes.io/serviceaccount/namespace; sleep 3600"
