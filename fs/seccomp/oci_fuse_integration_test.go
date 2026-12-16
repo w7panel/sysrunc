@@ -134,7 +134,7 @@ int main(int argc, char **argv) {
     if (argc > 1 && strcmp(argv[1], "foreground-signal") == 0) {
         for (;;) pause();
     }
-    sleep(60);
+    sleep(argc > 1 && strcmp(argv[1], "hold") == 0 ? 180 : 60);
     return 0;
 }
 `

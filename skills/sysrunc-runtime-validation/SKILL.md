@@ -92,6 +92,25 @@ failures of still-running workloads.
    the pending request, the restarted process to pass, and the unit's FD
    Store to end empty. Clean the transient unit and test files. This checks
    listener retention, not a whole FS crash.
+   For a complete broker-backed crash check, run the opt-in
+   `TestOCIRealFuseBrokerCrash` in **both** private mount and PID namespaces.
+   Set `SYSRUNC_OCI_BROKER_CRASH_INTEGRATION=1`,
+   `SYSRUNC_OCI_PRIVATE_MOUNT_NS=1`, and an absolute `SYSRUNC_OCI_RUNTIME`.
+   On 218, enter the host through the offline-agent Pod, then invoke
+   `unshare -m -p -f --mount-proc --propagation private` before the test.
+   The test isolates `/run/sysrunc` and `/dev/shm`, starts its own broker and
+   FS, and SIGKILLs only that FS. Never run it against the shared host mount
+   namespace or kill the installed host FS service for this check. If Go
+   dependencies are unavailable inside the private namespace, build the
+   seccomp test binary and the four `sysrunc-fs`/`sysrunc-oci-*` tools on a
+   matching Linux architecture, compile the static `ociFuseProbe`, copy them
+   to a host `/tmp` directory, and set `SYSRUNC_OCI_TEST_BIN_DIR` to it.
+   Run once with `/usr/bin/sysrunc` and once with
+   `/usr/local/bin/crun-1.30.1`. Require the same OCI PID, a virtual-file
+   read after restart, a nonzero recovery success count, and zero failures.
+   Remove test binaries and confirm the host FS service and existing Pods
+   after both runs. This is isolated source validation, not proof that the
+   shared host service is broker-enabled.
 4. Run the systemd and/or Docker assertions in the workload reference. For a rootfs layer, verify the persistent marker after recreation with the same PVC and a new Pod UID. A first app `StartError` while its sidecar is starting counts as a pass only if the app retries and the Pod becomes Ready.
 5. Record pass, fail, or not run for each requested target and workload. Save exact failure events and daemon logs before changing implementation; fix the cause and rerun the same assertion. State whether the result covers source integration, an installed node, or a published artifact.
 

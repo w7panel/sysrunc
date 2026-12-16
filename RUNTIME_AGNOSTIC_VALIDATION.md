@@ -3264,5 +3264,23 @@ were removed. Host `sysrunc-fs` remained active, the standalone K3s
 Deployment remained Available, and all 35 FS-annotated Pods were Ready.
 
 This validates the isolated systemd seccomp listener handoff after an
-unclean manager exit. A full broker-backed FS daemon crash with live FUSE
-mounts remains untested; the current shared host service has no broker.
+unclean manager exit. The current shared host service has no broker.
+
+### 218 isolated broker-backed FS crash recovery (2026-12-16)
+
+`TestOCIRealFuseBrokerCrash` ran in private mount and PID namespaces through
+the offline-agent Pod. It mounted private tmpfs instances at `/run/sysrunc`
+and `/dev/shm`, then started its own FD broker, FS daemon, and OCI container
+using real `/dev/fuse`. The test waited for a dirty checkpoint, sent SIGKILL
+only to its own FS process, restarted FS, and read virtual files in the same
+container. The host `sysrunc-fs` service was not interrupted.
+
+The test passed with both `/usr/bin/sysrunc` (upstream runc) and
+`/usr/local/bin/crun-1.30.1`. In each run the container kept its OCI PID,
+the broker survived the FS crash, the post-restart virtual read succeeded,
+and recovery metrics reported one scan candidate, one repair attempt, one
+success, and zero failures. The two runs finished in 3.57 and 3.42 seconds.
+The host FS service remained active and no test FS process remained afterward.
+This proves broker-backed recovery in an isolated real-FUSE container for
+both upstream runtimes; it does not prove an unclean restart of the shared
+218 host service with its existing Kubernetes Pods.
