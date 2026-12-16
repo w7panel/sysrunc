@@ -27,6 +27,8 @@ const ociFuseProbe = `#define _GNU_SOURCE
 #include <string.h>
 #include <signal.h>
 #include <fcntl.h>
+#include <sys/epoll.h>
+#include <sys/prctl.h>
 #include <sys/statfs.h>
 #include <sys/ioctl.h>
 #include <unistd.h>
@@ -80,7 +82,10 @@ int main(int argc, char **argv) {
         }
         fclose(sysctl);
     }
-    if (argc > 1 && strcmp(argv[1], "foreground-nonblock") == 0) {
+    if (argc > 1 && (strcmp(argv[1], "foreground-nonblock") == 0 ||
+                     strcmp(argv[1], "foreground-journald") == 0)) {
+        int journald = strcmp(argv[1], "foreground-journald") == 0;
+        if (prctl(PR_SET_NAME, journald ? "systemd-journal" : "systemd-resolve") != 0) return 20;
         int fd = open("/proc/sys/kernel/hostname", O_RDONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
         if (fd < 0 || !(fcntl(fd, F_GETFL) & O_NONBLOCK)) return 21;
         char link[128];
@@ -89,9 +94,15 @@ int main(int argc, char **argv) {
         ssize_t size = readlink(path, link, sizeof(link) - 1);
         if (size < 0 || size >= (ssize_t)sizeof(link) - 1) return 22;
         link[size] = 0;
-        if (!strstr(link, "memfd:sysrunc-hostname")) {
-            fprintf(stderr, "nonblocking hostname FD is %s, want memfd snapshot\n", link);
+        if (!!strstr(link, "memfd:sysrunc-hostname") == journald) {
+            fprintf(stderr, "unexpected hostname FD for %s: %s\n", argv[1], link);
             return 23;
+        }
+        if (journald) {
+            int pollfd = epoll_create1(EPOLL_CLOEXEC);
+            struct epoll_event event = { .events = EPOLLIN };
+            if (pollfd < 0 || epoll_ctl(pollfd, EPOLL_CTL_ADD, fd, &event) != 0) return 25;
+            close(pollfd);
         }
         char hostname[128];
         if (read(fd, hostname, sizeof(hostname)) <= 0) return 24;
@@ -117,6 +128,7 @@ int main(int argc, char **argv) {
                      strcmp(argv[1], "foreground-fd") == 0 ||
                      strcmp(argv[1], "foreground-tty") == 0 ||
                      strcmp(argv[1], "foreground-nonblock") == 0 ||
+                     strcmp(argv[1], "foreground-journald") == 0 ||
                      strcmp(argv[1], "foreground-sysctl") == 0)) return 0;
     if (argc > 1 && strcmp(argv[1], "foreground-exit") == 0) return 42;
     if (argc > 1 && strcmp(argv[1], "foreground-signal") == 0) {
@@ -289,7 +301,7 @@ func TestOCIRealFuseIntegration(t *testing.T) {
 		t.Run(filepath.Base(runtimePath), func(t *testing.T) {
 			for _, security := range []string{"standard", "nested-system"} {
 				t.Run(security, func(t *testing.T) {
-					for _, mode := range []string{"create", "run-detached", "run-foreground", "run-foreground-exit", "run-foreground-cleanup", "run-foreground-signal", "run-foreground-fd", "run-foreground-tty", "run-foreground-sysctl", "run-foreground-nonblock"} {
+					for _, mode := range []string{"create", "run-detached", "run-foreground", "run-foreground-exit", "run-foreground-cleanup", "run-foreground-signal", "run-foreground-fd", "run-foreground-tty", "run-foreground-sysctl", "run-foreground-nonblock", "run-foreground-journald"} {
 						t.Run(mode, func(t *testing.T) {
 							testOCIRealFuseRuntime(t, binDir, probe, runtimeEnv, security, mode)
 						})
@@ -649,6 +661,8 @@ func testOCIRealFuseRuntime(t *testing.T, binDir, probe, runtimeEnv, security, m
 			spec.Process.Args[1] = "foreground-sysctl"
 		} else if mode == "run-foreground-nonblock" {
 			spec.Process.Args[1] = "foreground-nonblock"
+		} else if mode == "run-foreground-journald" {
+			spec.Process.Args[1] = "foreground-journald"
 		}
 	}
 	spec.Process.Terminal = mode == "run-foreground-tty"

@@ -362,7 +362,6 @@ func TestProcVirtualReadFlagsPreserveNonblockingOpens(t *testing.T) {
 		unix.O_RDONLY,
 		unix.O_RDONLY | unix.O_NONBLOCK,
 		unix.O_RDONLY | unix.O_NONBLOCK | unix.O_CLOEXEC | unix.O_LARGEFILE,
-		unix.O_RDONLY | unix.O_NONBLOCK | unix.O_NOCTTY | unix.O_CLOEXEC,
 	} {
 		if !procVirtualReadFlags(flags, 0) {
 			t.Fatalf("rejected virtual read flags %#x", flags)
@@ -380,6 +379,19 @@ func TestProcVirtualReadFlagsPreserveNonblockingOpens(t *testing.T) {
 	}
 	if procVirtualReadFlags(unix.O_RDONLY|unix.O_NONBLOCK, RESOLVE_IN_ROOT) {
 		t.Fatal("accepted restricted nonblocking open")
+	}
+	resolvedFlags := uint64(unix.O_RDONLY | unix.O_NONBLOCK | unix.O_NOCTTY | unix.O_CLOEXEC)
+	if !procVirtualReadFlagsForComm("/proc/sys/kernel/hostname", resolvedFlags, 0, "systemd-resolve") {
+		t.Fatal("rejected systemd-resolved hostname snapshot")
+	}
+	for _, comm := range []string{"systemd-journal", "other"} {
+		if procVirtualReadFlagsForComm("/proc/sys/kernel/hostname", resolvedFlags, 0, comm) {
+			t.Fatalf("accepted pollable hostname open from %s", comm)
+		}
+	}
+	if procVirtualReadFlagsForComm("/proc/sys/kernel/domainname", resolvedFlags, 0, "systemd-resolve") ||
+		procVirtualReadFlagsForComm("/proc/sys/kernel/hostname", resolvedFlags, RESOLVE_IN_ROOT, "systemd-resolve") {
+		t.Fatal("accepted unsupported O_NOCTTY snapshot")
 	}
 }
 

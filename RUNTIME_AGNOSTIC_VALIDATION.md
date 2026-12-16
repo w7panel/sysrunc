@@ -2593,3 +2593,37 @@ This confirms that a newly opened hostname snapshot did not recreate the
 observed CPU loop across this FS restart. Already-open descriptors from
 older processes cannot be repaired by this fastpath change; they require
 the affected service to reopen the file.
+
+### 218 journald regression in the broad O_NOCTTY snapshot (2026-12-16)
+
+Helm revision 46 installed the first O_NOCTTY candidate from local image
+`sysrunc-runtime-agnostic:it-218-379db7b` (image ID
+`sha256:94f16033ccc482abc86320218ec05e55fb0bb01e0169b1ef591ddfb00a66d26b`).
+The installed `sysrunc-fs` SHA-256
+`dac311d4e7a7c07e8a691bcfa51d54919cc1acf233aaf5cd14020962c9bf5166`
+matched the image. The installer completed; its FS recovery scan had 70
+candidates, 149 attempts, 114 successes, 28 unsupported, two stopped tasks,
+five old-FD events, and zero failures. The original outer Ubuntu 22.04 and
+Rocky 10 Pods stayed Ready, `running`, and at zero restarts. The Ubuntu
+`systemd-resolved` retained PID 4379 and gained no CPU ticks in a 12-second
+sample. Rocky Docker and its CCR Nginx child stayed active; port 18083
+returned HTTP 200.
+
+The installer deleted the dedicated Ubuntu 26.04 RuntimeClass test Pod. It
+was recreated with the same PVC, and the marker
+`validation-218-20261215` survived. That new Pod and another recreation
+after FS recovery both reached Kubernetes 2/2 Ready but had four failed
+journald units and `systemctl is-system-running=degraded`. The skill's
+`check-systemd.sh` failed, including after its bounded retry window.
+Restarting journald inside the test Pod still returned `EPERM`.
+
+Host BPF tracing found journald's `epoll_ctl(EPOLL_CTL_ADD, fd 10)` returning
+`EPERM`. Pausing the failing process showed FD 10 was
+`/memfd:sysrunc-hostname`. Thus the broad O_NOCTTY snapshot broke journald:
+it needs a pollable hostname FD, whereas the observed `systemd-resolved`
+continues without one. The fastpath now allows O_NOCTTY hostname snapshots
+only for `systemd-resolved` and leaves journald on its pollable FUSE FD.
+`go test ./...` passed locally. Eight targeted host real-FUSE cases passed:
+both runc and crun, standard and nested-system, each proving the resolved
+memfd and journald FUSE FD with successful `epoll_ctl`. An installed-image
+retest is still required for this correction.

@@ -101,11 +101,22 @@ func procPlainReadFlags(flags, resolve uint64) bool {
 	return resolve == 0 && flags&^uint64(unix.O_CLOEXEC|unix.O_LARGEFILE) == 0
 }
 
-// O_NONBLOCK and O_NOCTTY do not change reads from a regular proc snapshot.
-// systemd-resolved uses both when opening hostname. Preserve O_NONBLOCK on the
-// injected descriptor so the service does not fall back to a FUSE inode.
+// O_NONBLOCK does not change reads from a regular proc snapshot. Preserve the
+// status flag on the injected descriptor.
 func procVirtualReadFlags(flags, resolve uint64) bool {
-	return procPlainReadFlags(flags&^uint64(unix.O_NONBLOCK|unix.O_NOCTTY), resolve)
+	return procPlainReadFlags(flags&^uint64(unix.O_NONBLOCK), resolve)
+}
+
+// systemd-resolved opens hostname with O_NOCTTY as well as O_NONBLOCK. A
+// snapshot avoids retaining a FUSE FD across an FS restart. journald uses the
+// same flags but registers the FD in epoll, which rejects a memfd with EPERM.
+// Keep its pollable FUSE FD instead of broadening the snapshot fastpath.
+func procVirtualReadFlagsForComm(path string, flags, resolve uint64, comm string) bool {
+	if flags&uint64(unix.O_NOCTTY) == 0 {
+		return procVirtualReadFlags(flags, resolve)
+	}
+	return path == "/proc/sys/kernel/hostname" && comm == "systemd-resolve" &&
+		procVirtualReadFlags(flags&^uint64(unix.O_NOCTTY), resolve)
 }
 
 func virtualSnapshotAvailable(path string) bool {
@@ -422,7 +433,12 @@ func readProcHandlerSnapshot(handler domain.HandlerIface, node domain.IOnodeIfac
 }
 
 func (t *syscallTracer) tryProcVirtualOpen(req *sysRequest, notifyFD int32, cntr domain.ContainerIface, path string, flags, resolve uint64) (*sysResponse, bool) {
-	if !procVirtualReadFlags(flags, resolve) || procPathMasked(path, cntr.ProcMaskPaths()) || !virtualSnapshotAvailable(path) {
+	comm := ""
+	if path == "/proc/sys/kernel/hostname" && flags&uint64(unix.O_NOCTTY) != 0 &&
+		procVirtualReadFlags(flags&^uint64(unix.O_NOCTTY), resolve) {
+		comm, _ = processComm(req.Pid)
+	}
+	if !procVirtualReadFlagsForComm(path, flags, resolve, comm) || procPathMasked(path, cntr.ProcMaskPaths()) || !virtualSnapshotAvailable(path) {
 		return nil, false
 	}
 	if _, ok := t.procVirtualHandler(path); !ok {
