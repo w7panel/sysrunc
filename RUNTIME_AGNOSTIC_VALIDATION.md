@@ -3296,3 +3296,23 @@ run on the 218 host. The host `sysrunc-fs` service remains on systemd FD Store:
 it currently has 89 retained listeners and no broker socket. Switching it
 to broker mode requires a checked handoff of those listeners before an
 unclean shared-service restart can be tested.
+
+### 218 isolated systemd-to-broker listener migration (2026-12-16)
+
+The FS startup path now accepts systemd activation listeners when
+`SYSRUNC_FD_BROKER_SOCKET` is set. It validates their names and descriptor
+types, confirms they match systemd's FD Store, copies every listener to the
+broker, and only then removes the systemd copies. The existing systemd-only
+path remains available.
+
+The `TestSystemdFDStoreRestart` binary ran in a bounded transient systemd
+unit with a real pending seccomp notification. With a separate test broker,
+the first process exited with status 23; the restarted process migrated the
+listener, answered the request with `424242`, and left both stores empty.
+The same binary also passed the original systemd-only restart path. In a
+third run the broker was deliberately absent: migration failed while systemd
+still held one listener. Starting the broker and restarting that same unit
+completed the pending request and emptied both stores. The transient units
+and temporary files were removed; the shared host FS service was untouched.
+This verifies listener handoff and retry, not the host unit configuration or
+full FUSE recovery after a shared-service crash.

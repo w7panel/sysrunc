@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/opencontainers/runc/libcontainer/system"
 	libseccomp "github.com/seccomp/libseccomp-golang"
 	unixIpc "github.com/w7panel/sysrunc/ipc/unix"
-	"github.com/opencontainers/runc/libcontainer/system"
 	"golang.org/x/sys/unix"
 )
 
@@ -83,7 +83,7 @@ func TestSystemdFDStoreRestart(t *testing.T) {
 	if os.Getenv("LISTEN_FDS") != "1" || os.Getenv("LISTEN_PID") != fmt.Sprint(os.Getpid()) {
 		t.Fatal("systemd did not restore one listener")
 	}
-	const fd = 3
+	fd := 3
 	name, err := os.ReadFile(phase)
 	if err != nil {
 		t.Fatal(err)
@@ -91,12 +91,30 @@ func TestSystemdFDStoreRestart(t *testing.T) {
 	if os.Getenv("LISTEN_FDNAMES") != string(name) {
 		t.Fatal("listener name changed")
 	}
-	store.names[fd] = string(name)
-	request, err := libseccomp.NotifReceive(fd)
+	var brokerStore *brokerStore
+	if brokerPath := os.Getenv("SYSBOX_FDSTORE_BROKER_SOCKET"); brokerPath != "" {
+		activation, err := systemdActivationListeners()
+		if err != nil || len(activation) != 1 {
+			t.Fatalf("systemd activation listeners = %v: %v", activation, err)
+		}
+		if err := migrateSystemdListenersToBroker(brokerPath, activation); err != nil {
+			t.Fatal(err)
+		}
+		var inherited []int
+		brokerStore, inherited, err = newBrokerStore(brokerPath)
+		if err != nil || len(inherited) != 1 {
+			t.Fatalf("broker listeners = %v: %v", inherited, err)
+		}
+		fd = inherited[0]
+		defer unix.Close(fd)
+	} else {
+		store.names[fd] = string(name)
+	}
+	request, err := libseccomp.NotifReceive(libseccomp.ScmpFd(fd))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := libseccomp.NotifRespond(fd, &libseccomp.ScmpNotifResp{ID: request.ID, Val: 424242}); err != nil {
+	if err := libseccomp.NotifRespond(libseccomp.ScmpFd(fd), &libseccomp.ScmpNotifResp{ID: request.ID, Val: 424242}); err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(10 * time.Second)
@@ -113,8 +131,17 @@ func TestSystemdFDStoreRestart(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if err := store.remove(fd); err != nil {
-		t.Fatal(err)
+	if brokerStore != nil {
+		if err := brokerStore.remove(fd); err != nil {
+			t.Fatal(err)
+		}
+		if names, err := NewBrokerClient(os.Getenv("SYSBOX_FDSTORE_BROKER_SOCKET")).List(); err != nil || len(names) != 0 {
+			t.Fatalf("broker not empty after cleanup: %v: %v", names, err)
+		}
+	} else {
+		if err := store.remove(fd); err != nil {
+			t.Fatal(err)
+		}
 	}
 	deadline = time.Now().Add(10 * time.Second)
 	for {
@@ -127,7 +154,11 @@ func TestSystemdFDStoreRestart(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "passed"), []byte("pending seccomp request survived service restart; store cleaned\n"), 0600); err != nil {
+	message := "pending seccomp request survived service restart; store cleaned\n"
+	if brokerStore != nil {
+		message = "pending seccomp request survived systemd-to-broker migration; both stores cleaned\n"
+	}
+	if err := os.WriteFile(filepath.Join(dir, "passed"), []byte(message), 0600); err != nil {
 		t.Fatal(err)
 	}
 }

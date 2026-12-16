@@ -36,6 +36,12 @@ broker and enable periodic crash checkpoints; that path can inspect a dirty
 checkpoint only when retained listeners and live container identities are
 present. An isolated systemd FD Store test verifies listener handoff after
 its manager exits, but does not by itself prove full FS daemon crash recovery.
+When a systemd-managed FS is explicitly switched to a broker, startup
+validates the activation listeners against systemd's FD Store, copies all of
+them to the broker, then removes the systemd copies one by one. A missing
+broker leaves the systemd copies intact for retry. Once removed, listener
+survival depends on the broker process; keep it supervised separately from
+FS. This migration is not enabled by the current host unit.
 A dirty checkpoint without that broker,
 PID reuse, unknown prior mounts, incomplete registration, a shared parent
 outside `/proc` or `/sys`, unsupported child-mount propagation that remains

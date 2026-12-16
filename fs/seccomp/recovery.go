@@ -20,6 +20,100 @@ type listenerIdentity struct {
 	start     uint64
 }
 
+type activationListener struct {
+	fd   int
+	name string
+}
+
+func systemdActivationListeners() ([]activationListener, error) {
+	if os.Getenv("LISTEN_FDS") == "" {
+		return nil, nil
+	}
+	pid, err := strconv.Atoi(os.Getenv("LISTEN_PID"))
+	if err != nil || pid != os.Getpid() {
+		return nil, fmt.Errorf("invalid systemd LISTEN_PID")
+	}
+	count, err := strconv.Atoi(os.Getenv("LISTEN_FDS"))
+	names := strings.Split(os.Getenv("LISTEN_FDNAMES"), ":")
+	if count == 0 && os.Getenv("LISTEN_FDNAMES") == "" {
+		names = nil
+	}
+	if err != nil || count < 0 || count != len(names) {
+		return nil, fmt.Errorf("invalid systemd activation descriptors")
+	}
+	listeners := make([]activationListener, 0, count)
+	for n, name := range names {
+		fd := n + 3
+		unix.CloseOnExec(fd)
+		if _, err := parseListenerIdentity(name); err != nil {
+			return nil, err
+		}
+		target, err := os.Readlink(fmt.Sprintf("/proc/self/fd/%d", fd))
+		if err != nil {
+			return nil, fmt.Errorf("inspect systemd activation fd %d: %w", fd, err)
+		}
+		if target != "anon_inode:seccomp notify" {
+			return nil, fmt.Errorf("systemd activation fd %d is not a seccomp listener: %q", fd, target)
+		}
+		listeners = append(listeners, activationListener{fd: fd, name: name})
+	}
+	return listeners, nil
+}
+
+// Copy every listener to the independent broker before removing any systemd
+// copy. If the process exits partway through, the broker and/or systemd still
+// owns each listener, so the next start can repeat the handoff.
+func migrateSystemdListenersToBroker(path string, listeners []activationListener) error {
+	if len(listeners) == 0 {
+		return nil
+	}
+	store, err := newFDStore()
+	if err != nil {
+		return err
+	}
+	defer store.bus.Close()
+	stored, err := store.entries()
+	if err != nil {
+		return err
+	}
+	for _, listener := range listeners {
+		var stat unix.Stat_t
+		if err := unix.Fstat(listener.fd, &stat); err != nil {
+			return err
+		}
+		matched := false
+		for _, entry := range stored {
+			if entry.Name == listener.name && entry.Inode == stat.Ino &&
+				entry.DevMajor == unix.Major(uint64(stat.Dev)) && entry.DevMinor == unix.Minor(uint64(stat.Dev)) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return fmt.Errorf("systemd FD Store does not contain activation listener %s", listener.name)
+		}
+	}
+	client := NewBrokerClient(path)
+	if _, err := client.List(); err != nil {
+		return fmt.Errorf("FD broker unavailable for systemd listener migration: %w", err)
+	}
+	for _, listener := range listeners {
+		if err := client.Add(listener.fd, listener.name); err != nil {
+			return fmt.Errorf("copy listener %s to FD broker: %w", listener.name, err)
+		}
+	}
+	for _, listener := range listeners {
+		store.names[listener.fd] = listener.name
+		if err := store.remove(listener.fd); err != nil {
+			return fmt.Errorf("remove migrated listener %s from systemd: %w", listener.name, err)
+		}
+		if err := store.waitForEntry(listener.name, listener.fd, false); err != nil {
+			return fmt.Errorf("confirm listener %s removed from systemd: %w", listener.name, err)
+		}
+	}
+	return nil
+}
+
 func (i listenerIdentity) name() (string, error) {
 	name := fmt.Sprintf("seccomp.%s.%d.%d.%d.%d", base64.RawURLEncoding.EncodeToString([]byte(i.container)), i.initPID, i.initStart, i.pid, i.start)
 	if len(name) > 255 {
@@ -60,14 +154,22 @@ func parseListenerIdentity(name string) (listenerIdentity, error) {
 // EnableRecovery must run before Setup, before subprocesses could inherit the
 // activation descriptors. RestoreSessions follows container-state restoration.
 func (scs *SyscallMonitorService) EnableRecovery() error {
+	activation, err := systemdActivationListeners()
+	if err != nil {
+		return err
+	}
 	if path := os.Getenv("SYSRUNC_FD_BROKER_SOCKET"); path != "" {
-		if os.Getenv("LISTEN_FDS") != "" {
-			return fmt.Errorf("broker recovery cannot use systemd activation descriptors")
+		if err := migrateSystemdListenersToBroker(path, activation); err != nil {
+			return err
 		}
 		store, inherited, err := newBrokerStore(path)
 		if err != nil {
 			return err
 		}
+		for _, listener := range activation {
+			unix.Close(listener.fd)
+		}
+		clearSystemdActivation()
 		scs.brokerStore = store
 		scs.inheritedListeners = inherited
 		return nil
@@ -76,37 +178,19 @@ func (scs *SyscallMonitorService) EnableRecovery() error {
 	if err != nil {
 		return err
 	}
-	if os.Getenv("LISTEN_FDS") != "" {
-		pid, err := strconv.Atoi(os.Getenv("LISTEN_PID"))
-		if err != nil || pid != os.Getpid() {
-			store.bus.Close()
-			return fmt.Errorf("invalid systemd LISTEN_PID")
-		}
-		count, err := strconv.Atoi(os.Getenv("LISTEN_FDS"))
-		names := strings.Split(os.Getenv("LISTEN_FDNAMES"), ":")
-		if count == 0 && os.Getenv("LISTEN_FDNAMES") == "" {
-			names = nil
-		}
-		if err != nil || count < 0 || count != len(names) {
-			store.bus.Close()
-			return fmt.Errorf("invalid systemd activation descriptors")
-		}
-		for n, name := range names {
-			fd := n + 3
-			unix.CloseOnExec(fd)
-			if _, err := parseListenerIdentity(name); err != nil {
-				store.bus.Close()
-				return err
-			}
-			scs.inheritedListeners = append(scs.inheritedListeners, fd)
-			store.names[fd] = name
-		}
+	for _, listener := range activation {
+		scs.inheritedListeners = append(scs.inheritedListeners, listener.fd)
+		store.names[listener.fd] = listener.name
 	}
+	clearSystemdActivation()
+	scs.fdStore = store
+	return nil
+}
+
+func clearSystemdActivation() {
 	os.Unsetenv("LISTEN_PID")
 	os.Unsetenv("LISTEN_FDS")
 	os.Unsetenv("LISTEN_FDNAMES")
-	scs.fdStore = store
-	return nil
 }
 
 func (t *syscallTracer) retainListener(pid uint32, container string, fd int) error {

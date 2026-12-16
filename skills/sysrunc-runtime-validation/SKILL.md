@@ -111,6 +111,16 @@ failures of still-running workloads.
    Remove test binaries and confirm the host FS service and existing Pods
    after both runs. This is isolated source validation, not proof that the
    shared host service is broker-enabled.
+   Before enabling broker mode on a host already using systemd FD Store,
+   validate the handoff in a transient unit with
+   `TestSystemdFDStoreRestart` and `SYSBOX_FDSTORE_BROKER_SOCKET` pointing to
+   a separate test broker. Require the pending seccomp request to complete
+   and both FD stores to end empty. Repeat with the broker initially absent:
+   the unit must retain its systemd listener, then complete after the broker
+   starts and the same unit restarts. Also repeat without the broker variable
+   to protect the existing systemd-only path. The 218 shared host service
+   still uses systemd FD Store; this test does not authorize an unclean stop
+   of that service before its broker unit and listener migration are live.
 4. Run the systemd and/or Docker assertions in the workload reference. For a rootfs layer, verify the persistent marker after recreation with the same PVC and a new Pod UID. A first app `StartError` while its sidecar is starting counts as a pass only if the app retries and the Pod becomes Ready.
 5. Record pass, fail, or not run for each requested target and workload. Save exact failure events and daemon logs before changing implementation; fix the cause and rerun the same assertion. State whether the result covers source integration, an installed node, or a published artifact.
 
