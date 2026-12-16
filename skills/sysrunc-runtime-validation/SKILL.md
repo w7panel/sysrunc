@@ -142,6 +142,20 @@ DaemonSet probe and all host components on the target node.
    the unit must retain its systemd listener, then complete after the broker
    starts and the same unit restarts. Also repeat without the broker variable
    to protect the existing systemd-only path.
+   To exercise the installer `stop_sysrunc` → unit/binary copy →
+   `start_sysrunc` sequence with a real pending listener, use an isolated
+   systemd manager that supports `FileDescriptorStorePreserve=yes` (the
+   CentOS Stream 9 image's systemd 252 rejects it; Ubuntu 26.04's systemd
+   259 works). Keep its mount and cgroup namespaces separate from the host.
+   Start the FD Store test in a unit with `KillMode=process`,
+   `NotifyAccess=main`, and FD Store preservation; confirm one stored listener
+   and no tracee result. Install the broker unit and replacement FS test
+   binary through the real installer functions. Require the pending syscall
+   to return `424242`, both stores to empty, and all installed units to be
+   active. Stub only unrelated sysctl writes and other binary payloads. This
+   checks the installer component sequence, not the full Helm entrypoint or
+   live Kubernetes FUSE recovery. See the isolated result in
+   `RUNTIME_AGNOSTIC_VALIDATION.md`.
    For an installed-host unclean restart, first verify the broker unit is
    active, its PID and retained-listener count, the FS process environment,
    a fresh dirty checkpoint, and all FS-annotated Pods' UIDs, Ready states,

@@ -3669,3 +3669,34 @@ upgrade did not restart the host components. All 40 pre-existing Pods again
 matched the original UIDs, Ready states, and restart counts; FS and broker
 remained active, and both existing `hostUsers:false` systemd Pods read their
 virtual `/proc/cpuinfo` and reported `running`.
+
+### Isolated installer sequence with a pending systemd listener (2026-12-16)
+
+An isolated Docker container from
+`registry.cdn.w7.cc/oowy/systemd:ubuntu-26.04` ran systemd 259 in a private
+cgroup namespace. The first attempted CentOS Stream 9 container had systemd
+252, which rejected `FileDescriptorStorePreserve=yes` and could not represent
+the installed 218 unit. Both disposable containers were removed afterward.
+
+The existing `TestSystemdFDStoreRestart` binary was linked statically
+(SHA-256 `c2202b31616ba9ae42e139f504efdb618d88b666961965f43f2278c9f9dae02b`)
+to run under the isolated Ubuntu manager. Its old `sysrunc-fs.service`
+created a real pending seccomp `getppid` request, exited, and left one
+listener in systemd FD Store with no tracee result. The test used
+`KillMode=process`, `NotifyAccess=main`, and FD Store preservation. The
+current installer script (SHA-256
+`16021947efff6263d3941839b076602916bb5014aa386caefb33557160410114`)
+then ran its actual `install_sysrunc` stop/copy/start sequence against that
+isolated manager. The replacement unit started the broker using the same FS
+binary hash installed on 218,
+`08627dc00893a0da62d17b4c89a3206560029ec71bdbd0e758fe8b890c092635`.
+The pending syscall returned `424242`; the test reported
+`pending seccomp request survived systemd-to-broker migration; both stores cleaned`.
+The wrapper, FS, and broker units were active, systemd FD Store was zero,
+and the broker held zero listeners after test cleanup.
+
+The lab used a one-shot FS test unit and stubbed unrelated sysctl writes and
+non-FS binary payloads. It proves the real installer component stop/copy/start
+ordering can hand off a live seccomp listener. It does not cover the complete
+image installer entrypoint, a live FUSE mount, or first-time migration of
+Kubernetes Pods; those remain separate installed-node acceptance gaps.
