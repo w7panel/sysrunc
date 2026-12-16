@@ -4,7 +4,11 @@ Use `../fixtures/standalone-k3s-218.yaml` to exercise K3s inside a Sysrunc
 Pod without the `w7panel-ckm` controller. The fixture keeps the K3s image,
 native snapshotter, rootfs annotation, private user namespace, and inner
 network CIDRs used by `w7panel-ckm/pkg/resources/k3s_deployment.go`, while
-removing its CR, token Secret, Service, registry sync, and generated script.
+removing its CR, token Secret, Service, and generated script. The independent
+ConfigMap carries the mirror endpoints from `w7panel/etc/registries.yaml`.
+The startup command copies its projected `registries.yaml` into the writable
+rootfs before starting K3s, including after Pod recreation; do not mount a
+read-only ConfigMap directly over the persistent K3s configuration file.
 The Deployment is named `default/sysrunc-standalone-k3s-218` and has a
 dedicated `local-path` PVC of the same name. The Deployment uses `Recreate`
 so two K3s servers do not write the same data directory concurrently.
@@ -24,8 +28,12 @@ so two K3s servers do not write the same data directory concurrently.
    the inner node to be Ready. Start one disposable inner Pod with a projected
    service account volume, then require it to be Ready and exercise the
    inner container. This proves K3s and its kubelet mount propagation work.
-   On 218, inner containerd may time out pulling Docker Hub's
-   `rancher/mirrored-pause:3.6` and `busybox:1.36`. If so, copy those exact
+   Require the inner CoreDNS, local-path-provisioner, and metrics-server
+   Deployments to become Available. Check their image-pull events and the
+   generated `agent/etc/containerd/certs.d/docker.io/hosts.toml` for the
+   configured mirror; a copied YAML alone does not prove K3s used it.
+   On 218, if inner containerd still times out pulling Docker Hub's
+   `rancher/mirrored-pause:3.6` and `busybox:1.36`, copy those exact
    images from the host's K3s containerd to the inner containerd with
    `k3s ctr images export - IMAGE | kubectl exec -i ... -- /bin/ctr
    --address /run/k3s/containerd/containerd.sock --namespace k8s.io images
@@ -45,7 +53,10 @@ so two K3s servers do not write the same data directory concurrently.
    do not claim this new Pod fixes existing old mount stacks.
 5. Write a marker under `/var/lib/rancher/k3s`, recreate only this
    Deployment's Pod, and require a new UID, the same marker, Ready inner
-   node, and no new host PVC child mounts. Keep the PVC for review. Record
+   node, and no new host PVC child mounts. A disposable inner Pod with
+   `restartPolicy: Never` can become `Unknown` after the outer K3s process
+   restarts; delete that named Pod and create a fresh projected-volume Pod to
+   verify recovery. Keep the PVC for review. Record
    any failed startup, kubelet, FS, or unmount events before another edit.
 
 If the `local-path` PVC stays Pending, inspect the provisioner's helper Pod

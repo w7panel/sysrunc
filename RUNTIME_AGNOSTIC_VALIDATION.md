@@ -2975,3 +2975,28 @@ new K3s API cleared the final host mount: the count reached zero. Before
 this cleanup, the outer kubelet had repeatedly reported `Resource busy`
 while unmounting the old outer Pod's PVC. The PVC and new inner test Pod
 were retained.
+
+### 218 standalone K3s registry mirror recheck (2026-12-16)
+
+The standalone fixture now has its own ConfigMap with the mirror endpoints
+from `w7panel/etc/registries.yaml`. Its startup command copies the projected
+configuration to `/etc/rancher/k3s/registries.yaml` before K3s starts. The
+218 Deployment rolled from outer Pod UID
+`9a859026-2e2b-4aee-87d3-6e9353ebd4b6` to
+`e4b1a225-fe19-4ca5-83f6-e1ae47bfcdc6` and reached 2/2 Ready with zero
+restarts. The persistent marker under `/var/lib/rancher/k3s` retained its
+value `2026-12-16T07:46:01Z`. Generated inner containerd
+`certs.d/docker.io/hosts.toml` contained the configured
+`registry.cdn.w7.cc` and `mirror.ccs.tencentyun.com` endpoints.
+
+The inner CoreDNS `1.14.4`, local-path-provisioner `v0.0.36`, and
+metrics-server `v0.8.1` image pulls succeeded after 44, 63, and 45 seconds,
+respectively. All three inner system Deployments became 1/1 Available, and
+the inner node was Ready. The previous disposable inner Pod, which used
+`restartPolicy: Never`, became `Unknown` across the outer restart; it was
+deleted by name. A new BusyBox Pod with a projected ServiceAccount volume
+became 1/1 Running and read `default` from its namespace file. Host PID 1
+mountinfo showed zero entries under this test PVC's `system/special` path
+while the new inner Pod ran. This verifies the mirror-backed pull and the
+recreated outer Pod on the 218 test cluster; it does not identify which
+configured endpoint served each image.

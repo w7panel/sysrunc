@@ -1,6 +1,43 @@
 # Standalone K3s acceptance target. No Ckm or k3k Cluster CR owns these objects.
 # Keep the PVC when recreating the Deployment to check persistent rootfs data.
 apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: sysrunc-standalone-k3s-registries-218
+  namespace: default
+data:
+  registries.yaml: |
+    mirrors:
+      registry.local.w7.cc:
+      docker.io:
+        endpoint:
+          - "https://registry.cdn.w7.cc"
+          - "https://mirror.ccs.tencentyun.com"
+          - "https://registry.cn-hangzhou.aliyuncs.com"
+      dhi.io:
+        endpoint:
+          - "https://dhi.registry.cdn.w7.cc"
+      quay.io:
+        endpoint:
+          - "https://quay.registry.cdn.w7.cc"
+      gcr.io:
+        endpoint:
+          - "https://gcr.registry.cdn.w7.cc"
+      ghcr.io:
+        endpoint:
+          - "https://ghcr.registry.cdn.w7.cc"
+      registry.k8s.io:
+        endpoint:
+          - "https://k8s.registry.cdn.w7.cc"
+      mcr.microsoft.com:
+        endpoint:
+          - "https://mcr.registry.cdn.w7.cc"
+      nvcr.io:
+        endpoint:
+          - "https://nvcr.registry.cdn.w7.cc"
+      "*":
+---
+apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: sysrunc-standalone-k3s-218
@@ -41,6 +78,9 @@ spec:
         - name: system-rootfs
           persistentVolumeClaim:
             claimName: sysrunc-standalone-k3s-218
+        - name: registries
+          configMap:
+            name: sysrunc-standalone-k3s-registries-218
       containers:
         - name: k3s-server
           image: rancher/k3s:v1.35.6-k3s1
@@ -49,6 +89,9 @@ spec:
           args:
             - |
               mkdir -p /run/k3s /var/lib/kubelet/pods
+              mkdir -p /etc/rancher/k3s
+              cp /run/standalone-registries/registries.yaml /etc/rancher/k3s/registries.yaml.tmp
+              mv /etc/rancher/k3s/registries.yaml.tmp /etc/rancher/k3s/registries.yaml
               exec /bin/k3s server \
                 --snapshotter=native \
                 --token=standalone-sysrunc-test-218 \
@@ -63,6 +106,10 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: status.podIP
+          volumeMounts:
+            - name: registries
+              mountPath: /run/standalone-registries
+              readOnly: true
           resources:
             requests:
               cpu: 250m
