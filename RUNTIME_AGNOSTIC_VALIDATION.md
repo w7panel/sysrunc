@@ -3552,3 +3552,29 @@ Pod used `Localhost/sysrunc-fs.json`, had matching sandbox UID
 restarts after more than 30 seconds. It was deleted and broker listeners
 returned to 89. This proves the local-image version-plus-FS classification
 and restoration path on 218; the actual release image is still unpublished.
+
+### 218 Docker regression after FS-only release upgrade (2026-12-16)
+
+After Helm revision 62 restored the test release to `0.1.12-0`, the existing
+`hostUsers:false` FS-enabled Ubuntu and Rocky Linux system containers were
+checked separately. The Ubuntu Pod
+`sysrunc-oowy-ubuntu-default-218-5656794c6f-j5jpp` retained UID
+`ba454c44-8557-4ba1-82f9-8d6e92ee34a1`; the Rocky Pod
+`sysrunc-oowy-rocky-docker-recheck-218` retained UID
+`5b4c4ca8-549b-4976-ba6d-8fed70212ce5`. Both were Ready with zero
+restarts, had 14 `sysruncfs` mounts and readable virtual hostnames, and ran
+`dockerd` through active, enabled `docker.service`. Both Docker daemons used
+their own `/var/lib/docker-vfs` data root with the `vfs` driver.
+
+Inside each Pod, `docker pull ccr.ccs.tencentyun.com/afan-public/nginx:latest`
+reached the registry and confirmed digest
+`sha256:29cf9892ca1103e0b8c97db86f819fac1d9457b176bc77dd4f18ed2da4dd159f`.
+A separate disposable nginx child used Docker's `runc` default runtime,
+reported 14 `sysruncfs` mounts and a readable `/proc/cpuinfo`, resolved
+`example.com`, and received HTTP 200 from `http://example.com/`. The Ubuntu
+child's published `127.0.0.1:18084` and Rocky child's `127.0.0.1:18085`
+both returned HTTP 200 from their outer Pods. The named test children were
+stopped and removed; the outer Pods kept the same UIDs, Ready states, and
+zero restart counts, and the broker returned to 89 listeners. This checks
+the existing L0 Docker workloads after the local-image FS upgrade, not a
+published release or a fresh Docker data-root persistence cycle.
