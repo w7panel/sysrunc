@@ -32,6 +32,13 @@ When validating an alternate outer OCI handler such as `sysrunc-crun`, repeat
 both images and both `hostUsers` modes. Check the current CRI sandbox handler
 separately from Docker's child runtime, and run the Docker pull, bridge DNS,
 external HTTP, and published port checks in each requested combination.
+For a focused crun FS/seccomp test with `hostUsers:false` on 218, use
+[this disposable Pod](fixtures/crun-fs-seccomp-userns-218.yaml). Require a
+server-side dry run to inject `Localhost/sysrunc-fs.json`, then check the
+current sandbox handler, selected crun binary, nonidentity UID map,
+`Seccomp: 2`, actual `sysruncfs` mounts, a virtual `/proc/sys` read, HTTP 200,
+and an unchanged UID and restart count over 30 seconds. Delete the named Pod
+afterward; it has no PVC.
 For gVisor acceptance, use a dedicated `runsc` handler and a separate
 `sysrunc-runsc` adapter handler. Follow [gVisor checks](references/gvisor.md).
 Report direct runsc and FS adapter results separately; require the same

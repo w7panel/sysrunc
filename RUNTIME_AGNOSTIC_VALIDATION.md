@@ -3110,3 +3110,28 @@ work to one remaining CKM or prove that all residual CPU is caused by mounts.
 The temporary host perf data file was removed after inspection. A current
 `sysrunc-crun` FS nginx Pod also remained Ready with zero restarts,
 `Seccomp: 2`, and 14 `sysruncfs` mounts.
+
+### 218 crun FS/seccomp with a private user namespace (2026-12-16)
+
+The dedicated `sysrunc-crun` CRI handler uses the Sysrunc OCI adapter with
+`/usr/local/bin/crun-1.30.1` (SHA-256
+`86d1e6a0e76945975d3aebfab39cbc6a26eea15f1c3fc66b6776d19e5dc346a0`).
+The existing no-userns FS nginx Pod was Ready with zero restarts, its CRI
+sandbox reported `sysrunc-crun`, and it had the injected
+`Localhost/sysrunc-fs.json` profile, `Seccomp: 2`, and 14 `sysruncfs` mounts.
+
+A fresh named Pod from
+`skills/sysrunc-runtime-validation/fixtures/crun-fs-seccomp-userns-218.yaml`
+set `hostUsers:false`, FS and seccomp annotations, and no rootfs PVC. A
+server-side dry run injected `Localhost/sysrunc-fs.json`. The live Pod UID
+`bdfddd55-0447-4eb0-851c-6a5989b8a8eb` reached Ready; its current CRI
+sandbox was `SANDBOX_READY` with handler `sysrunc-crun`. Inside nginx,
+`/proc/self/uid_map` mapped container UID 0 to host UID 3087073280,
+`Seccomp` was 2, mountinfo had 14 `sysruncfs` entries, virtual
+`/proc/sys/kernel/hostname` returned the Pod name, and local HTTP returned
+200. After more than 30 seconds the UID and zero restart count were
+unchanged, and the virtual read and HTTP 200 still passed. Host PID 1
+`rootfs/special` mounts remained at 223. This proves the installed 218 crun
+adapter and webhook path for this focused workload; it does not replace the
+two-image systemd and Docker matrix. The disposable Pod was deleted after
+the check; it had no PVC.
