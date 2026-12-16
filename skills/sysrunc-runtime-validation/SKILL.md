@@ -130,7 +130,10 @@ failures of still-running workloads.
    Do not kill the broker while it holds live listeners: restarting that
    process alone cannot restore its FDs. The 218 installed-node result in
    `RUNTIME_AGNOSTIC_VALIDATION.md` used a directly staged source binary;
-   published installer behavior still needs separate validation.
+   a later local-image Helm upgrade preserved all 35 existing FS Pods and
+   passed a fresh crun FS Pod check. That upgrade reused the already-staged
+   binary and units, so first-time installer migration and published-image
+   behavior still need separate validation.
 4. Run the systemd and/or Docker assertions in the workload reference. For a rootfs layer, verify the persistent marker after recreation with the same PVC and a new Pod UID. A first app `StartError` while its sidecar is starting counts as a pass only if the app retries and the Pod becomes Ready.
 5. Record pass, fail, or not run for each requested target and workload. Save exact failure events and daemon logs before changing implementation; fix the cause and rerun the same assertion. State whether the result covers source integration, an installed node, or a published artifact.
 

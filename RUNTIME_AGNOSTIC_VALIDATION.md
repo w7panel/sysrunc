@@ -3367,3 +3367,38 @@ virtual hostname, and HTTP 200. It remained Ready at zero restarts over a
 30-second window. Broker listeners rose from 89 to 91, then returned to 89
 after the named Pod was deleted and FS logged both unregistrations. This
 also checks fresh registration and cleanup on the broker-enabled host.
+
+### 218 local-image Helm upgrade after broker installation (2026-12-16)
+
+The installed-node source test above was followed by a Helm installer-path
+check. A local image, `docker.io/library/sysrunc-runtime-agnostic:it-218-broker-36c10a1`
+(image ID `sha256:fd20d984e5807ce93bf6264186527b95928e3713645f091594e245f2131c383b`),
+was built with the current `deploy/` files and the already-tested FS binary.
+Its other six binaries were copied from the previously installed image and
+matched the host, so the installer would not replace unrelated runtimes.
+The image was imported into the 218 K3s containerd store. Helm upgraded
+`default/w7panel-sysrunc` from revision 55 to 56 with the existing values and
+only `installer.image.tag` changed. The installer and admission Pods both ran
+the imported image ID. The installer completed, and the broker, FS, parent,
+and snapshotter services stayed active. The broker and FS PIDs remained
+`4150031` and `75736`; the installed FS SHA-256 remained
+`3dedc97b8eefe0b03e65b5f244e86c644b9ac1bc45ec6ff46ada357b763219ce`.
+
+All 35 pre-existing FS Pods retained their UIDs, Ready states, and restart
+counts immediately and after more than 30 seconds. The existing crun nginx
+Pod still read a virtual hostname and returned HTTP 200; fresh Ubuntu and
+Rocky Linux systemd Pods both read virtual hostnames and reported `running`.
+The broker retained 89 listeners and the host had 223 `rootfs/special` mounts.
+A new disposable `hostUsers:false` FS Pod, `sysrunc-broker-image-crun-218`,
+was admitted with `Localhost/sysrunc-fs.json`. Its current CRI sandbox used
+`sysrunc-crun` and matched Pod UID
+`82c16a6b-56d0-4422-87c9-4f8a78d45f36`. The app had a nonidentity UID
+map (`0 → 1426653184`), `Seccomp: 2`, 14 `sysruncfs` mounts, a readable
+virtual hostname, HTTP 200, and no restart after more than 30 seconds. Broker
+listeners rose to 91, then returned to 89 when the disposable Pod was deleted.
+The FS journal had no error-priority entries during this check.
+
+This validates a locally imported image and Helm upgrade against an already
+broker-enabled host. Because the installed binary and units were staged
+before the upgrade, it does not prove first-time broker migration by the
+image installer. It is not a published-image result.
