@@ -18,7 +18,7 @@ package state
 
 import (
 	"fmt"
-	"github.com/w7panel/sysrunc/runc/libcontainer/system"
+	"github.com/opencontainers/runc/libcontainer/system"
 	"io"
 	"os"
 	"sync"

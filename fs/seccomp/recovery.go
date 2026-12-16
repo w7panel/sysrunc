@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/w7panel/sysrunc/runc/libcontainer/system"
+	"github.com/opencontainers/runc/libcontainer/system"
 	"golang.org/x/sys/unix"
 )
 

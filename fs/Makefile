@@ -21,9 +21,6 @@ SYSFS_GRPC_SRC := $(shell find $(SYSFS_GRPC_DIR) -type f | grep -E '.*\.(c|h|go|
 SYSLIB_DIR := ../libs
 SYSLIB_SRC := $(shell find $(SYSLIB_DIR) -type f | grep -E '.*\.(c|h|go|proto)$$')
 
-NSENTER_DIR := ../runc/libcontainer/nsenter
-NSENTER_SRC := $(shell find $(NSENTER_DIR) -type f | grep -E '.*\.(c|h|go)$$')
-
 COMMIT_NO := $(shell git rev-parse HEAD 2> /dev/null || true)
 COMMIT ?= $(if $(shell git status --porcelain --untracked-files=no),$(COMMIT_NO)-dirty,$(COMMIT_NO))
 BUILT_AT := $(shell date)
@@ -50,18 +47,18 @@ endif
 
 sysrunc-fs: $(SYSFS_BUILDDIR)/$(SYSFS_TARGET)
 
-$(SYSFS_BUILDDIR)/$(SYSFS_TARGET): $(SYSFS_SRC) $(SYSFS_GRPC_SRC) $(SYSLIB_SRC) $(NSENTER_SRC)
+$(SYSFS_BUILDDIR)/$(SYSFS_TARGET): $(SYSFS_SRC) $(SYSFS_GRPC_SRC) $(SYSLIB_SRC)
 	$(GO_XCOMPILE) $(GO) build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o $(SYSFS_BUILDDIR)/sysrunc-fs ./cmd/sysrunc-fs
 
 sysrunc-fs-debug: $(SYSFS_BUILDDIR)/$(SYSFS_DEBUG_TARGET)
 
-$(SYSFS_BUILDDIR)/$(SYSFS_DEBUG_TARGET): $(SYSFS_SRC) $(SYSFS_GRPC_SRC) $(SYSLIB_SRC) $(NSENTER_SRC)
+$(SYSFS_BUILDDIR)/$(SYSFS_DEBUG_TARGET): $(SYSFS_SRC) $(SYSFS_GRPC_SRC) $(SYSLIB_SRC)
 	$(GO_XCOMPILE) $(GO) build -buildvcs=false -trimpath -gcflags="all=-N -l" -ldflags "${LDFLAGS}" \
 		-o $(SYSFS_BUILDDIR)/sysrunc-fs-debug ./cmd/sysrunc-fs
 
 sysrunc-fs-static: $(SYSFS_BUILDDIR)/$(SYSFS_STATIC_TARGET)
 
-$(SYSFS_BUILDDIR)/$(SYSFS_STATIC_TARGET): $(SYSFS_SRC) $(SYSFS_GRPC_SRC) $(SYSLIB_SRC) $(NSENTER_SRC)
+$(SYSFS_BUILDDIR)/$(SYSFS_STATIC_TARGET): $(SYSFS_SRC) $(SYSFS_GRPC_SRC) $(SYSLIB_SRC)
 	CGO_ENABLED=1 $(GO_XCOMPILE) $(GO) build -buildvcs=false -trimpath -tags "netgo osusergo" \
 		-installsuffix netgo -ldflags "-extldflags -static ${LDFLAGS}" \
 		-o $(SYSFS_BUILDDIR)/sysrunc-fs-static ./cmd/sysrunc-fs

@@ -2627,3 +2627,173 @@ only for `systemd-resolved` and leaves journald on its pollable FUSE FD.
 both runc and crun, standard and nested-system, each proving the resolved
 memfd and journald FUSE FD with successful `epoll_ctl`. An installed-image
 retest is still required for this correction.
+
+### 218 final hostname FD correction (2026-12-16)
+
+The corrected local image `docker.io/library/sysrunc-runtime-agnostic:it-218-edfbe08`
+was imported into 218 and installed as Helm revision 48. The host
+`/usr/bin/sysrunc-fs` SHA-256 was
+`f4215a6da35091bf62d57bee05c69295ec7f4f67afde042cc2cabbb52904873c`,
+matching the local build. The image was not published to CCR. The focused
+real-FUSE tests passed eight cases: upstream runc and crun, standard and
+nested-system modes, each checking the resolved hostname memfd and the
+journald FUSE FD with working `epoll_ctl`. `go test ./...` in `fs/` passed.
+
+The dedicated Ubuntu 26.04 Pod
+`sysrunc-systemd-ubuntu-26-fresh-218` (UID
+`be976975-3dd2-494d-ad12-2014bc939d05`) passed the skill's systemd
+checker with `hostUsers:false`, `running` systemd, active journald, zero
+failed units, zero restarts, 30-second stability, and the preserved PVC marker
+`validation-218-20261215`. Across a controlled FS restart, recovery scanned
+70 candidates in 123.931 seconds: 160 attempts, 125 successes, 32 unsupported,
+three old-FD events, and zero failures. PID 1 and journald PID 108 gained no
+CPU ticks in 12 seconds, and systemd remained `running`.
+
+The existing outer Ubuntu 22.04 and Rocky 10 Pods retained UIDs
+`c3197f3a-98f4-43b0-a5a2-b2bbfd5f5d60` and
+`5c3de7d7-478a-4816-8d35-3e31ff50559c`, stayed Ready with zero
+restarts and `running` systemd, and read virtual `/proc` limits of two CPUs
+and 3145728 kB memory. Ubuntu resolved PID 4379 gained no CPU ticks over
+12 seconds after the restart, and CCR DNS worked. The Rocky Docker test Pod
+retained its UID and active Docker service; its CCR Nginx child returned HTTP
+200 on port 18083. This installed 218 test does not prove that already-open
+FUSE descriptors recover automatically; affected older processes still need
+a controlled restart.
+
+### Removal of the forked `runc/` source (2026-12-16)
+
+The branch no longer contains `runc/`. FS imports `opencontainers/runc`
+v1.3.7 and `opencontainers/cgroups` v0.0.4. `make build` produces a static,
+seccomp-enabled upstream runc 1.3.7 binary at `dist/bin/generic/sysrunc`.
+The Chart's empty `ociAdapter.upstreamRuntimePath` now selects that packaged
+binary on a host or K3s `/bin/runc` when nested, through the FS OCI adapter.
+`fs` tests, the full build, Helm host lint and nested rendering, and the host
+and nested adapter Bats tests passed locally. This source change has not yet
+been installed on 218.
+
+gVisor (`runsc`) is now included in the branch's acceptance skill. The 218
+host had no `runsc` binary or runsc shim. A static Debian runsc
+0.0~20240729.0 binary (SHA-256
+`ce52e04038baa76d6069afae5fc1bee60c153bbf0276f2c3c25506553526f38f`)
+was placed on 218 with dedicated direct and FS-adapter CRI handlers using
+the generic runc v2 shim. The direct `hostUsers:false` Pod failed sandbox
+creation because the handler does not support user namespaces. With
+`hostUsers` omitted, both direct and adapter Pods failed at runsc network
+setup with `cannot run with network enabled in root network namespace`.
+Admission rejected `sysrunc.io/fs: "true"` on the adapter test RuntimeClass,
+so the FS workload path was not reached. No gVisor systemd, Docker, network,
+or virtual `/proc` case passed. The next trial needs the gVisor containerd
+shim and explicit admission compatibility before those assertions can run.
+The three named probe Pods, their two RuntimeClasses, the temporary CRI
+drop-in and binaries, and both stale failed sandboxes were removed. K3s was
+restarted to unload the probe handlers; `server1` returned Ready and CRI no
+longer listed either handler or sandbox. The existing Ubuntu, Rocky, Ubuntu
+26.04, and Rocky Docker acceptance Pods were all Ready with zero restarts.
+
+### 218 gVisor current release and containerd shim (2026-12-16)
+
+The verified `release-20261207.4` x86_64 bundle (SHA-256
+`bbec3ad65c71044ef77c5af01a6e963c8800ef9f3898c7310e59353f39c02959`)
+supplied runsc, `containerd-shim-runsc-v1`, and its `gvisor-bin/` sidecars.
+The test handler used `io.containerd.runsc.v1` on 218's K3s 1.37.1 and
+containerd 2.3.4. `runsc features` reported the `user` namespace and enabled
+ID-mapped mounts; `k3s crictl info` reported
+`runtimeHandlers[runsc-sysrunc-new].features.user_namespaces: true`.
+Installing the two main binaries alone was insufficient: sandbox creation
+needed the bundled `gvisor_sentry` sidecar.
+
+The `hostUsers:false` BusyBox Pod UID
+`e28c7713-1fca-478c-b618-20405e33b67f` passed kubelet's runtime feature
+check, then failed in runsc with `gofer: error setting namespace of type user
+and path .../pinned-namespaces/user: invalid argument`. gVisor upstream
+[issue #13303](https://github.com/gvisor/gvisor/issues/13303) and open
+[PR #14996](https://github.com/gvisor/gvisor/pull/14996) describe this
+specific CRI `hostUsers:false` failure. The newer bundle fixes the handler
+advertisement gap observed with the 2024 binary, but does not make the Pod
+start. No `hostUsers:false` gVisor workload passed.
+
+With `hostUsers` omitted, a direct BusyBox Pod UID
+`9d636d3a-fb36-4a8e-b482-2c8d1ebe8d6a` started with matching CRI handler
+`runsc-sysrunc-new`. Its default gVisor network stack could not reach
+cluster DNS or the Kubernetes service IP. A same-node default-runc BusyBox
+control resolved `kubernetes.default.svc.cluster.local`. A separate runsc
+handler with `[runsc_config] network = "host"` started a Pod with its own
+CNI IP `10.42.0.145`; DNS resolved the Kubernetes service and an HTTPS
+request reached CCR, receiving HTTP 401. This is gVisor's host network stack
+inside the Pod network namespace, not Kubernetes `hostNetwork: true`. The
+host-stack BusyBox container restarted once unexpectedly after the external
+request, so longer stability remains unverified.
+
+The host-stack handler was tried with the Oowy Ubuntu 22.04 and Rocky 10
+images, both with `hostUsers` omitted, two CPU / 3 GiB limits, and small
+resource requests because the test node had little allocatable memory.
+Ubuntu UID `de26a722-7871-4a8d-9277-498514f4081a` ran PID 1 `systemd`
+but `systemctl is-system-running` returned `offline` and
+`/run/systemd/system` was absent; `getent hosts` resolved the cluster service,
+and virtual `/proc` showed two CPUs and 3145728 kB memory. Rocky UID
+`126c47f7-369d-410d-93f7-e9ce6fd5185f` exited 255 repeatedly without
+application logs. These are direct runsc failures, not FS-adapter results.
+Neither image passed systemd or Docker acceptance, and no gVisor rootfs or
+FS virtualization assertion passed.
+
+The test Pods and RuntimeClasses were removed. Five leftover runsc sandboxes
+were removed by ID, and the dedicated CRI drop-ins, runsc bundle, and host
+test archive were removed. K3s restarted and `server1` returned Ready; CRI
+listed neither test handler nor any test sandbox. The existing Ubuntu,
+Rocky, Ubuntu 26.04, and Rocky Docker acceptance Pods remained Running and
+Ready after cleanup.
+
+### 218 upstream runc source build and user namespace regression (2026-12-16)
+
+After removing the bundled `runc/` source tree, the host image builds
+upstream opencontainers/runc v1.3.7 as `/usr/bin/sysrunc`. The default CRI
+handler still invokes `/usr/bin/sysrunc-oci-runtime`, whose adjacent
+`.runtime` file selects that upstream binary. Helm release `w7panel-sysrunc`
+revision 51 installed the locally imported image
+`sysrunc-runtime-agnostic:it-218-no-runc-nsenter-20261216` on `server1`.
+The installed FS SHA-256 is
+`91182f023d61a48913d1c1658b29b775d0f24c0eb85b8d93df33c47e25e9c0ac`;
+the upstream runtime SHA-256 is
+`0deed4c500d6ee4549a4967f2cfc5f4bfc31b929f3d2e4c21d48fb7b1f063781`.
+This is source and node validation, not a published image result.
+
+The first source build exposed an nsenter protocol mismatch. The old fork's
+`nsexec.c` wrote a preliminary zero byte before the PID JSON; upstream runc
+v1.3.7 starts directly with JSON (`{`, byte 123). FS rejected that byte with
+`unexpected nsenter preliminary setup byte 123`, so fresh FS enabled
+`hostUsers:false` systemd Pods exited. `readNsenterPID` now accepts both
+protocols, with regression tests for each. The targeted test, `make build`,
+and `make test` passed before installing revision 51.
+
+On revision 51, fresh Ubuntu 22.04 and Rocky 10 Pods
+`sysrunc-no-runc-final-ubuntu-userns-218` and
+`sysrunc-no-runc-final-rocky-userns-218` had no RuntimeClass and used
+`hostUsers:false`, FS, and the Sysrunc seccomp profile. Both became Ready
+without restart. PID 1 systemd reported `running`; basic, multi-user, and
+journald units were active, with no failed units. The cgroup2 hierarchy was
+writable, seccomp mode was 2, `sysruncfs` was mounted, `/proc` reported two
+CPUs and 3 GiB, DNS resolved, and UID maps were nonidentity. Their UID,
+restart count, and app start time were stable over 30 seconds.
+
+Dedicated rootfs PVCs of the same two images also passed Pod recreation.
+The first Ubuntu and Rocky Pod UIDs were respectively
+`731f78b0-be09-4279-990f-1c54b46c7a2f` and
+`de72dd62-c421-4f4b-9f62-5e0c962d5cac`. Each wrote a unique marker under
+`/root`. After deleting only the named Pods and reapplying the same manifest
+with both PVCs retained, the new UIDs were
+`f9859d04-e299-4891-a352-ec86259f03b0` and
+`61b289b7-9555-4ec9-ade3-1f05ef48511f`. Both became 2/2 Ready with zero
+restarts. Both retained the expected marker, reported `running` systemd,
+nonidentity UID maps, seccomp mode 2, `sysruncfs` on `/proc/cpuinfo`, two
+CPUs, and 3145728 kB memory. The dedicated PVCs remain for inspection.
+
+An existing Rocky Docker acceptance Pod
+`sysrunc-oowy-rocky-docker-recheck-218` still had active `docker.service`
+and Docker server 29.10.2. Its child container
+`sysrunc-nginx-rocky-recheck-218` from
+`ccr.ccs.tencentyun.com/afan-public/nginx:latest` was running with
+`18083:80` published; curling `127.0.0.1:18083` from inside the outer
+container returned the nginx welcome page. The outer container resolved
+`ccr.ccs.tencentyun.com`, and Docker still held the CCR image. This is a
+recheck of the existing Rocky Docker workload, not a fresh Docker install
+inside the new rootfs Pods.

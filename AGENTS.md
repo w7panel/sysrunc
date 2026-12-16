@@ -10,7 +10,9 @@
   bundle and coordinates FS mounts, then runs an unmodified upstream OCI
   runtime such as runc or crun. This still requires an OCI runtime; the goal is
   to avoid depending on a particular runc fork. An empty
-  `ociAdapter.upstreamRuntimePath` keeps the bundled Sysrunc runtime. See
+  `ociAdapter.upstreamRuntimePath` uses the upstream runc built into the image
+  on the host, or K3s' runc when nested. The `runc/` source directory has
+  been removed from this branch. See
   `RUNTIME_AGNOSTIC_VALIDATION.md` on that branch for tested behavior and
   remaining validation gaps.
 

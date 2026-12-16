@@ -20,7 +20,7 @@ ZPK_PROXY_URL ?= https://gh-proxy.org/$(ZPK_DOWNLOAD_URL)
 build: build-oci-adapter
 	mkdir -p $(BIN_DIR)
 	rm -f $(BIN_DIR)/sysbox-runc $(BIN_DIR)/sysbox-runc-lite
-	cd runc && go build -tags seccomp -ldflags '-linkmode external -extldflags -static -X main.version=$(VERSION) -X main.gitCommit=$(COMMIT)' -o ../$(BIN_DIR)/sysrunc .
+	go build -tags seccomp -ldflags '-linkmode external -extldflags -static' -o $(BIN_DIR)/sysrunc github.com/opencontainers/runc
 	cd fs && go build -ldflags '-linkmode external -extldflags -static -X main.version=$(VERSION) -X main.commitId=$(COMMIT)' -o ../$(BIN_DIR)/sysrunc-fs ./cmd/sysrunc-fs
 	cd admission && go build -ldflags '-X main.version=$(VERSION) -X main.revision=$(COMMIT)' -o ../$(BIN_DIR)/sysrunc-admission ./cmd/sysrunc-admission
 	cd snapshotter && CGO_ENABLED=0 go build -ldflags '-X github.com/w7panel/sysrunc/snapshotter/cmd/sysrunc-snapshotter/version.Version=$(VERSION) -X github.com/w7panel/sysrunc/snapshotter/cmd/sysrunc-snapshotter/version.Revision=$(COMMIT)' -o ../$(BIN_DIR)/sysrunc-snapshotter ./cmd/sysrunc-snapshotter
@@ -38,7 +38,6 @@ test:
 	cd admission && go test ./...
 	cd snapshotter && go test ./...
 	cd fs && go test ./...
-	cd runc && go test ./...
 
 chart:
 	helm lint $(CHART_DIR) --set installMode=host

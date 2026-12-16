@@ -313,6 +313,11 @@ function validate_upstream_runtime() {
 	if [[ -n "${sysrunc_upstream_runtime}" ]]; then
 		[[ "${sysrunc_upstream_runtime}" == /* && "${sysrunc_upstream_runtime}" != *$'\n'* && "${sysrunc_upstream_runtime}" != *$'\r'* ]] ||
 			die "SYSRUNC_OCI_UPSTREAM_RUNTIME must be one absolute path"
+		if [[ "${sysrunc_upstream_runtime}" == "${host_bin#/host}/sysrunc" ]]; then
+			[[ -x "$(get_artifacts_dir)/sysrunc" ]] ||
+				die "packaged upstream runc is not executable"
+			return
+		fi
 		[[ -x "${host_etc%/etc}${sysrunc_upstream_runtime}" ]] ||
 			die "upstream OCI runtime is not executable on host: ${sysrunc_upstream_runtime}"
 	fi

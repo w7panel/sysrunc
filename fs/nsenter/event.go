@@ -33,10 +33,10 @@ import (
 	"syscall"
 	"time"
 
+	_ "github.com/opencontainers/runc/libcontainer/nsenter"
+	"github.com/opencontainers/runc/libcontainer/utils"
 	"github.com/sirupsen/logrus"
 	"github.com/vishvananda/netlink/nl"
-	_ "github.com/w7panel/sysrunc/runc/libcontainer/nsenter"
-	"github.com/w7panel/sysrunc/runc/libcontainer/utils"
 	"golang.org/x/sys/unix"
 
 	"github.com/w7panel/sysrunc/fs/domain"
@@ -101,9 +101,15 @@ type pid struct {
 func readNsenterPID(r io.Reader) (pid, error) {
 	var initialized [1]byte
 	if _, err := io.ReadFull(r, initialized[:]); err != nil {
-		return pid{}, fmt.Errorf("waiting for nsenter preliminary setup: %w", err)
+		return pid{}, fmt.Errorf("reading nsenter pid prefix: %w", err)
 	}
-	if initialized[0] != 0 {
+	switch initialized[0] {
+	case 0:
+		// The bundled runc fork wrote a preliminary setup byte before the PID JSON.
+	case '{':
+		// Upstream runc 1.3 writes the PID JSON without that byte.
+		r = io.MultiReader(bytes.NewReader(initialized[:]), r)
+	default:
 		return pid{}, fmt.Errorf("unexpected nsenter preliminary setup byte %d", initialized[0])
 	}
 	var child pid

@@ -17,7 +17,6 @@ use (
 	./libs/pidfd
 	./libs/pidmonitor
 	./libs/utils
-	./runc
 	./snapshotter
 )
 
@@ -58,8 +57,3 @@ replace github.com/w7panel/sysrunc/libs/overlayUtils v0.0.0-00010101000000-00000
 replace github.com/w7panel/sysrunc/libs/pidfd v0.0.0-00010101000000-000000000000 => ./libs/pidfd
 
 replace github.com/w7panel/sysrunc/libs/utils v0.0.0-00010101000000-000000000000 => ./libs/utils
-
-replace (
-	github.com/w7panel/sysrunc/runc v0.0.0-00010101000000-000000000000 => ./runc
-	github.com/w7panel/sysrunc/runc v1.1.4 => ./runc
-)

@@ -12,7 +12,7 @@ import (
 
 	libseccomp "github.com/seccomp/libseccomp-golang"
 	unixIpc "github.com/w7panel/sysrunc/ipc/unix"
-	"github.com/w7panel/sysrunc/runc/libcontainer/system"
+	"github.com/opencontainers/runc/libcontainer/system"
 	"golang.org/x/sys/unix"
 )
 

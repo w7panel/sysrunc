@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/opencontainers/runc/libcontainer"
 	"github.com/w7panel/sysrunc/fs/domain"
-	"github.com/w7panel/sysrunc/runc/libcontainer"
 )
 
 func TestReadNsenterPID(t *testing.T) {
@@ -18,8 +18,9 @@ func TestReadNsenterPID(t *testing.T) {
 		want    pid
 		wantErr bool
 	}{
-		{"current nsexec protocol", "\x00{\"stage1_pid\":101,\"stage2_pid\":102}\n", pid{Pid: 102, PidFirstChild: 101}, false},
-		{"missing handshake", "{\"stage1_pid\":101,\"stage2_pid\":102}\n", pid{}, true},
+		{"forked nsexec protocol", "\x00{\"stage1_pid\":101,\"stage2_pid\":102}\n", pid{Pid: 102, PidFirstChild: 101}, false},
+		{"upstream nsexec protocol", "{\"stage1_pid\":101,\"stage2_pid\":102}\n", pid{Pid: 102, PidFirstChild: 101}, false},
+		{"invalid prefix", "x{\"stage1_pid\":101,\"stage2_pid\":102}\n", pid{}, true},
 		{"missing pid", "\x00{\"stage1_pid\":101}\n", pid{}, true},
 	}
 	for _, tt := range tests {

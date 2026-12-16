@@ -7,7 +7,7 @@ description: Validate Sysrunc FS with an unchanged OCI runtime on the host clust
 
 Validate the runtime that actually handled a workload, its FS behavior, and the workload's own behavior. Treat **L0/L1** as locations and **systemd/Docker** as workload types: run only the combinations relevant to the request, and report each combination separately. In the CKM topology, the L0 target is the explicitly named CKM Server Pod on the host Kubernetes cluster; L1 is K3s inside that CKM. A sibling Pod on the host cluster is an auxiliary comparison, not proof for the L0 CKM target.
 
-This skill covers the FS-owned OCI adapter experiment. `charts/sysrunc/values.yaml` selects an absolute upstream binary with `ociAdapter.upstreamRuntimePath`; an empty value selects the bundled Sysrunc runtime. The wrapper, preparation tool, and hook live under `fs/cmd/sysrunc-oci-*`. Do not count a RuntimeClass name, a Ready Pod, or an FS socket alone as proof that an unchanged runc or crun was used.
+This skill covers the FS-owned OCI adapter experiment. `charts/sysrunc/values.yaml` selects an absolute upstream binary with `ociAdapter.upstreamRuntimePath`; an empty value selects an upstream runc built with this image (`/usr/bin/sysrunc`) on the host or K3s' `/bin/runc` when nested. The wrapper, preparation tool, and hook live under `fs/cmd/sysrunc-oci-*`. Do not count a RuntimeClass name, a Ready Pod, or an FS socket alone as proof that an unchanged runc or crun was used.
 
 ## Choose the target and evidence
 
@@ -19,6 +19,10 @@ When validating an alternate outer OCI handler such as `sysrunc-crun`, repeat
 both images and both `hostUsers` modes. Check the current CRI sandbox handler
 separately from Docker's child runtime, and run the Docker pull, bridge DNS,
 external HTTP, and published port checks in each requested combination.
+For gVisor acceptance, use a dedicated `runsc` handler and a separate
+`sysrunc-runsc` adapter handler. Follow [gVisor checks](references/gvisor.md).
+Report direct runsc and FS adapter results separately; require the same
+Ubuntu and Rocky workload assertions only where the runsc sandbox starts.
 
 Before changing a cluster, identify the kubeconfig, cluster, namespace, dedicated CKM if L1, workload name, selected upstream runtime, image or binary digest, Chart release/revision, and PVCs. Use named disposable workloads; keep persistent test data available for review. Do not select a business CKM or delete PVCs by discovery. A locally imported image proves a source build, not a published release.
 
@@ -33,6 +37,11 @@ failures of still-running workloads.
 ## Proof sequence
 
 1. For code changes, run relevant tests in `fs/`. To prove actual FUSE and two unchanged runtimes, use the opt-in `TestOCIRealFuseIntegration` instructions in `RUNTIME_AGNOSTIC_VALIDATION.md`; its isolated containerd CRI case and real `/dev/fuse` are distinct from the mock mount RPC test. Record any skipped prerequisites.
+   When changing the bundled runtime or replacing its source with upstream runc,
+   start a fresh FS enabled `hostUsers:false` Pod and inspect FS logs for
+   `unexpected nsenter preliminary setup byte`. The old fork prefixed PID JSON
+   with byte 0; upstream runc v1.3.7 starts with `{`. A successful compile or
+   a preexisting Ready Pod does not exercise this protocol boundary.
 2. On each requested L0 or L1 target, inspect the installed CRI handler and binary path, the wrapper's selected upstream runtime, installed binary hash, FS daemon, and snapshotter. Confirm the workload's current CRI sandbox uses the expected handler. An installed wrapper does not prove the specific Pod used it.
 3. When FS is enabled, check its behavior inside the workload before evaluating systemd or Docker: inspect `/proc/self/mountinfo` for `sysruncfs`, read a virtual file such as `/proc/cpuinfo`, and exercise a relevant seccomp-backed operation. A successful socket connection is only a health signal.
    After an installer upgrade or FS restart, repeat the virtual-file read in Pods that were already running. A Pod can remain Ready while FUSE recovery is still scanning, and a read can temporarily return `Transport endpoint is not connected`. Check the FS recovery journal or counters, then retry the same Pod after the scan; record a persistent failure only if reads still fail after recovery completes. Preserve its UID until that distinction is clear.

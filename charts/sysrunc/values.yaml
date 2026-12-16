@@ -7,8 +7,9 @@ installMode: auto
 runtimeClassName: sysrunc
 # Enable after the old chart relinquishes ownership of its RuntimeClasses.
 
-# Empty keeps the bundled Sysrunc runtime. An absolute path selects an
-# unmodified OCI runtime through the FS-owned adapter.
+# Empty selects the unmodified upstream runc built with this image on the host
+# (/usr/bin/sysrunc), or K3s' /bin/runc when nested. Set an absolute path to
+# use another OCI runtime through the FS-owned adapter.
 ociAdapter:
   upstreamRuntimePath: ""
   # Host K3s only. Route the default CRI runc handler through the adapter so

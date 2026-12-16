@@ -11,7 +11,7 @@ import (
 
 	"github.com/w7panel/sysrunc/fs/recovery"
 	"github.com/w7panel/sysrunc/fs/state"
-	"github.com/w7panel/sysrunc/runc/libcontainer/cgroups"
+	"github.com/opencontainers/cgroups"
 	"golang.org/x/sys/unix"
 )
 

@@ -1,4 +1,5 @@
 {{- $nested := eq (include "sysrunc.installMode" .) "nested" }}
+{{- $upstreamRuntime := .Values.ociAdapter.upstreamRuntimePath | default (ternary "/bin/runc" "/usr/bin/sysrunc" $nested) }}
 {{- $action := .Values.installer.action | default "install" }}
 {{- if not (has $action (list "install" "cleanup")) }}
 {{- fail "installer.action must be install or cleanup" }}
@@ -9,7 +10,7 @@
 {{- if and (eq $action "cleanup") (hasKey (.Values.nodeSelector | default dict) "sysrunc-runtime") }}
 {{- fail "installer.action=cleanup cannot use a nodeSelector on the sysrunc-runtime label, which cleanup removes" }}
 {{- end }}
-{{- if and .Values.ociAdapter.defaultRuncSystemd (or $nested (not (hasPrefix "/" .Values.ociAdapter.upstreamRuntimePath))) }}
+{{- if and .Values.ociAdapter.defaultRuncSystemd (or $nested (not (hasPrefix "/" $upstreamRuntime))) }}
 {{- fail "ociAdapter.defaultRuncSystemd requires host mode and an absolute ociAdapter.upstreamRuntimePath" }}
 {{- end }}
 {{- if and .Values.ociAdapter.defaultRuncRootfs (or (not .Values.ociAdapter.defaultRuncSystemd) (not .Values.snapshotter.enabled) (not .Values.admission.enabled)) }}
@@ -87,10 +88,8 @@ spec:
         env:
         - name: SYSRUNC_INSTALL_MODE
           value: {{ if $nested }}nested{{ else }}host{{ end }}
-        {{- with .Values.ociAdapter.upstreamRuntimePath }}
         - name: SYSRUNC_OCI_UPSTREAM_RUNTIME
-          value: {{ . | quote }}
-        {{- end }}
+          value: {{ $upstreamRuntime | quote }}
         {{- if .Values.ociAdapter.defaultRuncSystemd }}
         - name: SYSRUNC_DEFAULT_RUNC_SYSTEMD
           value: "true"

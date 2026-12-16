@@ -74,7 +74,7 @@ EOF
   [ "$(wc -l < "$test_root/restarts")" -eq 1 ]
 }
 
-@test "fresh K3s template retains the bundled Sysrunc handler by default" {
+@test "fresh K3s template retains the packaged upstream runc handler" {
   restart_k3s() { printf 'restart\n' >> "$test_root/restarts"; }
   sysrunc_snapshotter_enabled=true
 
@@ -208,6 +208,14 @@ EOF
   [ "$status" -eq 0 ]
   rm_sysrunc_from_host
   [ ! -e "$host_bin/sysrunc-oci-runtime.runtime" ]
+}
+
+@test "packaged upstream runc can be selected before its first host install" {
+  sysrunc_upstream_runtime="$host_bin/sysrunc"
+  copy_sysrunc_to_host
+  [ -x "$host_bin/sysrunc" ]
+  [ "$(cat "$host_bin/sysrunc-oci-runtime.runtime")" = "$host_bin/sysrunc" ]
+  [ "$(selected_host_runtime_binary)" = "$host_bin/sysrunc-oci-runtime" ]
 }
 
 @test "invalid upstream runtime is rejected before host binaries change" {

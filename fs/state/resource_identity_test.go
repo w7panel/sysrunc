@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/w7panel/sysrunc/fs/domain"
-	"github.com/w7panel/sysrunc/runc/libcontainer/system"
+	"github.com/opencontainers/runc/libcontainer/system"
 )
 
 func TestValidateResourceIdentity(t *testing.T) {

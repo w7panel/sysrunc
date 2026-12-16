@@ -6,13 +6,14 @@ require (
 	bazil.org/fuse v0.0.0-00010101000000-000000000000
 	github.com/coreos/go-systemd v0.0.0-20191104093116-d3cd4ed1dbcf
 	github.com/hashicorp/go-immutable-radix v1.3.0
+	github.com/opencontainers/cgroups v0.0.4
 	github.com/w7panel/sysrunc/ipc v0.0.0-00010101000000-000000000000
 	github.com/w7panel/sysrunc/libs/capability v0.0.0-00010101000000-000000000000
 	github.com/w7panel/sysrunc/libs/formatter v0.0.0-20210709231355-1ea69f2f6dbb
 	github.com/w7panel/sysrunc/libs/linuxUtils v0.0.0-00010101000000-000000000000
 	github.com/w7panel/sysrunc/libs/pidfd v0.0.0-00010101000000-000000000000
 	github.com/w7panel/sysrunc/libs/utils v0.0.0-00010101000000-000000000000
-	github.com/w7panel/sysrunc/runc v0.0.0-00010101000000-000000000000
+	github.com/opencontainers/runc v1.3.7
 	github.com/pkg/profile v1.5.0
 	github.com/seccomp/libseccomp-golang v0.10.0
 	github.com/sirupsen/logrus v1.9.4
