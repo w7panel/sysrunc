@@ -80,6 +80,7 @@ sys_arch=""
 do_sysrunc_install="true"
 do_sysrunc_update="false"
 do_sysrunc_pod_refresh="false"
+sysrunc_artifact_needs_pod_refresh="false"
 do_crio_install="false"  # only set to true if containerd does not support user-namespaces with alternative runtimes.
 do_kubelet_use_crio="false"
 sysrunc_install_in_progress="false"
@@ -1192,7 +1193,8 @@ function is_sysrunc_upgraded() {
 # A same-version image can contain a rebuilt runtime. Compare the packaged
 # artifacts with the binaries actually installed on this node.
 function is_sysrunc_artifact_changed() {
-	local artifacts_dir name source installed source_hash installed_hash
+	local artifacts_dir name source installed source_hash installed_hash changed=false
+	sysrunc_artifact_needs_pod_refresh="false"
 	artifacts_dir=$(get_artifacts_dir)
 	local names=(sysrunc sysrunc-fs sysrunc-admission sysrunc-oci-runtime sysrunc-oci-prep sysrunc-oci-hook)
 	if [[ "${sysrunc_snapshotter_enabled}" == "true" ]]; then
@@ -1204,16 +1206,24 @@ function is_sysrunc_artifact_changed() {
 		[[ -f "$source" ]] || die "missing Sysrunc artifact: $source"
 		if [[ ! -f "$installed" ]]; then
 			echo "Sysrunc artifact $name is not installed; updating."
-			return 0
+			changed=true
+		else
+			source_hash=$(sha256sum "$source" | cut -c1-64)
+			installed_hash=$(sha256sum "$installed" | cut -c1-64)
+			if [[ "$source_hash" != "$installed_hash" ]]; then
+				echo "Sysrunc artifact $name changed; updating."
+				changed=true
+			else
+				continue
+			fi
 		fi
-		source_hash=$(sha256sum "$source" | cut -c1-64)
-		installed_hash=$(sha256sum "$installed" | cut -c1-64)
-		if [[ "$source_hash" != "$installed_hash" ]]; then
-			echo "Sysrunc artifact $name changed; updating."
-			return 0
+		# The FS daemon can recover existing mounts after its own restart.
+		# An OCI runtime or other host binary change still refreshes Pods.
+		if [[ "$name" != sysrunc-fs ]]; then
+			sysrunc_artifact_needs_pod_refresh="true"
 		fi
 	done
-	return 1
+	[[ "$changed" == true ]]
 }
 
 # A same-version image can also change only its systemd units. Compare the
@@ -1415,12 +1425,27 @@ function install_precheck() {
 		sysrunc_install_in_progress="true"
 	fi
 
-	# Updating runtime binaries or behavior refreshes sysrunc Pods. A unit-only
-	# change still restarts the services but preserves those Pod identities.
-	if is_kernel_upgraded || is_sysrunc_upgraded || is_sysrunc_config_changed || is_sysrunc_artifact_changed; then
+	# Classify every change before deciding whether to refresh Pods. A version
+	# bump alone does not change the running OCI runtime; an FS-only binary or
+	# unit update can recover existing mounts in place.
+	if is_kernel_upgraded; then
 		do_sysrunc_update="true"
 		do_sysrunc_pod_refresh="true"
-	elif is_sysrunc_unit_changed; then
+	fi
+	if is_sysrunc_config_changed; then
+		do_sysrunc_update="true"
+		do_sysrunc_pod_refresh="true"
+	fi
+	if is_sysrunc_artifact_changed; then
+		do_sysrunc_update="true"
+		if [[ "$sysrunc_artifact_needs_pod_refresh" == true ]]; then
+			do_sysrunc_pod_refresh="true"
+		fi
+	fi
+	if is_sysrunc_unit_changed; then
+		do_sysrunc_update="true"
+	fi
+	if is_sysrunc_upgraded; then
 		do_sysrunc_update="true"
 	fi
 }
@@ -1766,8 +1791,8 @@ function main() {
 			add_label_to_node "crio-runtime=running"
 		fi
 
-		# Refresh sysrunc Pods when runtime binaries or behavior change. A
-		# systemd unit-only update can recover the existing FS mounts in place.
+		# Refresh sysrunc Pods when the OCI runtime or other host binaries
+		# change. An FS-only update recovers their existing mounts in place.
 		if [[ "$do_sysrunc_install" == "true" ]] ||
 			[[ "$do_sysrunc_pod_refresh" == "true" ]] ||
 			[[ "$sysrunc_install_in_progress" == "true" ]]; then

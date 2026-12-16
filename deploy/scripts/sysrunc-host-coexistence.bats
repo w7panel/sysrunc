@@ -268,6 +268,17 @@ EOF
   [ "$status" -eq 1 ]
 }
 
+@test "FS-only binary update does not require Pod refresh" {
+  copy_sysrunc_to_host
+  printf 'rebuilt FS\n' > "$test_root/artifacts/sysrunc-fs"
+  is_sysrunc_artifact_changed
+  [ "$sysrunc_artifact_needs_pod_refresh" = false ]
+
+  printf 'rebuilt OCI adapter\n' > "$test_root/artifacts/sysrunc-oci-runtime"
+  is_sysrunc_artifact_changed
+  [ "$sysrunc_artifact_needs_pod_refresh" = true ]
+}
+
 @test "same-version systemd unit changes trigger host update" {
   cp -a "$BATS_TEST_DIRNAME/../systemd" "$test_root/artifacts/systemd"
   sysrunc_artifacts="$test_root/artifacts"
@@ -319,7 +330,36 @@ EOF
   [ "$do_sysrunc_pod_refresh" = false ]
 
   do_sysrunc_update=false
-  is_sysrunc_artifact_changed() { return 0; }
+  is_sysrunc_artifact_changed() { sysrunc_artifact_needs_pod_refresh=true; return 0; }
+  install_precheck
+  [ "$do_sysrunc_update" = true ]
+  [ "$do_sysrunc_pod_refresh" = true ]
+
+  do_sysrunc_update=false
+  do_sysrunc_pod_refresh=false
+  is_sysrunc_artifact_changed() { sysrunc_artifact_needs_pod_refresh=false; return 0; }
+  install_precheck
+  [ "$do_sysrunc_update" = true ]
+  [ "$do_sysrunc_pod_refresh" = false ]
+}
+
+@test "version bump with FS-only binary change preserves sysrunc Pods" {
+  NODE_NAME=server1
+  runtime_precheck() { :; }
+  systemctl() { return 0; }
+  kubectl() { :; }
+  is_kernel_upgraded() { return 1; }
+  is_sysrunc_upgraded() { return 0; }
+  is_sysrunc_config_changed() { return 1; }
+  is_sysrunc_unit_changed() { return 1; }
+  is_sysrunc_artifact_changed() { sysrunc_artifact_needs_pod_refresh=false; return 0; }
+
+  install_precheck
+  [ "$do_sysrunc_update" = true ]
+  [ "$do_sysrunc_pod_refresh" = false ]
+
+  do_sysrunc_update=false
+  is_sysrunc_artifact_changed() { sysrunc_artifact_needs_pod_refresh=true; return 0; }
   install_precheck
   [ "$do_sysrunc_update" = true ]
   [ "$do_sysrunc_pod_refresh" = true ]

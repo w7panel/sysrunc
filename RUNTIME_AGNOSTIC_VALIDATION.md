@@ -3472,3 +3472,83 @@ draining Pods. The zero-listener and unavailable-broker cases fail before
 mutation. All 26 host-installer Bats cases and shell syntax checks passed.
 The actual first-time image-installer migration with live Kubernetes Pods
 remains untested.
+
+### 218 FS-only binary upgrade without Pod deletion (2026-12-16)
+
+The installer previously treated every changed host binary as requiring
+deletion of `runtimeClassName: sysrunc` Pods. It now distinguishes an
+`sysrunc-fs`-only binary change from changes to the OCI runtime and other
+host binaries. FS-only changes still update and restart the service, but
+existing Pods remain in place for FUSE recovery. A mixed FS and OCI binary
+change retains the Pod-refresh rule. The host-installer Bats suite has 27
+passing cases, including both classifications; targeted `fs/cmd/sysrunc-fs`
+and `fs/seccomp` Go tests passed.
+
+A local test image,
+`docker.io/library/sysrunc-runtime-agnostic:it-218-fs-only-upgrade-20261216`
+(image ID `sha256:07ad94594a4f8035e17184a280f5fe115934b496336ebd1d0b180b6710920ae2`),
+used the updated installer script and a source-built FS binary that differed
+in build metadata only. Its FS SHA-256 was
+`08627dc00893a0da62d17b4c89a3206560029ec71bdbd0e758fe8b890c092635`;
+all six other packaged binary hashes matched the 218 host exactly. Helm
+revision 60 detected only `sysrunc-fs` as changed, installed that binary,
+and completed without deleting a `sysrunc` Pod or restarting K3s. The broker
+kept PID `4150031` and 89 listeners while FS restarted as PID `3439051`.
+The recovery scan found 80 candidates, 199 attempts, 152 successes, 45
+unsupported attempts, two old-FD events, and zero failures.
+
+The 35 existing FS Pods and five additional `sysrunc` RuntimeClass Pods kept
+their exact UIDs, Ready states, and restart counts immediately and after
+more than 30 seconds. Existing crun nginx, Ubuntu systemd, and Rocky Linux
+systemd Pods read virtual hostnames; nginx returned HTTP 200 and both
+systemd instances reported `running`. Broker listeners stayed at 89, host
+`rootfs/special` mounts stayed at 223, and FS/broker had no error-priority
+journal entries. A new disposable `hostUsers:false` crun FS Pod used
+`Localhost/sysrunc-fs.json`; its current sandbox handler was `sysrunc-crun`
+with matching UID `a8fbd8d4-d982-4f99-800c-a4f3da007be9`. It had a
+nonidentity UID map, `Seccomp: 2`, 14 `sysruncfs` mounts, a virtual hostname,
+HTTP 200, and zero restarts after more than 30 seconds. Its broker listener
+count rose from 89 to 91, then returned to 89 when it was deleted. This
+proves the locally imported image's FS-only upgrade path on the already
+broker-enabled 218 host; it does not prove a published image or first-time
+systemd-FD-Store-to-broker migration by the image installer.
+
+The first FS-only check kept `SYSRUNC_VERSION=0.1.12`. A normal release also
+changes that version, and the old installer treated the version difference
+alone as a reason to delete `sysrunc` Pods. The precheck now evaluates kernel,
+operational config, binary hashes, rendered units, and version separately.
+Version changes still request installation; only kernel/config changes or a
+non-FS host binary change request a Pod refresh. Bats now has 28 passing
+cases, including version-plus-FS and version-plus-OCI classifications.
+
+A second local image,
+`docker.io/library/sysrunc-runtime-agnostic:it-218-fs-version-upgrade-20261216`
+(image ID `sha256:b9a36bdab7b03be4895386a597ec2be535cfce70e42ea979548916eb9046a735`),
+set `SYSRUNC_VERSION=0.1.13` and contained a source-built FS binary with
+version/build metadata changed to SHA-256
+`3a035b19d1120f906aae48073f23ec1215cb16236b740762b22f026f1d005ad4`.
+The other six binary hashes matched the host. Helm revision 61 detected both
+the version and FS changes, installed them, and did not delete a Pod or
+restart K3s. FS recovery recorded 80 candidates, 199 attempts, 152
+successes, 45 unsupported attempts, two old-FD events, and zero failures.
+All 40 tracked Pods kept their UIDs, Ready states, and restart counts after
+more than 30 seconds; virtual reads, Ubuntu/Rocky systemd, nginx HTTP 200,
+and the broker's 89 listeners remained healthy.
+
+The test version was then restored to `0.1.12-0` through a third local image,
+`it-218-fs-version-restored-20261216` (image ID
+`sha256:a621647a2be2ac94f875b14e3cbfa253d1b90fbac02beddb7c3edb12f9cf626c`).
+Helm revision 62 again changed only the version and FS binary, completed
+without Pod deletion or K3s restart, and restored the FS hash to
+`08627dc00893a0da62d17b4c89a3206560029ec71bdbd0e758fe8b890c092635`.
+Recovery reported 80 candidates, 199 attempts, 150 successes, 47 unsupported
+attempts, two old-FD events, and zero failures. All 40 tracked Pods kept
+their UIDs, Ready states, and restart counts after another 30-second window;
+existing virtual reads, systemd, HTTP 200, 89 broker listeners, and 223 host
+`rootfs/special` mounts passed. A fresh disposable `hostUsers:false` crun FS
+Pod used `Localhost/sysrunc-fs.json`, had matching sandbox UID
+`ee8bddb5-4c8a-4337-8500-ec5b5ab80302`, a nonidentity UID map,
+`Seccomp: 2`, 14 `sysruncfs` mounts, a virtual hostname, HTTP 200, and zero
+restarts after more than 30 seconds. It was deleted and broker listeners
+returned to 89. This proves the local-image version-plus-FS classification
+and restoration path on 218; the actual release image is still unpublished.

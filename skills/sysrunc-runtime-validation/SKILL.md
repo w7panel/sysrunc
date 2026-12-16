@@ -46,13 +46,17 @@ Ubuntu and Rocky workload assertions only where the runsc sandbox starts.
 
 Before changing a cluster, identify the kubeconfig, cluster, namespace, dedicated CKM if L1, workload name, selected upstream runtime, image or binary digest, Chart release/revision, and PVCs. Use named disposable workloads; keep persistent test data available for review. Do not select a business CKM or delete PVCs by discovery. A locally imported image proves a source build, not a published release.
 
-On 218, an installer update that changes Sysrunc binaries deletes Pods whose
-`runtimeClassName` is `sysrunc`; it does not select default-runc Pods by this
-rule. Record the old Pod UID before upgrading. If a named disposable systemd
-Pod is deleted, recreate it from its saved manifest with the same PVC and run
-the checker on the new UID. Recovery errors for containers stopped by that
+On 218, an installer update that changes the OCI runtime or other host
+binaries deletes Pods whose `runtimeClassName` is `sysrunc`; it does not select
+default-runc Pods by this rule. An update changing only `sysrunc-fs` preserves
+those Pods and recovers their existing FUSE mounts, even when the package
+version changes. A version change alone does not require a Pod refresh.
+Record the old Pod UID before upgrading. If a named disposable systemd Pod
+is deleted, recreate it from its saved manifest with the same PVC and run the
+checker on the new UID. Recovery errors for containers stopped by that
 deletion must be correlated with the deletion log before classifying them as
-failures of still-running workloads.
+failures of still-running workloads. The FS-only upgrade result on 218 is in
+`RUNTIME_AGNOSTIC_VALIDATION.md`.
 For a same-version systemd unit-only update, verify the installer detects the
 changed unit but does not delete `sysrunc` RuntimeClass Pods. A broker-enabled
 FS normally has zero listeners in systemd FD Store because the broker holds
