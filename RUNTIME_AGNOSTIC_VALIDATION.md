@@ -3578,3 +3578,27 @@ stopped and removed; the outer Pods kept the same UIDs, Ready states, and
 zero restart counts, and the broker returned to 89 listeners. This checks
 the existing L0 Docker workloads after the local-image FS upgrade, not a
 published release or a fresh Docker data-root persistence cycle.
+
+### 218 systemd CPU sample after FS-only upgrades (2026-12-16)
+
+The `hostUsers:false` Ubuntu and Rocky FS systemd Pods stayed Ready with the
+same UIDs and zero restarts. Over a 12-second sample, PID 1 gained zero CPU
+ticks in both Pods; Ubuntu's `systemd-resolved` PID 4379 also gained zero.
+Their cgroup `cpu.stat usage_usec` increased by 22,232 and 24,925 µs,
+respectively. This sample found no sustained container-systemd CPU loop
+after the repeated FS service restarts.
+
+Host PID 1 was sampled separately for 60 seconds with `CLK_TCK=100`. It
+gained 747 ticks, or 7.47 CPU seconds (12.5% of one core on average); six
+10-second windows ranged from 9.4% to 17.7%. A separate 10-second `perf`
+sample captured 77 systemd samples and showed mountinfo parsing, mount-path
+comparison, and device/mount event handling among the active call paths.
+Host PID 1 had roughly 1,440 mountinfo entries and 1,373 systemd mount
+units during the check. The mountinfo count changed by four over one 10-second
+interval. A later before/after mountinfo diff showed six removed mounts,
+including containerd rootfs, a CNI network namespace, and a projected
+Kubernetes volume, belonging to the every-minute
+`metrics-traffic-traffic-workloads` Job Pod. This identifies one source of
+mount events; it does not establish that the Job alone accounts for host
+systemd's CPU use. No host systemd units were failed, and no unit or workload
+was changed for this diagnostic.
