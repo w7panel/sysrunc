@@ -22,12 +22,16 @@ K3s node status before and after a Server Pod recreation.
 After installation or runtime switching, verify the loaded containerd config and current Pod sandbox. A rendered Helm value or staged binary alone does not show that containerd loaded it. Inspect the FS daemon's registration and mount activity, then read a real FUSE file inside a fresh workload. For rootfs or PVC cases, record the claim, storage class, Pod UID before and after recreation, and persistent marker. Do not delete a claim to make a retry pass.
 
 On 218, `k3s crictl pods` can list a `SANDBOX_READY` Pod while `crictl
-inspectp` returns NotFound for the same ID. When that occurs, verify the
-unchanged sandbox ID and matching Pod UID, then inspect that ID through
+inspectp` returns NotFound for the same ID. This occurred on both default
+runc and `sysrunc-crun` sandboxes, so it is not evidence of a Sysrunc-only
+failure. When that occurs, verify the unchanged sandbox ID and matching Pod
+UID, then inspect that ID through
 `k3s ctr -n k8s.io containers info`. Its `Runtime.Options` contains the
 actual adapter `BinaryName`; compare it with the loaded handler config and
 the adapter's adjacent `.runtime` file. Record the CRI inspection failure
 separately rather than treating the RuntimeClass label as runtime proof.
+`crictl inspect` expects a container ID; passing it a sandbox ID and getting
+NotFound does not show that the sandbox exited.
 
 For an **outer Kubernetes crun** comparison, use a dedicated CRI handler and
 RuntimeClass so the default runc handler and existing Pods keep their selected

@@ -3633,10 +3633,15 @@ completed the host install with no K3s restart or Pod deletion. The wrapper,
 broker, FS, and snapshotter services all became active; the broker kept PID
 `4150031` and 89 listeners, and systemd FD Store stayed empty. The recovery
 scan reported 80 candidates, 199 attempts, 151 successes, 46 unsupported,
-one old-FD event, and one failed attempt. That attempt targeted PID `1757838`,
-which had exited by inspection time; CRI no longer had the corresponding
-container ID, and a later recovery log for the same container ID succeeded
-on another PID. The 40 pre-existing FS or `sysrunc` Pods preserved their
+one old-FD event, and one failed attempt. That attempt targeted PID `1757838`
+in the still-running Ubuntu Pod sandbox
+`2d8e030bd41a306925172762a114830212c9ed87ea11e5ca8da29a37fca57a31`.
+The PID had exited by inspection time, and a later recovery log for the same
+sandbox succeeded on another PID. The `crictl inspect` NotFound response
+was for a sandbox ID passed to the container-inspection command; it does not
+show that the sandbox disappeared. The exact source of this single failed
+attempt is unproven, but the Ubuntu Pod's subsequent virtual reads and systemd
+state passed. The 40 pre-existing FS or `sysrunc` Pods preserved their
 UIDs, Ready states, and restart counts. Existing Ubuntu/Rocky systemd Pods
 reported `running`, and an existing crun nginx Pod returned HTTP 200.
 
@@ -3649,8 +3654,13 @@ sandbox runtime options selected `/usr/bin/sysrunc-oci-runtime-crun`, whose
 UID map, `Seccomp: 2`, 14 `sysruncfs` mounts, a virtual hostname, HTTP 200,
 and zero restarts after more than 30 seconds. `crictl inspectp` returned
 NotFound for this `SANDBOX_READY` ID, so containerd's sandbox info provided
-the binary identity. The test Pod was deleted, and the broker returned to
-89 listeners. This is a local-image installed-node check, not a published
+the binary identity. A later comparison found the same `inspectp` NotFound
+on Ready default-runc and `sysrunc-crun` sandboxes, so this is not specific
+to the Sysrunc handler. An explicit `/run/k3s/containerd/containerd.sock`
+CRI endpoint produced the same error, while `k3s ctr -n k8s.io containers
+info` found the Ready default-runc sandbox and its matching Pod UID. The
+test Pod was deleted, and the broker returned to 89 listeners. This is a
+local-image installed-node check, not a published
 artifact or first-time systemd-FD-Store-to-broker migration.
 
 Helm revision 63 exposed another acceptance gap: `--wait` returned while the
