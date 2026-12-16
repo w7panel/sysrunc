@@ -3,6 +3,7 @@ package seccomp
 import (
 	"errors"
 	"net"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -63,5 +64,39 @@ func TestFDBrokerRetainsDescriptorAcrossClientClose(t *testing.T) {
 	}
 	if _, err := client.Get(name); err == nil {
 		t.Fatal("removed descriptor remained available")
+	}
+}
+
+func TestFDBrokerReclaimsStaleSocket(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "broker.sock")
+	stale, err := net.ListenUnix("unixpacket", &net.UnixAddr{Name: path, Net: "unixpacket"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale.SetUnlinkOnClose(false)
+	if err := stale.Close(); err != nil {
+		t.Fatal(err)
+	}
+	broker, err := NewFDBroker(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer broker.Close()
+	if _, err := NewFDBroker(path); err == nil {
+		t.Fatal("a second broker replaced the live broker")
+	}
+}
+
+func TestFDBrokerPreservesNonSocketPath(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "broker.sock")
+	if err := os.WriteFile(path, []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewFDBroker(path); err == nil {
+		t.Fatal("non-socket path was accepted")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || string(data) != "keep" {
+		t.Fatalf("non-socket path changed: %q, %v", data, err)
 	}
 }

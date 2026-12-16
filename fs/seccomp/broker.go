@@ -2,6 +2,7 @@ package seccomp
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -18,9 +19,12 @@ import (
 // accessible to root. A separate supervisor must keep the broker alive while
 // replacing a crashed manager.
 type FDBroker struct {
-	mu       sync.Mutex
-	listener *net.UnixListener
-	fds      map[string]int
+	mu        sync.Mutex
+	listener  *net.UnixListener
+	lock      *os.File
+	fds       map[string]int
+	closeOnce sync.Once
+	closeErr  error
 }
 
 type brokerMessage struct {
@@ -34,26 +38,65 @@ func NewFDBroker(path string) (*FDBroker, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return nil, err
 	}
+	lock, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return nil, err
+	}
+	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		lock.Close()
+		return nil, fmt.Errorf("FD broker already starting or running: %w", err)
+	}
+	closeLock := func() { _ = lock.Close() }
+	if info, err := os.Lstat(path); err == nil {
+		if info.Mode()&os.ModeSocket == 0 {
+			closeLock()
+			return nil, fmt.Errorf("FD broker path %s is not a socket", path)
+		}
+		conn, err := net.DialUnix("unixpacket", nil, &net.UnixAddr{Name: path, Net: "unixpacket"})
+		if err == nil {
+			conn.Close()
+			closeLock()
+			return nil, fmt.Errorf("FD broker already listening at %s", path)
+		}
+		if !errors.Is(err, unix.ECONNREFUSED) && !errors.Is(err, os.ErrNotExist) {
+			closeLock()
+			return nil, fmt.Errorf("check existing FD broker socket: %w", err)
+		}
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			closeLock()
+			return nil, fmt.Errorf("remove stale FD broker socket: %w", err)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		closeLock()
+		return nil, err
+	}
 	listener, err := net.ListenUnix("unixpacket", &net.UnixAddr{Name: path, Net: "unixpacket"})
 	if err != nil {
+		closeLock()
 		return nil, err
 	}
 	if err := os.Chmod(path, 0600); err != nil {
 		listener.Close()
+		closeLock()
 		return nil, err
 	}
-	return &FDBroker{listener: listener, fds: make(map[string]int)}, nil
+	return &FDBroker{listener: listener, lock: lock, fds: make(map[string]int)}, nil
 }
 
 func (b *FDBroker) Close() error {
-	err := b.listener.Close()
-	b.mu.Lock()
-	for name, fd := range b.fds {
-		unix.Close(fd)
-		delete(b.fds, name)
-	}
-	b.mu.Unlock()
-	return err
+	b.closeOnce.Do(func() {
+		b.closeErr = b.listener.Close()
+		b.mu.Lock()
+		for name, fd := range b.fds {
+			unix.Close(fd)
+			delete(b.fds, name)
+		}
+		b.mu.Unlock()
+		if err := b.lock.Close(); b.closeErr == nil {
+			b.closeErr = err
+		}
+	})
+	return b.closeErr
 }
 
 func (b *FDBroker) Serve() error {

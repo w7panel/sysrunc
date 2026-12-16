@@ -3288,3 +3288,11 @@ The host FS service remained active and no test FS process remained afterward.
 This proves broker-backed recovery in an isolated real-FUSE container for
 both upstream runtimes; it does not prove an unclean restart of the shared
 218 host service with its existing Kubernetes Pods.
+
+The broker startup path now holds an advisory lock, rejects a live broker or
+a non-socket path, and reclaims a stale Unix socket left by SIGKILL. The
+three focused broker tests passed locally under `-race` and from a test binary
+run on the 218 host. The host `sysrunc-fs` service remains on systemd FD Store:
+it currently has 89 retained listeners and no broker socket. Switching it
+to broker mode requires a checked handoff of those listeners before an
+unclean shared-service restart can be tested.
