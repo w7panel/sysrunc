@@ -3236,3 +3236,33 @@ that sample. Local status snapshots were removed. This checks
 one graceful host daemon restart and live Kubernetes container cleanup; it
 does not prove recovery from an unclean exit or repair of already-open FUSE
 descriptors.
+
+### 218 isolated seccomp FD Store exit and restart (2026-12-16)
+
+The running host `sysrunc-fs` process had no
+`SYSRUNC_FD_BROKER_SOCKET` environment variable. Its dirty checkpoint
+therefore cannot be used for broker-backed crash adoption. The shared host
+service was left running with its 35 FS workloads. Local `-race` tests passed
+for dirty checkpoint validation, rejection of uncheckpointed mount data,
+legacy checkpoint path migration, and broker FD retention across a client
+close.
+
+The current `fs/seccomp` test binary (SHA-256
+`017543402ed93f66aa583a229e8a9aa950eb153e854c2346b7f83b93d2844a24`)
+was run in a dedicated transient host systemd unit
+`sysrunc-fdstore-probe-218.service`. That unit had a bounded restart policy,
+`KillMode=process`, `FileDescriptorStoreMax=16`, and
+`FileDescriptorStorePreserve=yes`. `TestSystemdFDStoreRestart` first created a
+real seccomp notification, stored its listener, and exited with status 23
+while the request was pending. The journal showed one scheduled restart.
+The second process received the stored listener, answered the request with
+value `424242`, and passed; its tracee also passed. The test wrote
+`pending seccomp request survived service restart; store cleaned`, and the
+final unit state was inactive/success with FD Store count zero and no tracee
+process. The transient unit unloaded and all temporary binaries and files
+were removed. Host `sysrunc-fs` remained active, the standalone K3s
+Deployment remained Available, and all 35 FS-annotated Pods were Ready.
+
+This validates the isolated systemd seccomp listener handoff after an
+unclean manager exit. A full broker-backed FS daemon crash with live FUSE
+mounts remains untested; the current shared host service has no broker.

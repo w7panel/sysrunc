@@ -30,7 +30,13 @@ host processes. New opens recover; already-open descriptors remain attached to
 the disconnected session.
 No host `/proc` passthrough is used.
 
-This is same-boot graceful replacement, not crash recovery. A dirty checkpoint,
+Without `SYSRUNC_FD_BROKER_SOCKET`, this is same-boot graceful replacement,
+not crash recovery. The nested K3s startup script can run a separate FD
+broker and enable periodic crash checkpoints; that path can inspect a dirty
+checkpoint only when retained listeners and live container identities are
+present. An isolated systemd FD Store test verifies listener handoff after
+its manager exits, but does not by itself prove full FS daemon crash recovery.
+A dirty checkpoint without that broker,
 PID reuse, unknown prior mounts, incomplete registration, a shared parent
 outside `/proc` or `/sys`, unsupported child-mount propagation that remains
 after leaf repair, or a replacement

@@ -82,6 +82,16 @@ failures of still-running workloads.
    inspect the service's FD Store count. If an older systemd Pod is
    `degraded`, compare its failed-unit timestamps with the FS restart time
    before calling it a regression.
+   Before an unclean-exit test, inspect the live FS process for
+   `SYSRUNC_FD_BROKER_SOCKET`. The 218 host service does not set it; do not
+   kill that shared service as a crash probe. For a scoped FD handoff check,
+   run the existing `TestSystemdFDStoreRestart` binary in a separate,
+   bounded transient systemd unit with `Restart=on-failure`,
+   `KillMode=process`, `FileDescriptorStoreMax`, and
+   `FileDescriptorStorePreserve=yes`. Require the first process to exit with
+   the pending request, the restarted process to pass, and the unit's FD
+   Store to end empty. Clean the transient unit and test files. This checks
+   listener retention, not a whole FS crash.
 4. Run the systemd and/or Docker assertions in the workload reference. For a rootfs layer, verify the persistent marker after recreation with the same PVC and a new Pod UID. A first app `StartError` while its sidecar is starting counts as a pass only if the app retries and the Pod becomes Ready.
 5. Record pass, fail, or not run for each requested target and workload. Save exact failure events and daemon logs before changing implementation; fix the cause and rerun the same assertion. State whether the result covers source integration, an installed node, or a published artifact.
 
