@@ -101,11 +101,11 @@ func procPlainReadFlags(flags, resolve uint64) bool {
 	return resolve == 0 && flags&^uint64(unix.O_CLOEXEC|unix.O_LARGEFILE) == 0
 }
 
-// O_NONBLOCK has no effect on reads from a regular proc snapshot, but callers
-// such as systemd-resolved use it when opening hostname. Preserve the status
-// flag on the injected descriptor so they do not fall back to a FUSE inode.
+// O_NONBLOCK and O_NOCTTY do not change reads from a regular proc snapshot.
+// systemd-resolved uses both when opening hostname. Preserve O_NONBLOCK on the
+// injected descriptor so the service does not fall back to a FUSE inode.
 func procVirtualReadFlags(flags, resolve uint64) bool {
-	return procPlainReadFlags(flags&^uint64(unix.O_NONBLOCK), resolve)
+	return procPlainReadFlags(flags&^uint64(unix.O_NONBLOCK|unix.O_NOCTTY), resolve)
 }
 
 func virtualSnapshotAvailable(path string) bool {

@@ -362,6 +362,7 @@ func TestProcVirtualReadFlagsPreserveNonblockingOpens(t *testing.T) {
 		unix.O_RDONLY,
 		unix.O_RDONLY | unix.O_NONBLOCK,
 		unix.O_RDONLY | unix.O_NONBLOCK | unix.O_CLOEXEC | unix.O_LARGEFILE,
+		unix.O_RDONLY | unix.O_NONBLOCK | unix.O_NOCTTY | unix.O_CLOEXEC,
 	} {
 		if !procVirtualReadFlags(flags, 0) {
 			t.Fatalf("rejected virtual read flags %#x", flags)

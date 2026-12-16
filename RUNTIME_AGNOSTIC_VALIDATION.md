@@ -2552,3 +2552,44 @@ The Pod's current CRI sandbox UID matched its Kubernetes UID and had an
 empty `runtimeHandler`. The loaded default `runc` handler used the Sysrunc
 snapshotter and `/usr/bin/sysrunc-oci-runtime`, whose `.runtime` file selected
 K3s's unchanged runc binary.
+
+### 218 systemd-resolved hostname snapshot and CPU recheck (2026-12-16)
+
+The host traced the Ubuntu 22.04 probe's `systemd-resolved` opening
+`/proc/sys/kernel/hostname` with `O_RDONLY|O_NONBLOCK|O_NOCTTY|O_CLOEXEC`.
+The virtual proc snapshot fastpath previously accepted `O_NONBLOCK` but not
+`O_NOCTTY`, so this open retained a FUSE descriptor. The fastpath now accepts
+both flags and retains `O_NONBLOCK` on the injected memfd. Unit tests and a
+real-FUSE C probe cover the exact flag combination. Local `go test ./...`
+passed. On the 218 host, targeted real-FUSE cases passed with unchanged K3s
+runc and crun 1.30.1, each in standard and nested-system OCI modes. A full
+real-FUSE run reached the containerd shim crun case but timed out after five
+minutes while `ctr run` waited for its child; it did not produce a full-suite
+pass. The four targeted hostname cases then passed separately.
+
+The candidate `sysrunc-fs` binary was installed directly on the 218 host,
+SHA-256 `ecbd25226fddc6bc726325841f54e7de8e50724e618dd4f051327d855c45ebf2`.
+It is not yet in the Helm revision 45 image. After restarting only
+`systemd-resolved` in the disposable Ubuntu 22.04 Pod, its host PID 1837278
+had no hostname FUSE descriptor; container PID 4379 stayed active. Over a
+12-second sample before FS restart, PID 1 and `systemd-resolved` CPU ticks
+did not grow, while DNS resolution of the CCR registry succeeded.
+
+After a controlled host `sysrunc-fs` restart, recovery scanned 70 candidates
+in 98.214 seconds: 160 attempts, 125 successes, 32 unsupported, three old-FD
+events, and zero failures. The same Ubuntu Pod UID
+`c3197f3a-98f4-43b0-a5a2-b2bbfd5f5d60` and the same
+`systemd-resolved` PID 4379 remained. In the next 12 seconds, PID 1 and
+`systemd-resolved` again gained zero CPU ticks; app-cgroup CPU usage grew
+about 12 ms. DNS succeeded, `systemctl is-system-running` returned `running`,
+and 14 virtual `sysruncfs` mounts exposed two CPUs and 3145728 kB MemTotal.
+The hostname FUSE descriptor was still absent. The Rocky 10 Pod retained UID
+`5c3de7d7-478a-4816-8d35-3e31ff50559c`, `running` systemd, the same
+virtual CPU and memory limits, and zero restarts. The Rocky Docker recheck Pod
+retained UID `5b4c4ca8-549b-4976-ba6d-8fed70212ce5`, active Docker, its
+CCR Nginx child, and HTTP 200 on published port 18083.
+
+This confirms that a newly opened hostname snapshot did not recreate the
+observed CPU loop across this FS restart. Already-open descriptors from
+older processes cannot be repaired by this fastpath change; they require
+the affected service to reopen the file.

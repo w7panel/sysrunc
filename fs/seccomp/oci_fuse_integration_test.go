@@ -81,7 +81,7 @@ int main(int argc, char **argv) {
         fclose(sysctl);
     }
     if (argc > 1 && strcmp(argv[1], "foreground-nonblock") == 0) {
-        int fd = open("/proc/sys/kernel/hostname", O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+        int fd = open("/proc/sys/kernel/hostname", O_RDONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
         if (fd < 0 || !(fcntl(fd, F_GETFL) & O_NONBLOCK)) return 21;
         char link[128];
         char path[64];
