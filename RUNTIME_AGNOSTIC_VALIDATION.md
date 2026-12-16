@@ -27,7 +27,8 @@ packages them. The Helm value `ociAdapter.upstreamRuntimePath` selects an
 absolute upstream runtime path on each node. The host and nested installers
 then stage the adapters, write the adjacent `.runtime` selection file, and
 configure their CRI handler's `BinaryName` to use the wrapper. An empty value
-keeps the bundled Sysrunc runtime. An isolated containerd 1.7 CRI handler
+selects the image's upstream `/usr/bin/sysrunc` on the host or K3s' `/bin/runc`
+when nested. An isolated containerd 1.7 CRI handler
 passes with both upstream runtimes. Later sections record 218 Kubernetes
 checks of the host and nested installer paths.
 
@@ -196,9 +197,12 @@ unshare -m --propagation private go test -race -v ./seccomp \
    containers; it currently returns a clear error. Real-FUSE OCI console
    input and resize, plus host Kubernetes `exec -it` input and live resize,
    passed on 218 as recorded below.
-5. Validate behavior after an unclean daemon exit. A controlled graceful
-   restart and live-container pidfd cleanup passed on 218 below; an already
-   open disconnected FUSE descriptor still requires its process to reopen it.
+5. Validate behavior after an unclean daemon exit in the installed host
+   service. A controlled graceful restart, live-container pidfd cleanup, and
+   isolated broker-backed SIGKILL recovery with both upstream runtimes passed
+   on 218 below. The shared host service currently has no FD broker; an
+   already open disconnected FUSE descriptor still requires its process to
+   reopen it.
 6. Validate the opt-in `sysrunc.io/seccomp-profile` webhook path on other
    Kubernetes nodes and runtimes. The dedicated 218 CKM L1 runc case passed
    below. This profile uses an allow default and replaces runtime default
