@@ -66,6 +66,11 @@ the FS has existing mounts. An active broker unit and socket alone do not
 prove it can recover those mounts. Then compare all FS and `sysrunc` Pod UIDs,
 readiness, and restart counts before and after. The 218 unit-only check and
 the legacy-precheck fix are recorded in `RUNTIME_AGNOSTIC_VALIDATION.md`.
+After an installer start, require `sysrunc.service`,
+`sysrunc-fd-broker.service`, and `sysrunc-fs.service` to be active, plus
+`sysrunc-snapshotter.service` when enabled. The wrapper has a `Wants=`
+dependency, so its active state alone does not establish FS startup. Do not
+refresh Pods or report a successful installation when a component failed.
 
 ## Proof sequence
 

@@ -425,7 +425,14 @@ function apply_sysrunc_env_config() {
 function start_sysrunc() {
 	echo "Starting $sysrunc_edition ..."
 	systemctl restart sysrunc
-	systemctl is-active --quiet sysrunc
+	systemctl is-active --quiet sysrunc || die "sysrunc wrapper did not start"
+	# The wrapper can remain active when a wanted component fails. Do not
+	# report an upgrade as successful or refresh Pods without a working FS.
+	systemctl is-active --quiet sysrunc-fd-broker.service || die "sysrunc FD broker did not start"
+	systemctl is-active --quiet sysrunc-fs.service || die "sysrunc-fs did not start"
+	if [[ "${sysrunc_snapshotter_enabled}" == "true" ]]; then
+		systemctl is-active --quiet sysrunc-snapshotter.service || die "sysrunc snapshotter did not start"
+	fi
 }
 
 function stop_sysrunc() {

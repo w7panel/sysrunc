@@ -3602,3 +3602,20 @@ Kubernetes volume, belonging to the every-minute
 mount events; it does not establish that the Job alone accounts for host
 systemd's CPU use. No host systemd units were failed, and no unit or workload
 was changed for this diagnostic.
+
+### Installer component health gate (2026-12-16)
+
+The installer previously checked only `sysrunc.service` after restart. Its
+`Wants=sysrunc-fs.service` dependency allows the wrapper to remain active if
+FS or its FD broker fails, so the installer could report success and continue
+to Pod refresh without a working FS. `start_sysrunc` now requires the wrapper,
+broker, FS, and the snapshotter when enabled to be active before proceeding.
+The host coexistence Bats suite passed 31 cases, including failed-broker,
+failed-FS, failed-snapshotter, and healthy-component paths; `bash -n` and
+`git diff --check` passed.
+On 218, all four corresponding installed units were active, and the existing
+`hostUsers:false` Ubuntu/Rocky systemd Pods remained Ready with zero restarts,
+virtual `sysruncfs` `/proc/cpuinfo` reads, and zero PID 1 CPU ticks over 12
+seconds. This is a source-level installer gate and installed-component check;
+the full first-time image-installer handoff from systemd FD Store to the broker
+still needs an isolated installation with live listeners.

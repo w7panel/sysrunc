@@ -536,3 +536,47 @@ EOF
   [ "$fs_mounts_present" = true ]
   [ "$legacy_fs_migration_required" = false ]
 }
+
+@test "installer rejects an active wrapper with a failed FS or FD broker" {
+  sysrunc_snapshotter_enabled=false
+  local failed
+  for failed in sysrunc-fd-broker.service sysrunc-fs.service; do
+    systemctl() {
+      if [[ "$1" == is-active && "$3" == "$failed" ]]; then
+        return 3
+      fi
+      return 0
+    }
+    run start_sysrunc
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"did not start"* ]]
+  done
+}
+
+@test "installer checks the enabled snapshotter after FS startup" {
+  sysrunc_snapshotter_enabled=true
+  systemctl() {
+    if [[ "$1" == is-active && "$3" == sysrunc-snapshotter.service ]]; then
+      return 3
+    fi
+    return 0
+  }
+  run start_sysrunc
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"sysrunc snapshotter did not start"* ]]
+}
+
+@test "installer accepts healthy components and skips a disabled snapshotter" {
+  sysrunc_snapshotter_enabled=false
+  systemctl() {
+    if [[ "$1" == is-active && "$3" == sysrunc-snapshotter.service ]]; then
+      return 3
+    fi
+    return 0
+  }
+  start_sysrunc
+
+  sysrunc_snapshotter_enabled=true
+  systemctl() { return 0; }
+  start_sysrunc
+}
