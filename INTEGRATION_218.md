@@ -1,5 +1,7 @@
 # 218 集群集成测试（2026-11-23）
 
+本文中 `skills/sysrunc-in-sysrunc-test` 的路径是历史测试记录；该技能已从仓库删除。
+
 ## 2026-12-08 v0.1.12 正式 GHCR Release 与 Chart 验收
 
 - GitHub Release `v0.1.12` 已发布，附件 `sysrunc-0.1.12.tgz` SHA256 为
