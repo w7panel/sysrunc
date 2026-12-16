@@ -3356,3 +3356,14 @@ container-systemd CPU loop.
 This proves one unclean restart of the installed host FS with existing
 Kubernetes workloads and a live broker. It does not establish recovery after
 the broker process itself dies, or validate a published installer image.
+
+After the crash test, a new no-PVC `hostUsers:false` crun nginx Pod was
+created from the skill fixture. Server-side dry run injected
+`Localhost/sysrunc-fs.json`. Its current CRI sandbox reported handler
+`sysrunc-crun` and matched Pod UID
+`e14ba903-7556-4851-b224-5fc2121993d5`. The app had a nonidentity UID
+map (`0 → 543948800`), `Seccomp: 2`, 14 `sysruncfs` mounts, a readable
+virtual hostname, and HTTP 200. It remained Ready at zero restarts over a
+30-second window. Broker listeners rose from 89 to 91, then returned to 89
+after the named Pod was deleted and FS logged both unregistrations. This
+also checks fresh registration and cleanup on the broker-enabled host.
