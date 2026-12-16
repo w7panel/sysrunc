@@ -197,12 +197,10 @@ unshare -m --propagation private go test -race -v ./seccomp \
    containers; it currently returns a clear error. Real-FUSE OCI console
    input and resize, plus host Kubernetes `exec -it` input and live resize,
    passed on 218 as recorded below.
-5. Validate behavior after an unclean daemon exit in the installed host
-   service. A controlled graceful restart, live-container pidfd cleanup, and
-   isolated broker-backed SIGKILL recovery with both upstream runtimes passed
-   on 218 below. The shared host service currently has no FD broker; an
-   already open disconnected FUSE descriptor still requires its process to
-   reopen it.
+5. Repeat installed-host unclean recovery on another node and assess broker
+   process failure. A broker-backed FS SIGKILL with all 35 existing FS Pods
+   passed on 218 below. An already open disconnected FUSE descriptor still
+   requires its process to reopen it; broker failure loses retained FDs.
 6. Validate the opt-in `sysrunc.io/seccomp-profile` webhook path on other
    Kubernetes nodes and runtimes. The dedicated 218 CKM L1 runc case passed
    below. This profile uses an allow default and replaces runtime default
@@ -3268,7 +3266,7 @@ were removed. Host `sysrunc-fs` remained active, the standalone K3s
 Deployment remained Available, and all 35 FS-annotated Pods were Ready.
 
 This validates the isolated systemd seccomp listener handoff after an
-unclean manager exit. The current shared host service has no broker.
+unclean manager exit. The shared host service had no broker at this stage.
 
 ### 218 isolated broker-backed FS crash recovery (2026-12-16)
 
@@ -3292,10 +3290,9 @@ both upstream runtimes; it does not prove an unclean restart of the shared
 The broker startup path now holds an advisory lock, rejects a live broker or
 a non-socket path, and reclaims a stale Unix socket left by SIGKILL. The
 three focused broker tests passed locally under `-race` and from a test binary
-run on the 218 host. The host `sysrunc-fs` service remains on systemd FD Store:
-it currently has 89 retained listeners and no broker socket. Switching it
-to broker mode requires a checked handoff of those listeners before an
-unclean shared-service restart can be tested.
+run on the 218 host. Before the host switch, `sysrunc-fs` used systemd FD
+Store with 89 retained listeners and no broker socket. Switching it to
+broker mode required a checked handoff of those listeners.
 
 ### 218 isolated systemd-to-broker listener migration (2026-12-16)
 
@@ -3316,3 +3313,46 @@ completed the pending request and emptied both stores. The transient units
 and temporary files were removed; the shared host FS service was untouched.
 This verifies listener handoff and retry, not the host unit configuration or
 full FUSE recovery after a shared-service crash.
+
+### 218 installed host broker and unclean FS restart (2026-12-16)
+
+The experimental host units now start an independent broker before FS and
+keep it running across ordinary `sysrunc.service` restarts. A transient
+systemd dependency test found that the old `BindsTo=sysrunc-fs.service`
+stopped the parent unit when FS was SIGKILLed, even though FS restarted.
+Changing that dependency to `Wants=` kept both units active after the FS
+restart. The broker's `Type=notify` readiness was also verified in a
+transient unit on 218. `systemd-analyze verify`, the host installer Bats
+suite, and targeted Go tests passed before the installed-host test.
+
+The host's original FS binary and units were backed up. A source-built
+`sysrunc-fs` binary (SHA-256
+`3dedc97b8eefe0b03e65b5f244e86c644b9ac1bc45ec6ff46ada357b763219ce`)
+and the three experimental units were installed directly on 218; this was
+an installed-node source test, not a published image or Helm upgrade. Before
+the switch, all 35 FS-annotated Pods were Ready, FS PID was 1182573,
+systemd FD Store held 89 listeners, and host PID 1 had 223 `rootfs/special`
+mounts. A controlled `systemctl restart sysrunc` started broker PID 4150031
+and FS PID 4150053. Systemd FD Store fell to zero while the broker reported
+89 listeners. The recovery scan had 80 candidates, 199 attempts, 153
+successes, 44 unsupported attempts, two old-FD events, and zero failures.
+All 35 Pods kept their exact UIDs, Ready states, and restart counts.
+
+After a fresh dirty checkpoint showed 80 containers, only the FS main
+process was sent SIGKILL. Systemd automatically restarted FS as PID 75736
+(`NRestarts=1`); broker PID 4150031 and its 89 listeners stayed unchanged.
+The new FS again scanned 80 candidates and reported 199 attempts, 153
+successes, 44 unsupported attempts, two old-FD events, and zero failures.
+All 35 Pods kept their UIDs, Ready states, and restart counts immediately
+and after a 30-second stability window. Existing crun nginx, Ubuntu systemd,
+and Rocky Linux systemd Pods read their virtual hostnames; nginx returned
+HTTP 200; both systemd instances reported `running`. `sysrunc.service`
+remained active, host `rootfs/special` mounts stayed at 223, and FS and
+broker had no error-priority journal entries in the restart window.
+Over a separate ten-second sample after recovery, PID 1 in both fresh
+systemd Pods accumulated zero CPU ticks; this sample found no sustained
+container-systemd CPU loop.
+
+This proves one unclean restart of the installed host FS with existing
+Kubernetes workloads and a live broker. It does not establish recovery after
+the broker process itself dies, or validate a published installer image.

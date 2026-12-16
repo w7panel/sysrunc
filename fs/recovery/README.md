@@ -41,7 +41,9 @@ validates the activation listeners against systemd's FD Store, copies all of
 them to the broker, then removes the systemd copies one by one. A missing
 broker leaves the systemd copies intact for retry. Once removed, listener
 survival depends on the broker process; keep it supervised separately from
-FS. This migration is not enabled by the current host unit.
+FS. The experimental host unit starts the broker before FS and keeps it
+running across ordinary Sysrunc restarts. A broker crash with retained
+listeners is not recoverable by restarting the broker alone.
 A dirty checkpoint without that broker,
 PID reuse, unknown prior mounts, incomplete registration, a shared parent
 outside `/proc` or `/sys`, unsupported child-mount propagation that remains

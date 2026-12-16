@@ -385,6 +385,7 @@ function config_sysrunc() {
 function copy_sysrunc_config_to_host() {
 	cp "${sysrunc_artifacts}/systemd/sysrunc.service" "${host_systemd}/sysrunc.service"
 	cp "${sysrunc_artifacts}/systemd/sysrunc-fs.service" "${host_systemd}/sysrunc-fs.service"
+	cp "${sysrunc_artifacts}/systemd/sysrunc-fd-broker.service" "${host_systemd}/sysrunc-fd-broker.service"
 	if [[ "${sysrunc_snapshotter_enabled}" == "true" ]]; then
 		cp "${sysrunc_artifacts}/systemd/sysrunc-snapshotter.service" "${host_systemd}/sysrunc-snapshotter.service"
 	else
@@ -393,14 +394,18 @@ function copy_sysrunc_config_to_host() {
 	systemctl daemon-reload
 	systemctl enable sysrunc.service || true
 	systemctl enable sysrunc-fs.service || true
+	systemctl enable sysrunc-fd-broker.service || true
 	if [[ "${sysrunc_snapshotter_enabled}" == "true" ]]; then
 		systemctl enable sysrunc-snapshotter.service || true
 	fi
 }
 
 function rm_systemd_units_from_host() {
+	systemctl stop sysrunc-fd-broker.service || true
+	systemctl disable sysrunc-fd-broker.service || true
 	rm -f "${host_systemd}/sysrunc.service"
 	rm -f "${host_systemd}/sysrunc-fs.service"
+	rm -f "${host_systemd}/sysrunc-fd-broker.service"
 	rm -f "${host_systemd}/sysrunc-snapshotter.service"
 	systemctl daemon-reload
 }
@@ -1459,6 +1464,7 @@ function do_distro_adjustments() {
 
 	# Adjust sysrunc helper scripts and services.
 	sed -i '/^ExecStart=/ s@/usr/bin/sysrunc-fs@/opt/bin/sysrunc-fs@' ${sysrunc_artifacts}/systemd/sysrunc-fs.service
+	sed -i '/^ExecStart=/ s@/usr/bin/sysrunc-fs@/opt/bin/sysrunc-fs@' ${sysrunc_artifacts}/systemd/sysrunc-fd-broker.service
 	sed -i '/Type=notify/a Environment=PATH=/opt/bin:/sbin:/bin:/usr/sbin:/usr/bin' ${sysrunc_artifacts}/systemd/sysrunc-fs.service
 	sed -i '/^ExecStart=/ s@/usr/bin@/opt/bin@g' ${sysrunc_artifacts}/systemd/sysrunc.service
 	sed -i '/^ExecStart=/ s@/usr/local/bin@/opt/local/bin@g' ${sysrunc_artifacts}/systemd/sysrunc-installer-helper.service

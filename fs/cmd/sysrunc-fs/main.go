@@ -187,6 +187,9 @@ func main() {
 			logrus.Fatal(err)
 		}
 		defer broker.Close()
+		if _, err := systemd.SdNotify(false, systemd.SdNotifyReady); err != nil {
+			logrus.Fatal(err)
+		}
 		if err := broker.Serve(); err != nil {
 			logrus.Fatal(err)
 		}

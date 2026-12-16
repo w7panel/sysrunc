@@ -83,8 +83,8 @@ failures of still-running workloads.
    `degraded`, compare its failed-unit timestamps with the FS restart time
    before calling it a regression.
    Before an unclean-exit test, inspect the live FS process for
-   `SYSRUNC_FD_BROKER_SOCKET`. The 218 host service does not set it; do not
-   kill that shared service as a crash probe. For a scoped FD handoff check,
+   `SYSRUNC_FD_BROKER_SOCKET`. If it is absent, do not kill the shared FS
+   service as a crash probe. For a scoped FD handoff check,
    run the existing `TestSystemdFDStoreRestart` binary in a separate,
    bounded transient systemd unit with `Restart=on-failure`,
    `KillMode=process`, `FileDescriptorStoreMax`, and
@@ -118,9 +118,19 @@ failures of still-running workloads.
    and both FD stores to end empty. Repeat with the broker initially absent:
    the unit must retain its systemd listener, then complete after the broker
    starts and the same unit restarts. Also repeat without the broker variable
-   to protect the existing systemd-only path. The 218 shared host service
-   still uses systemd FD Store; this test does not authorize an unclean stop
-   of that service before its broker unit and listener migration are live.
+   to protect the existing systemd-only path.
+   For an installed-host unclean restart, first verify the broker unit is
+   active, its PID and retained-listener count, the FS process environment,
+   a fresh dirty checkpoint, and all FS-annotated Pods' UIDs, Ready states,
+   and restart counts. Send SIGKILL only to the FS service's main process.
+   Require systemd to restart FS while the broker PID and listener count
+   remain stable, recovery failures stay zero, and the same Pods regain
+   virtual-file reads and app responses with unchanged identities. Repeat
+   Pod and service checks after 30 seconds and inspect host mount counts.
+   Do not kill the broker while it holds live listeners: restarting that
+   process alone cannot restore its FDs. The 218 installed-node result in
+   `RUNTIME_AGNOSTIC_VALIDATION.md` used a directly staged source binary;
+   published installer behavior still needs separate validation.
 4. Run the systemd and/or Docker assertions in the workload reference. For a rootfs layer, verify the persistent marker after recreation with the same PVC and a new Pod UID. A first app `StartError` while its sidecar is starting counts as a pass only if the app retries and the Pod becomes Ready.
 5. Record pass, fail, or not run for each requested target and workload. Save exact failure events and daemon logs before changing implementation; fix the cause and rerun the same assertion. State whether the result covers source integration, an installed node, or a published artifact.
 
