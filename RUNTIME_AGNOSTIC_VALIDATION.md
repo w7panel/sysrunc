@@ -4621,3 +4621,39 @@ snapshotter 与 K3s 活跃，节点 Ready。安装器按既有规则重建的三
 `runtimeClassName: sysrunc` Pod 均为 2/2 Ready、零重启。本节只验证
 本地导入镜像和临时测试 handler，未验证发布制品；youki 0.8.0 的
 `hostUsers:false` 及 exec seccomp 缺口仍在。
+
+### 218 Pod 父 cgroup 的 init 限额修复（2026-12-17）
+
+审查 `admission/podcgroup` 时发现，控制器把应用容器、普通 init 容器和
+临时调试容器的 CPU/内存限额直接相加，随后覆写带 `sysrunc.io/fs=true`、
+`runtimeClassName: sysrunc` 的 Pod 父 cgroup。这与 kubelet 对不同运行
+阶段的资源计算不一致：普通 init 容器不会与应用同时运行，ephemeral
+容器不参与 Pod 限额。
+
+在 218 revision 75 上，使用具名 `hostUsers:false`、FS Pod
+`default/sysrunc-podcgroup-init-218` 复现：init 容器上限为 500m/256Mi，
+应用为 250m/128Mi；Pod Ready、init 正常退出后，旧控制器仍将父 cgroup
+写为 `cpu.max=75000 100000`、`memory.max=402653184`。同配置、仅设置
+`sysrunc.io/fs=false` 的对照 Pod 由 kubelet 写为 `50000 100000`、
+`268435456`。两者均使用 `sysrunc` RuntimeClass、相同镜像、限额和
+`hostUsers:false`，因此差异来自 FS Pod cgroup 控制器。
+
+修复后，限额按应用总和与各 init 阶段峰值取最大值；可重启 init sidecar
+计入其后续运行阶段和应用阶段，ephemeral 容器不计入，Pod 级限额优先，
+已设限额加上 Pod overhead。相关单元测试及 `go test ./admission/...`
+通过。将仅替换 `sysrunc-admission` 二进制的本地镜像
+`docker.io/library/sysrunc-runtime-agnostic:it-218-podcgroup-fix-20261217`
+导入 218，镜像内和新 `pod-cgroup` 容器的二进制 SHA-256 均为
+`dae751bb1783d9899786631a54c809fb09ac53d375b97320aba214174327bb6a`。
+Helm revision 76 的 installer 完成标记与最终 `Done.` 均已确认。
+
+新建相同测试 Pod（UID `59aa2178-3320-41bd-930d-a064868828b0`）后，父
+cgroup 为 `cpu.max=50000 100000`、`memory.max=268435456`；应用自身
+限额仍为 250m/128Mi，`/proc/meminfo` 报 131072 kB，14 个
+`sysruncfs` 挂载可读。30 秒后 Pod 仍 Ready、零重启、启动时间不变，父
+cgroup 限额不变。升级前后 35 个原有 FS Pod 的名称、UID、Ready 和重启数
+一致；sysrunc、FS、broker、snapshotter 服务活跃，节点 Ready。安装器
+按现有规则轮换 `runtimeClassName: sysrunc` 的其他 Pod，它们恢复 2/2
+Ready。删除本轮具名测试 Pod 后，broker FD Store 从 82 回到基线 80，
+测试宿主二进制已删除。此结果覆盖本地导入测试镜像和 218 节点，未验证
+已发布镜像或不同资源分配模式的所有组合。

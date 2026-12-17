@@ -17,6 +17,8 @@ L0/L1 设置、安装及 handler 检查见[目标与运行时身份](references/
 
 宿主默认 runc 下的 Oowy Ubuntu 22.04 和 Rocky Linux 10 使用[双镜像验收](references/oowy-default-runc.md)，覆盖未设置 `hostUsers` 和 `hostUsers:false`，且不设置 `runtimeClassName`。218 上新建的 FS、`hostUsers:false` systemd 与 `/proc` 资源测试使用[双镜像 fixture](fixtures/oowy-proc-systemd-userns-218.yaml)及对应 CPU/内存断言。复测用新 Pod 名称；旧的长期探针可能留下首次启动时的 systemd 失败单元，即使 FS 读取后来已恢复。
 
+验证 `runtimeClassName: sysrunc`、`sysrunc.io/fs=true` 的 Pod 父 cgroup 限额时，使用具名、无 PVC 的测试 Pod，分别给普通 init 和应用容器设置不同 CPU/内存上限。init 退出后，从宿主 cgroup 读取 `cpu.max`、`memory.max`，应取 init 阶段和应用阶段的较大值，而不是二者相加；应用容器自己的限额另行检查。需要时加一个仅关闭 FS 的同配置 Pod 对照 kubelet 原生结果。218 revision 76 的 500m/256Mi init、250m/128Mi 应用用例通过，详见验收文档。升级前后照常核对原 FS Pod 和 broker FD Store；删除具名测试 Pod 后计数应回基线。
+
 验证 `sysrunc-crun` 等其他宿主 OCI handler 时，两种镜像和两种 `hostUsers` 模式都要重复；区分当前 CRI sandbox handler 与 Docker 子容器运行时；每种要求的组合检查 Docker 拉取、bridge DNS、外部 HTTP 和发布端口。218 上针对 crun FS/seccomp 的 `hostUsers:false` 测试使用[一次性 Pod](fixtures/crun-fs-seccomp-userns-218.yaml)。先做服务端 dry-run，确认注入 `Localhost/sysrunc-fs.json`；再查当前 sandbox handler、实际 crun 二进制、非恒等 UID map、`Seccomp: 2`、真实 `sysruncfs` 挂载、虚拟 `/proc/sys` 读取及 HTTP 200；30 秒内 UID 和重启数须不变。测试后删除此无 PVC 的具名 Pod。
 
 218 Helm revision 72 已用新建的 `sysrunc-crun`、`hostUsers:false` Pod 复测上述 FS/seccomp 路径并通过；删除后 broker FD Store 回到 80，35 个原有 FS Pod 未变化，详见验收文档。此结果只覆盖 crun 的该一次性工作负载；youki 的直接 Kubernetes handler 和隔离 adapter CRI 结果应分别引用，不要合并成“youki adapter Kubernetes 已通过”。

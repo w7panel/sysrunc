@@ -25,7 +25,7 @@ func testPod() *corev1.Pod {
 	}
 }
 
-func TestLimitsCountsExplicitContainerLimits(t *testing.T) {
+func TestLimitsUseMaximumInitStageAndIgnoreEphemeralContainers(t *testing.T) {
 	pod := testPod()
 	pod.Spec.InitContainers = []corev1.Container{{Name: "init", Resources: corev1.ResourceRequirements{Limits: corev1.ResourceList{
 		corev1.ResourceCPU: resource.MustParse("500m"),
@@ -39,7 +39,45 @@ func TestLimitsCountsExplicitContainerLimits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cpu != 750 || memory != 192*1024*1024 {
+	if cpu != 500 || memory != 128*1024*1024 {
+		t.Fatalf("limits = %dm, %d bytes", cpu, memory)
+	}
+}
+
+func TestLimitsIncludeRestartableInitAndPodOverhead(t *testing.T) {
+	pod := testPod()
+	policy := corev1.ContainerRestartPolicyAlways
+	pod.Spec.InitContainers = []corev1.Container{
+		{Name: "sidecar", RestartPolicy: &policy, Resources: corev1.ResourceRequirements{Limits: corev1.ResourceList{
+			corev1.ResourceCPU: resource.MustParse("100m"), corev1.ResourceMemory: resource.MustParse("64Mi"),
+		}}},
+		{Name: "init", Resources: corev1.ResourceRequirements{Limits: corev1.ResourceList{
+			corev1.ResourceCPU: resource.MustParse("500m"), corev1.ResourceMemory: resource.MustParse("32Mi"),
+		}}},
+	}
+	pod.Spec.Overhead = corev1.ResourceList{
+		corev1.ResourceCPU: resource.MustParse("10m"), corev1.ResourceMemory: resource.MustParse("16Mi"),
+	}
+	cpu, memory, err := Limits(pod)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The init stage needs 600m, while the app plus sidecar needs 350m and 192Mi.
+	if cpu != 610 || memory != 208*1024*1024 {
+		t.Fatalf("limits = %dm, %d bytes", cpu, memory)
+	}
+}
+
+func TestLimitsPodLevelResourcesOverrideContainerAggregation(t *testing.T) {
+	pod := testPod()
+	pod.Spec.Resources = &corev1.ResourceRequirements{Limits: corev1.ResourceList{
+		corev1.ResourceCPU: resource.MustParse("1"), corev1.ResourceMemory: resource.MustParse("512Mi"),
+	}}
+	cpu, memory, err := Limits(pod)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cpu != 1000 || memory != 512*1024*1024 {
 		t.Fatalf("limits = %dm, %d bytes", cpu, memory)
 	}
 }

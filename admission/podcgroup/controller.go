@@ -105,34 +105,83 @@ func Run(ctx context.Context, client v1.CoreV1Interface, node, root string) erro
 	}
 }
 
-// Limits sums only explicitly positive container limits. An omitted limit
-// contributes zero; when the sum is zero the corresponding pod cap is max.
+// Limits follows Kubernetes' effective Pod limit: application containers run
+// together, while regular init containers run one at a time. Restartable init
+// containers also run alongside later stages. Ephemeral containers are excluded.
 func Limits(pod *corev1.Pod) (cpuMilli, memoryBytes int64, err error) {
-	add := func(name string, resources corev1.ResourceRequirements) error {
+	read := func(name string, resources corev1.ResourceRequirements) (int64, int64, error) {
 		cpu := resources.Limits.Cpu().MilliValue()
 		memory := resources.Limits.Memory().Value()
 		if cpu < 0 || memory < 0 {
-			return fmt.Errorf("negative limit in container %s", name)
+			return 0, 0, fmt.Errorf("negative limit in container %s", name)
 		}
-		if cpu > math.MaxInt64-cpuMilli || memory > math.MaxInt64-memoryBytes {
-			return fmt.Errorf("limit sum overflows in container %s", name)
+		return cpu, memory, nil
+	}
+	add := func(cpu, memory, addCPU, addMemory int64) (int64, int64, error) {
+		if addCPU > math.MaxInt64-cpu || addMemory > math.MaxInt64-memory {
+			return 0, 0, errors.New("pod limit sum overflows")
 		}
-		cpuMilli += cpu
-		memoryBytes += memory
-		return nil
+		return cpu + addCPU, memory + addMemory, nil
 	}
 	for _, container := range pod.Spec.Containers {
-		if err := add(container.Name, container.Resources); err != nil {
+		cpu, memory, err := read(container.Name, container.Resources)
+		if err != nil {
+			return 0, 0, err
+		}
+		cpuMilli, memoryBytes, err = add(cpuMilli, memoryBytes, cpu, memory)
+		if err != nil {
 			return 0, 0, err
 		}
 	}
+	var sidecarCPU, sidecarMemory, initCPU, initMemory int64
 	for _, container := range pod.Spec.InitContainers {
-		if err := add(container.Name, container.Resources); err != nil {
+		cpu, memory, err := read(container.Name, container.Resources)
+		if err != nil {
+			return 0, 0, err
+		}
+		if container.RestartPolicy != nil && *container.RestartPolicy == corev1.ContainerRestartPolicyAlways {
+			sidecarCPU, sidecarMemory, err = add(sidecarCPU, sidecarMemory, cpu, memory)
+			cpu, memory = sidecarCPU, sidecarMemory
+		} else {
+			cpu, memory, err = add(sidecarCPU, sidecarMemory, cpu, memory)
+		}
+		if err != nil {
+			return 0, 0, err
+		}
+		initCPU = max(initCPU, cpu)
+		initMemory = max(initMemory, memory)
+	}
+	cpuMilli, memoryBytes, err = add(cpuMilli, memoryBytes, sidecarCPU, sidecarMemory)
+	if err != nil {
+		return 0, 0, err
+	}
+	cpuMilli = max(cpuMilli, initCPU)
+	memoryBytes = max(memoryBytes, initMemory)
+	if pod.Spec.Resources != nil {
+		if cpu, ok := pod.Spec.Resources.Limits[corev1.ResourceCPU]; ok {
+			cpuMilli = cpu.MilliValue()
+		}
+		if memory, ok := pod.Spec.Resources.Limits[corev1.ResourceMemory]; ok {
+			memoryBytes = memory.Value()
+		}
+		if cpuMilli < 0 || memoryBytes < 0 {
+			return 0, 0, errors.New("negative pod limit")
+		}
+	}
+	overheadCPU := pod.Spec.Overhead.Cpu().MilliValue()
+	overheadMemory := pod.Spec.Overhead.Memory().Value()
+	if overheadCPU < 0 || overheadMemory < 0 {
+		return 0, 0, errors.New("negative pod overhead")
+	}
+	if cpuMilli > 0 {
+		cpuMilli, _, err = add(cpuMilli, 0, overheadCPU, 0)
+		if err != nil {
 			return 0, 0, err
 		}
 	}
-	for _, container := range pod.Spec.EphemeralContainers {
-		if err := add(container.Name, container.Resources); err != nil {
+	if memoryBytes > 0 {
+		_, memoryBytes, err = add(0, memoryBytes, 0, overheadMemory)
+		if err != nil {
 			return 0, 0, err
 		}
 	}
