@@ -566,6 +566,18 @@ func testOCIRealSpecialRuntime(t *testing.T, binDir, probe, runtimeEnv string, f
 	if err != nil || string(data) != "persistent-data\n" {
 		t.Fatalf("persistent special data: %q: %v", data, err)
 	}
+	if out, err := command("kill", id, "KILL").CombinedOutput(); err != nil {
+		t.Fatalf("stop first container: %v: %s", err, out)
+	}
+	var lastState []byte
+	waitUntil(t, 5*time.Second, func() bool {
+		lastState, err = command("state", id).Output()
+		if err != nil {
+			return false
+		}
+		var stopped specs.State
+		return json.Unmarshal(lastState, &stopped) == nil && stopped.Status == specs.StateStopped
+	}, func() string { return fmt.Sprintf("first container did not stop: state=%s err=%v", lastState, err) })
 	if out, err := command("delete", "--force", id).CombinedOutput(); err != nil {
 		t.Fatalf("delete first container: %v: %s", err, out)
 	}

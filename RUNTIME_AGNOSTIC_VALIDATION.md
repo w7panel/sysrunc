@@ -4531,3 +4531,22 @@ sysrunc、FS、broker、snapshotter 服务活跃，broker PID 保持
 本机及 218 宿主的具名测试目录已清理。本节证明本地安装二进制与隔离
 containerd 的 shim/CRI 路径；不等同于发布制品或 youki
 `hostUsers:false` Kubernetes Pod 的验收。
+
+### 218 rootfs 容器停止后强制删除回归（2026-12-17）
+
+审查发现，原 rootfs 持久化探针写出结果后仍 `sleep(60)`，此前的
+`delete --force` 仅覆盖运行中容器。现将集成测试的第一个容器先用 OCI
+`kill KILL` 停止，等待 `state.status=stopped`，再执行 `delete --force`；
+第二个复建容器仍在运行时强制删除，因此两种生命周期均受覆盖。
+首次尝试 `kill TERM` 后，youki 在 5 秒内仍报告 `running`，测试未进入
+删除步骤；改为 `KILL` 后确认 `stopped` 并完成测试。
+
+在 218 私有 mount/PID namespace 中，用 Helm revision 72 已安装的 FS、
+wrapper、prep、hook 及官方 youki 0.8.0 musl、镜像内 runc、crun 1.30.1，
+重跑 rootfs-only 和 FS+rootfs。三种运行时共六个用例全部通过，均包含
+停止后删除、同一 PVC 复建和运行中删除。宿主 35 个原有 FS Pod 的 UID、
+Ready、重启数与测试前逐项一致；sysrunc、FS、broker、snapshotter 活跃，
+broker PID `1729785`、FD Store 80，节点 Ready。未新增
+`special-proof-*` cgroup，本轮具名测试目录已清理。这验证了已安装的
+本地镜像在两种删除时机下的行为，尚未覆盖已发布镜像或 youki 的
+`hostUsers:false` Kubernetes Pod。
