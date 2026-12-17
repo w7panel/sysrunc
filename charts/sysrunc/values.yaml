@@ -34,6 +34,10 @@ admission:
   enabled: false
   replicas: 1
   containerdConfigPath: /var/lib/rancher/k3s/agent/etc/containerd
+  # 仅填写 CRI handler 确实使用 Sysrunc OCI adapter 的 RuntimeClass。
+  additionalRuntimeClasses: []
+  # 仅填写已验证 init 和 exec 进程均受 seccomp 限制的额外 RuntimeClass。
+  additionalSeccompRuntimeClasses: []
   podLabels: {}
   podAnnotations: {}
 

@@ -4571,3 +4571,53 @@ Pod UID `334cf501-3b7a-45be-a2c5-cf61e8df82f4`，有非恒等 UID map、
 broker 的 systemd FD Store 从 82 回到 80；35 个原有 FS Pod 的 UID、
 Ready 和重启数与基线完全一致，FS、broker、snapshotter 活跃，节点
 Ready。本结果只证明已安装的本地 revision 72 的 crun Kubernetes 路径。
+
+### 218 youki adapter Kubernetes 与 seccomp exec 边界（2026-12-17）
+
+为验证隔离 CRI 之外的真实 Kubernetes 路径，在 `server1` 临时安装官方
+youki 0.8.0 musl（SHA-256
+`e101875d5181e7ea439ec2d416e7b5d5c909c146bef4788f2e0dc7203ed562f9`）
+和当前 wrapper（SHA-256
+`a2c192f36ed8f2e0d7c928c3760fbbf13f15471021fc28ce5bffd1231865dde8`），
+配置只用于测试的 `sysrunc-youki-test-218` CRI handler：
+`BinaryName=/usr/bin/sysrunc-oci-runtime-youki-218`，上游选择文件指向
+youki，snapshotter 为 `sysrunc`，并传递 FS/rootfs 注解。重启 K3s 后
+`crictl info` 确认 handler 已加载，节点 Ready。原 admission 只允许
+`sysrunc`、`sysrunc-crun`，带 FS 注解的 Pod 在服务端 dry-run 被拒绝：
+`Sysrunc annotations require the sysrunc or default runtime`。
+
+admission 现支持通过 `admission.additionalRuntimeClasses` 显式允许
+使用 OCI adapter 的额外 RuntimeClass，默认列表为空。Helm revision 73
+加载 `sysrunc-youki-test-218` 后，相同 Pod 的 dry-run 通过并注入
+`Localhost/sysrunc-fs.json`。实际 Pod UID
+`3f4012d0-d0aa-4846-aa16-47e712061ed6` Ready、零重启，当前 sandbox
+handler、`binary_name`、snapshotter 与临时配置一致；容器有 14 个
+`sysruncfs` 挂载，虚拟 `/proc/cpuinfo` 可读，nginx HTTP 返回 200。
+但 seccomp 只覆盖应用 PID 1（`Seccomp: 2`）：同一 Pod 的 `kubectl exec`
+进程是 `Seccomp: 0`、`Seccomp_filters: 0`。对照已有 runc、crun FS Pod，
+两者的 PID 1 和 `kubectl exec` 进程均为 `Seccomp: 2`。因此不能把
+youki 0.8.0 的 seccomp 注入报告为完整通过。
+
+为防止额外运行时静默接受不完整的注入，admission 增加独立的
+`admission.additionalSeccompRuntimeClasses` 允许名单，只有验证 init 和
+exec 都受 seccomp 约束的额外 RuntimeClass 才可启用
+`sysrunc.io/seccomp-profile=true`；内置 `sysrunc`、`sysrunc-crun` 保持
+原有行为。Helm revision 74 上，youki 的 seccomp Pod 服务端 dry-run
+明确拒绝并返回 `requires a RuntimeClass with verified seccomp support`。
+FS-only Pod `sysrunc-youki-fs-only-218` 仍可运行：UID
+`39c800c0-5e50-4327-9930-36074d9b055b`，14 个 `sysruncfs` 挂载、
+HTTP 200，超过 30 秒 Ready、零重启。即使不请求额外 seccomp profile，
+其 PID 1 仍有 FS 使用的 seccomp 过滤器，而 `kubectl exec` 进程仍为
+`Seccomp: 0`；此 FS-only 成功不表示 exec 路径获得了 seccomp 保护。
+另一个设置 `hostUsers:false` 的具名 Pod 在 sandbox 创建前被 kubelet
+拒绝：`RuntimeClass handler "sysrunc-youki-test-218" does not support user namespaces`，
+与 `youki features` 中 `idmap.enabled=false` 一致。
+
+测试后删除三个具名 Pod，broker FD Store 从 82 回到 80。Helm revision 75
+清空额外 RuntimeClass 允许名单；临时 RuntimeClass、drop-in、youki 与
+wrapper 副本已删除，K3s 再次重启后当前 CRI 配置不再含临时 handler。
+原有 35 个 FS Pod 的 UID、Ready 和重启数与测试前完全一致；FS、broker、
+snapshotter 与 K3s 活跃，节点 Ready。安装器按既有规则重建的三个
+`runtimeClassName: sysrunc` Pod 均为 2/2 Ready、零重启。本节只验证
+本地导入镜像和临时测试 handler，未验证发布制品；youki 0.8.0 的
+`hostUsers:false` 及 exec seccomp 缺口仍在。

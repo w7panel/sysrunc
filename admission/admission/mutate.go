@@ -28,10 +28,12 @@ const (
 )
 
 type Config struct {
-	SandboxImage       string
-	PVCs               coreclient.PersistentVolumeClaimsGetter
-	DefaultRuncAdapter bool
-	DefaultRuncRootfs  bool
+	SandboxImage                    string
+	PVCs                            coreclient.PersistentVolumeClaimsGetter
+	DefaultRuncAdapter              bool
+	DefaultRuncRootfs               bool
+	AdditionalRuntimeClasses        []string
+	AdditionalSeccompRuntimeClasses []string
 }
 
 type Mutator struct {
@@ -39,6 +41,8 @@ type Mutator struct {
 	pvcs               coreclient.PersistentVolumeClaimsGetter
 	defaultRuncAdapter bool
 	defaultRuncRootfs  bool
+	managedRuntimes    map[string]struct{}
+	seccompRuntimes    map[string]struct{}
 }
 
 type RootfsRwLayerEntry struct {
@@ -50,7 +54,27 @@ type RootfsRwLayerEntry struct {
 }
 
 func NewMutator(config Config) *Mutator {
-	return &Mutator{sandboxImage: config.SandboxImage, pvcs: config.PVCs, defaultRuncAdapter: config.DefaultRuncAdapter, defaultRuncRootfs: config.DefaultRuncRootfs}
+	managedRuntimes := map[string]struct{}{
+		RuntimeClassSysrunc:     {},
+		RuntimeClassSysruncCrun: {},
+	}
+	seccompRuntimes := map[string]struct{}{
+		RuntimeClassSysrunc:     {},
+		RuntimeClassSysruncCrun: {},
+	}
+	for _, name := range config.AdditionalRuntimeClasses {
+		if name = strings.TrimSpace(name); name != "" {
+			managedRuntimes[name] = struct{}{}
+		}
+	}
+	for _, name := range config.AdditionalSeccompRuntimeClasses {
+		if name = strings.TrimSpace(name); name != "" {
+			if _, managed := managedRuntimes[name]; managed {
+				seccompRuntimes[name] = struct{}{}
+			}
+		}
+	}
+	return &Mutator{sandboxImage: config.SandboxImage, pvcs: config.PVCs, defaultRuncAdapter: config.DefaultRuncAdapter, defaultRuncRootfs: config.DefaultRuncRootfs, managedRuntimes: managedRuntimes, seccompRuntimes: seccompRuntimes}
 }
 
 func (m *Mutator) Mutate(ctx context.Context, pod *corev1.Pod) (*corev1.Pod, error) {
@@ -72,17 +96,17 @@ func (m *Mutator) mutatePod(ctx context.Context, pod *corev1.Pod) ([]RootfsRwLay
 		return nil, false, fmt.Errorf("%s requires an enabled %s", AnnotationRootfsSpecialMounts, AnnotationRootfsRwLayer)
 	}
 	if rootfs != "" && rootfs != "false" {
-		if spec.RuntimeClassName != nil && !isManagedRuntime(*spec.RuntimeClassName) {
+		if spec.RuntimeClassName != nil && !m.isManagedRuntime(*spec.RuntimeClassName) {
 			return nil, false, fmt.Errorf("rootfs rw-layer annotation requires the sysrunc or default runtime")
 		}
 		if spec.RuntimeClassName == nil && !m.defaultRuncRootfs {
 			return nil, false, fmt.Errorf("rootfs rw-layer annotation requires the default runc snapshotter")
 		}
 	}
-	if spec.RuntimeClassName != nil && !isManagedRuntime(*spec.RuntimeClassName) && hasManagedAnnotations(pod.Annotations) {
+	if spec.RuntimeClassName != nil && !m.isManagedRuntime(*spec.RuntimeClassName) && hasManagedAnnotations(pod.Annotations) {
 		return nil, false, fmt.Errorf("Sysrunc annotations require the sysrunc or default runtime")
 	}
-	if !isManagedPod(pod) {
+	if !m.isManagedPod(pod) {
 		return nil, false, nil
 	}
 	if spec.RuntimeClassName == nil && !m.defaultRuncAdapter {
@@ -111,6 +135,9 @@ func (m *Mutator) mutatePod(ctx context.Context, pod *corev1.Pod) ([]RootfsRwLay
 		if raw == "true" {
 			if !fs {
 				return nil, false, fmt.Errorf("%s requires %s=true", AnnotationSeccompProfile, AnnotationFS)
+			}
+			if spec.RuntimeClassName != nil && !m.isSeccompRuntime(*spec.RuntimeClassName) {
+				return nil, false, fmt.Errorf("%s requires a RuntimeClass with verified seccomp support", AnnotationSeccompProfile)
 			}
 			useSeccompProfile = true
 		}
@@ -146,13 +173,19 @@ func (m *Mutator) mutatePod(ctx context.Context, pod *corev1.Pod) ([]RootfsRwLay
 	return entries, true, nil
 }
 
-func isManagedRuntime(name string) bool {
-	return name == RuntimeClassSysrunc || name == RuntimeClassSysruncCrun
+func (m *Mutator) isManagedRuntime(name string) bool {
+	_, ok := m.managedRuntimes[name]
+	return ok
 }
 
-func isManagedPod(pod *corev1.Pod) bool {
+func (m *Mutator) isSeccompRuntime(name string) bool {
+	_, ok := m.seccompRuntimes[name]
+	return ok
+}
+
+func (m *Mutator) isManagedPod(pod *corev1.Pod) bool {
 	if pod.Spec.RuntimeClassName != nil {
-		return isManagedRuntime(*pod.Spec.RuntimeClassName)
+		return m.isManagedRuntime(*pod.Spec.RuntimeClassName)
 	}
 	return hasManagedAnnotations(pod.Annotations)
 }

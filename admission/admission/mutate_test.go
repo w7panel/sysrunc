@@ -52,6 +52,43 @@ func TestMutator_injectsSidecarForCrunAdapterRuntime(t *testing.T) {
 	require.Equal(t, admission.SidecarContainerName, mutated.Spec.Containers[0].Name)
 }
 
+func TestMutator_allowsConfiguredAdapterRuntime(t *testing.T) {
+	runtimeClass := "sysrunc-youki-test-218"
+	mutator := admission.NewMutator(admission.Config{
+		SandboxImage:                    testSandboxImage,
+		AdditionalRuntimeClasses:        []string{runtimeClass},
+		AdditionalSeccompRuntimeClasses: []string{runtimeClass},
+	})
+	pod := validRootfsPod()
+	pod.Spec.RuntimeClassName = &runtimeClass
+	pod.Annotations[admission.AnnotationFS] = "true"
+	pod.Annotations[admission.AnnotationSeccompProfile] = "true"
+
+	mutated, err := mutator.Mutate(context.Background(), pod)
+
+	require.NoError(t, err)
+	require.Equal(t, runtimeClass, *mutated.Spec.RuntimeClassName)
+	require.Equal(t, admission.SidecarContainerName, mutated.Spec.Containers[0].Name)
+	require.Equal(t, corev1.SeccompProfileTypeLocalhost, mutated.Spec.Containers[1].SecurityContext.SeccompProfile.Type)
+	require.Equal(t, admission.FSProfileName, *mutated.Spec.Containers[1].SecurityContext.SeccompProfile.LocalhostProfile)
+
+	withoutSeccomp := admission.NewMutator(admission.Config{
+		SandboxImage:             testSandboxImage,
+		AdditionalRuntimeClasses: []string{runtimeClass},
+	})
+	_, err = withoutSeccomp.Mutate(context.Background(), pod)
+	require.ErrorContains(t, err, "requires a RuntimeClass with verified seccomp support")
+	delete(pod.Annotations, admission.AnnotationSeccompProfile)
+	mutated, err = withoutSeccomp.Mutate(context.Background(), pod)
+	require.NoError(t, err)
+	require.Equal(t, admission.SidecarContainerName, mutated.Spec.Containers[0].Name)
+
+	otherRuntime := "unmanaged"
+	pod.Spec.RuntimeClassName = &otherRuntime
+	_, err = mutator.Mutate(context.Background(), pod)
+	require.ErrorContains(t, err, "requires the sysrunc or default runtime")
+}
+
 func TestMutator_keepsSpecialMountConfigScopedToAnnotationEntry(t *testing.T) {
 	mutator := newTestMutator()
 	pod := validRootfsPod()
