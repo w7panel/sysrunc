@@ -3784,3 +3784,18 @@ This is an installed 218 test of the rootfs-backed standalone K3s workload
 and 20Gi `disk-default` storage. It does not exercise a first-time host
 systemd FD Store to broker migration; the shared 218 host already uses the
 broker.
+
+### First-time installer migration isolation check (2026-12-17)
+
+The current 218 node still runs broker-backed FS, so it cannot provide the
+old FD Store starting state for a first-time migration. The Helm host
+installer DaemonSet sets `hostPID: true` and mounts the node's `/` at
+`/host`; creating another Pod on the same node would still install into the
+shared host. A full migration check therefore needs a separate disposable
+node or nested host with its own PID 1, systemd, and K3s before running the
+real image installer. Reverting the live shared broker would put existing
+listeners and FS Pods at risk and would not be an isolated acceptance test.
+The 31 current host installer Bats cases passed on December 17. On 218,
+`sysrunc-fs` and `sysrunc-fd-broker` were active, and a three-frame PID 1
+`top` sample read 0%, 12.9%, and 17.5% after mount cleanup. Those checks do
+not close the first-time full installer migration gap.

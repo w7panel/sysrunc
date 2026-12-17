@@ -142,6 +142,14 @@ DaemonSet probe and all host components on the target node.
    the unit must retain its systemd listener, then complete after the broker
    starts and the same unit restarts. Also repeat without the broker variable
    to protect the existing systemd-only path.
+   A complete first-time Helm installer migration needs a disposable node
+   that actually starts with the old systemd FD Store and live FS mounts.
+   The host installer DaemonSet uses `hostPID: true` and mounts the node's
+   `/` at `/host`; another ordinary Pod on the current 218 node is not an
+   isolated host for this test. Do not revert that shared node's live broker
+   merely to manufacture the starting state. Use a separate nested node or
+   disposable VM, then require the real image entrypoint, pending listener,
+   live Pod virtual read, and final broker and systemd FD counts to pass.
    To exercise the installer `stop_sysrunc` → unit/binary copy →
    `start_sysrunc` sequence with a real pending listener, use an isolated
    systemd manager that supports `FileDescriptorStorePreserve=yes` (the
