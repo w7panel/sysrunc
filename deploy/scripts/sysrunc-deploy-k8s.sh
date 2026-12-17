@@ -384,6 +384,18 @@ function config_sysrunc() {
 	fi
 }
 
+function config_sysrunc_needrestart() {
+	# needrestart can restart services during an unrelated apt transaction.
+	# The broker owns live seccomp listener FDs, which cannot be recreated if
+	# that process is restarted independently of its containers.
+	if [[ -d "${host_etc}/needrestart/conf.d" ]]; then
+		cat > "${host_etc}/needrestart/conf.d/sysrunc-fd-broker.conf" <<'EOF'
+# Preserve live seccomp listener FDs across unrelated package upgrades.
+$nrconf{override_rc}->{qr(^sysrunc-fd-broker\.service$)} = 0;
+EOF
+	fi
+}
+
 function copy_sysrunc_config_to_host() {
 	cp "${sysrunc_artifacts}/systemd/sysrunc.service" "${host_systemd}/sysrunc.service"
 	cp "${sysrunc_artifacts}/systemd/sysrunc-fs.service" "${host_systemd}/sysrunc-fs.service"
@@ -405,6 +417,7 @@ function copy_sysrunc_config_to_host() {
 function rm_systemd_units_from_host() {
 	systemctl stop sysrunc-fd-broker.service || true
 	systemctl disable sysrunc-fd-broker.service || true
+	rm -f "${host_etc}/needrestart/conf.d/sysrunc-fd-broker.conf"
 	rm -f "${host_systemd}/sysrunc.service"
 	rm -f "${host_systemd}/sysrunc-fs.service"
 	rm -f "${host_systemd}/sysrunc-fd-broker.service"
@@ -1427,6 +1440,8 @@ function install_precheck() {
 
 	# check if we need to install CRI-O or not
 	runtime_precheck
+	# Install this guard even when the runtime binaries and units are unchanged.
+	config_sysrunc_needrestart
 
 	if systemctl is-active --quiet sysrunc; then
 		do_sysrunc_install="false"

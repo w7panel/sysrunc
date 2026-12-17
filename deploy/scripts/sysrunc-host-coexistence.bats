@@ -302,6 +302,24 @@ EOF
   [ "$status" -eq 1 ]
 }
 
+@test "host install prevents needrestart from restarting the live FD broker" {
+  cp -a "$BATS_TEST_DIRNAME/../systemd" "$test_root/artifacts/systemd"
+  sysrunc_artifacts="$test_root/artifacts"
+  host_systemd="$test_root/systemd"
+  mkdir -p "$host_systemd" "$host_etc/needrestart/conf.d"
+  systemctl() { :; }
+
+  config_sysrunc_needrestart
+  copy_sysrunc_config_to_host
+  local override="$host_etc/needrestart/conf.d/sysrunc-fd-broker.conf"
+  [ -f "$override" ]
+  grep -Fq 'qr(^sysrunc-fd-broker\.service$)} = 0;' "$override"
+  perl -c "$override"
+
+  rm_systemd_units_from_host
+  [ ! -e "$override" ]
+}
+
 @test "unit comparison accepts configured FS options without a false update" {
   cp -a "$BATS_TEST_DIRNAME/../systemd" "$test_root/artifacts/systemd"
   sysrunc_artifacts="$test_root/artifacts"

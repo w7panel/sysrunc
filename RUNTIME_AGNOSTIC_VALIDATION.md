@@ -3869,3 +3869,25 @@ seccomp-notify listener FDs, and the FS systemd FD store was also zero. Thus
 this check does not establish preservation of seccomp interception in those
 preexisting Pods. Avoid restarting the shared broker independently while it
 holds live listener FDs; investigate this unexpected listener loss separately.
+
+Follow-up on the same day confirmed the cause: Ubuntu `needrestart` v3.11
+restarted the broker during `apt-get install time`. The old broker's listener
+FDs did not survive that process restart. A host `/proc/*/fd` scan found 58
+other seccomp-notify FDs, split between PID 1 and the separate `sysbox-fs`
+process; the Sysrunc broker and FS had none. A fresh disposable
+`hostUsers:false` crun FS Pod with injected `Localhost/sysrunc-fs.json`
+became Ready with a `sysruncfs` mount and readable virtual `/proc/cpuinfo`.
+The Sysrunc broker then held two new listener FDs. This verifies new Pod
+registration works, but does not restore the lost listeners of older Pods.
+The Pod kept the same UID, Ready state, and zero restarts for over 30 seconds;
+after deleting it, the broker's listener count returned to zero.
+
+The host installer now writes a scoped
+`/etc/needrestart/conf.d/sysrunc-fd-broker.conf` override with restart
+selection `0`, even when binaries and systemd units are unchanged. The file
+was staged on 218 without restarting services. `perl -c` accepted it and
+`needrestart -b -r l -v` reported loading the drop-in. Source validation:
+32/32 host coexistence Bats tests and `bash -n` passed. No package upgrade
+was run to trigger an automatic restart. Existing Pods with lost listeners
+still require a deliberate Pod refresh if seccomp interception is required;
+their readable FUSE mounts alone do not prove that path is intact.

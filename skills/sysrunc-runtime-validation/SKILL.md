@@ -186,6 +186,14 @@ DaemonSet probe and all host components on the target node.
    passed a fresh crun FS Pod check. That upgrade reused the already-staged
    binary and units, so first-time installer migration and published-image
    behavior still need separate validation.
+   On Ubuntu hosts with `needrestart`, an unrelated `apt` transaction can
+   automatically restart `sysrunc-fd-broker.service` and lose every retained
+   seccomp listener. Before host package operations, verify
+   `/etc/needrestart/conf.d/sysrunc-fd-broker.conf` is installed and sets
+   `override_rc` for that exact service to `0`. The installer installs this
+   guard even when its binaries and units are unchanged. A healthy FS mount
+   after an accidental broker restart does not prove seccomp listeners survived;
+   compare the broker's listener FD count before and after.
 4. Run the systemd and/or Docker assertions in the workload reference. For a rootfs layer, verify the persistent marker after recreation with the same PVC and a new Pod UID. A first app `StartError` while its sidecar is starting counts as a pass only if the app retries and the Pod becomes Ready.
 5. Record pass, fail, or not run for each requested target and workload. Save exact failure events and daemon logs before changing implementation; fix the cause and rerun the same assertion. State whether the result covers source integration, an installed node, or a published artifact.
 
