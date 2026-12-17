@@ -4550,3 +4550,24 @@ broker PID `1729785`、FD Store 80，节点 Ready。未新增
 `special-proof-*` cgroup，本轮具名测试目录已清理。这验证了已安装的
 本地镜像在两种删除时机下的行为，尚未覆盖已发布镜像或 youki 的
 `hostUsers:false` Kubernetes Pod。
+
+### 218 revision 72 新建 crun Kubernetes Pod（2026-12-17）
+
+节点当前没有 youki RuntimeClass；此前已用直接 youki handler 验证不设置
+`hostUsers` 的 Kubernetes Pod，且通过隔离 CRI 验证 youki 经 FS adapter
+启动。为复测已安装的 revision 72，在 `server1` 创建一次性
+`sysrunc-crun-fs-seccomp-r72-218` Pod，设置 `hostUsers:false`、
+`runtimeClassName: sysrunc-crun`、FS 和 seccomp 注解。服务端 dry-run
+注入 `Localhost/sysrunc-fs.json`。当前 sandbox handler 为
+`sysrunc-crun`，`binary_name=/usr/bin/sysrunc-oci-runtime-crun`，
+`snapshotter=sysrunc`；wrapper 的运行时选择文件指向
+`/usr/local/bin/crun-1.30.1`，该二进制 SHA-256 为
+`86d1e6a0e76945975d3aebfab39cbc6a26eea15f1c3fc66b6776d19e5dc346a0`。
+
+Pod UID `334cf501-3b7a-45be-a2c5-cf61e8df82f4`，有非恒等 UID map、
+`Seccomp: 2`、14 个 `sysruncfs` 挂载，可读取虚拟 `/proc/cpuinfo`、
+`/proc/sys/net/core/somaxconn`，宿主访问 nginx 返回 HTTP 200。
+超过 30 秒后仍 Ready、零重启且启动时间不变。删除此具名无 PVC Pod 后，
+broker 的 systemd FD Store 从 82 回到 80；35 个原有 FS Pod 的 UID、
+Ready 和重启数与基线完全一致，FS、broker、snapshotter 活跃，节点
+Ready。本结果只证明已安装的本地 revision 72 的 crun Kubernetes 路径。

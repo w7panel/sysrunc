@@ -19,6 +19,8 @@ L0/L1 设置、安装及 handler 检查见[目标与运行时身份](references/
 
 验证 `sysrunc-crun` 等其他宿主 OCI handler 时，两种镜像和两种 `hostUsers` 模式都要重复；区分当前 CRI sandbox handler 与 Docker 子容器运行时；每种要求的组合检查 Docker 拉取、bridge DNS、外部 HTTP 和发布端口。218 上针对 crun FS/seccomp 的 `hostUsers:false` 测试使用[一次性 Pod](fixtures/crun-fs-seccomp-userns-218.yaml)。先做服务端 dry-run，确认注入 `Localhost/sysrunc-fs.json`；再查当前 sandbox handler、实际 crun 二进制、非恒等 UID map、`Seccomp: 2`、真实 `sysruncfs` 挂载、虚拟 `/proc/sys` 读取及 HTTP 200；30 秒内 UID 和重启数须不变。测试后删除此无 PVC 的具名 Pod。
 
+218 Helm revision 72 已用新建的 `sysrunc-crun`、`hostUsers:false` Pod 复测上述 FS/seccomp 路径并通过；删除后 broker FD Store 回到 80，35 个原有 FS Pod 未变化，详见验收文档。此结果只覆盖 crun 的该一次性工作负载；youki 的直接 Kubernetes handler 和隔离 adapter CRI 结果应分别引用，不要合并成“youki adapter Kubernetes 已通过”。
+
 验证 gVisor 时分别设置直接 `runsc` handler 和 `sysrunc-runsc` adapter handler，按[gVisor 检查](references/gvisor.md)分别报告。只有 runsc sandbox 成功启动的组合才执行对应 Ubuntu/Rocky 工作负载断言。
 
 修改集群前确认 kubeconfig、集群、namespace、L1 专用 CKM、工作负载名称、选定上游运行时、镜像/二进制 digest、Chart release/revision 和 PVC。使用具名一次性工作负载，保留需审查的持久化数据。不能通过搜索结果选业务 CKM 或删除 PVC。本地导入镜像只证明源码构建，不证明已发布版本。
