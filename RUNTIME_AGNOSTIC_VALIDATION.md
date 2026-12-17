@@ -4443,3 +4443,42 @@ OCI wrapper 现在只对强制删除做受限处理：先从当前 OCI state、b
 的隔离源码集成；当前没有把新 wrapper 安装到共享节点，也没有验证
 youki 的 `hostUsers:false` Kubernetes Pod，后者仍受 ID 映射挂载缺失
 限制。
+
+### 218 已安装 wrapper 与 prep 的 youki/rootfs 验证（2026-12-17）
+
+在共享 `server1` 上，先保存 35 个已有 FS Pod 的名称、UID、Ready 状态和
+重启数。原 Helm revision 70 使用的本地镜像未包含前述 `/dev/fuse` 修复。
+首次只替换 wrapper 的本地镜像 `it-218-youki-delete-a2a6eb2` 安装为
+revision 71；installer 的完成标记和 `Done.` 日志均正常，宿主 wrapper
+SHA-256 变为 `a2c192f36ed8f2e0d7c928c3760fbbf13f15471021fc28ce5bffd1231865dde8`。
+但 prep 仍是旧哈希 `bc1dbf4a120039b4db8e4f975759455ddbbd5ae906b1ff424c1079c331b8e560`。
+在私有 mount/PID namespace 内用**已安装**的工具运行真实 `/dev/fuse`
+集成测试时，youki 的 rootfs-only 再次因重复 `/dev/fuse` 设备返回
+`EEXIST`；youki 的 FS+rootfs 和 runc 的两个 rootfs 用例通过。测试初次
+启动还因宿主只有 `/usr/bin/sysrunc`、缺少名为 `runc` 的命令而未进入用例；
+随后只在专用测试目录中为同一二进制建立 `runc` 链接。
+
+第二个本地镜像 `it-218-youki-delete-prep-a2a6eb2` 同时包含当前源码的
+wrapper 和 prep，安装为 Helm revision 72。installer Pod Ready，存在
+`/tmp/sysrunc-install-complete`，日志有 `Done.`；宿主 prep SHA-256 为
+`5183e7251c11858dbfbf87eedf14e8b3b42e15044fd99a501f74032761eb4377`，
+与本机构建一致。FS、broker、snapshotter、sysrunc 服务均活跃。
+使用官方 youki 0.8.0 musl、镜像内 runc 和 crun 1.30.1，重复执行
+rootfs-only 与 FS+rootfs 两种真实 FUSE 持久化用例，三种运行时的六个
+用例全部通过，包含强制删除后的清理。测试位于私有 mount/PID namespace，
+使用宿主已安装的 wrapper、prep、hook 和 FS；没有替换共享 FS 服务。
+
+另创建无 `runtimeClassName`、`hostUsers:false`、启用 FS/seccomp 的
+nginx Pod `sysrunc-wrapper-prep-fresh-a2a6eb2-218`。服务端 dry-run 注入
+`Localhost/sysrunc-fs.json`；当前 CRI sandbox 的 handler 为空、
+`binary_name=/usr/bin/sysrunc-oci-runtime`、`snapshotter=sysrunc`。
+Pod UID `a74f8cc7-be45-4d8c-be85-896c908cd29c`，非恒等 UID 映射、
+`Seccomp: 2`、14 个 `sysruncfs` 挂载、虚拟 `/proc/cpuinfo` 读取和
+HTTP 200 通过；超过 30 秒仍 Ready、零重启且启动时间不变。
+删除该具名 Pod 后，broker 的 systemd FD Store 从 82 回到 80。
+两次升级后，35 个原有 FS Pod 的身份、Ready 和重启数均与基线一致；
+安装器按既有规则重建的三个 `runtimeClassName: sysrunc` Pod 均为
+2/2 Ready、零重启，节点 Ready。没有新遗留的 `special-proof-*` cgroup；
+较早存在的 `special-proof-1797340900926094730` 未动。本轮宿主测试目录
+已清理。这些结果验证了本地导入镜像及已安装宿主二进制，尚未验证已发布镜像
+或 youki 的 `hostUsers:false` Kubernetes Pod；后者仍受 ID 映射挂载限制。
