@@ -194,6 +194,13 @@ DaemonSet probe and all host components on the target node.
    guard even when its binaries and units are unchanged. A healthy FS mount
    after an accidental broker restart does not prove seccomp listeners survived;
    compare the broker's listener FD count before and after.
+   If an accidental broker restart has already lost listeners, an FS restart
+   cannot recreate them for existing containers. For disposable 218 test Pods,
+   save the original manifests and PVC names, recreate one Pod at a time,
+   and require a new UID, Ready state, retained rootfs marker where applicable,
+   working virtual files, and new broker listeners. For controller-owned Pods,
+   let the controller replace them. Check the full FS-profile Pod inventory
+   after the repair; do not restart unrelated workloads by discovery.
 4. Run the systemd and/or Docker assertions in the workload reference. For a rootfs layer, verify the persistent marker after recreation with the same PVC and a new Pod UID. A first app `StartError` while its sidecar is starting counts as a pass only if the app retries and the Pod becomes Ready.
 5. Record pass, fail, or not run for each requested target and workload. Save exact failure events and daemon logs before changing implementation; fix the cause and rerun the same assertion. State whether the result covers source integration, an installed node, or a published artifact.
 

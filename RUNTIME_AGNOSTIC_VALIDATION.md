@@ -3899,3 +3899,19 @@ Their new UIDs were `96657c5f-aa2f-40c1-b537-63e075843dbd` (Ubuntu) and
 zero restarts, reported systemd `running`, and read virtual `/proc/cpuinfo`
 and `/proc/meminfo`. The broker held four listener FDs, two per Pod. No
 other existing FS workload was restarted for this repair.
+
+The remaining 33 FS-profile Pods on 218 were then refreshed to restore
+their listener registrations. Twenty-one standalone Pods without PVCs and
+eight with PVCs were recreated one at a time from their saved
+`kubectl.kubernetes.io/last-applied-configuration` manifests. Two standalone
+no-PVC Pods without that annotation were recreated from their current Pod
+specifications after saving those specs. The two Oowy Ubuntu Deployments
+replaced their Pods through their controllers, keeping their existing PVCs.
+All ten PVC-backed Pods retained their `/root` marker files. The deployment
+Pods initially had no SSH host keys, so keys were generated in the persisted
+rootfs; after replacement both reported active SSH and systemd `running`.
+The final scan found all 35 FS-profile Pods newly created after the broker
+restart, 35/35 Ready, zero container restarts, and 80 Sysrunc broker listener
+FDs after registrations settled (81 immediately after the last Pod started).
+This is a 218 test-cluster repair; no claim is made that a broker restart
+can preserve existing listeners without recreating the affected containers.
