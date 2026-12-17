@@ -3760,6 +3760,16 @@ HTTP, and PVC marker checks passed again. The dedicated PVC contributed zero
 `system/special` entries to the host PID 1 mountinfo before and after the
 outer Pod recreation.
 
+A follow-up disk check found the outer rootfs (`fuse-overlayfs`) and
+`/var/lib/rancher/k3s`, `/var/lib/kubelet`, and `/var/lib/docker` all
+reported 20G total, 3.0G used, and 17G available. The K3s directory's
+mountinfo pointed to the dedicated Longhorn device
+`/dev/longhorn/pvc-ee978439-5516-4b79-b16a-c1c1fae96755`; the inner PVC
+container also saw this 20Gi filesystem and retained its marker. The 218
+host PID 1 mount namespace reported 276G available on its 878G root
+filesystem. At this check, disk pressure was therefore in neither the new
+test PVC nor the host root filesystem.
+
 This is an installed 218 test of the rootfs-backed standalone K3s workload
 and 20Gi `disk-default` storage. It does not exercise a first-time host
 systemd FD Store to broker migration; the shared 218 host already uses the

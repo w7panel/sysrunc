@@ -24,7 +24,11 @@ so two K3s servers do not write the same data directory concurrently.
    `runtimeClassName: sysrunc`, the injected `sysrunc-rootfs` sidecar, and
    `sysrunc.io/rootfs-rw-layer`. A first app `StartError` is acceptable only
    when the normal retry reaches Ready. Check current sandbox handler and
-   snapshotter. This fixture exercises the rootfs path; it does not set
+   snapshotter. Run `df -h / /var/lib/rancher/k3s /var/lib/kubelet` inside
+   `k3s-server` and inspect `/proc/self/mountinfo`; require the K3s data
+   directories to use the dedicated 20Gi PVC. Check `df -h /` in the host
+   PID 1 mount namespace separately when diagnosing disk pressure. This
+   fixture exercises the rootfs path; it does not set
    `sysrunc.io/fs: "true"` for virtual `/proc` files.
 3. In the `k3s-server` container, use `/bin/kubectl --kubeconfig
    /etc/rancher/k3s/k3s.yaml get nodes -o wide` and `get pods -A`. Require
