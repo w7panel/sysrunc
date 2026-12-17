@@ -4965,3 +4965,47 @@ FS 模式则使服务 CPU 和总墙钟明显增加；这与虚拟 `/proc` 读取
 采样脚本原双 Pod 参数用 20 次读取和 1 秒空闲窗口在 218 复核通过；
 三 Pod 参数完成上述全量采样。三只具名 Pod 已删除；原有 FS 注解 Pod
 35/35 Ready，节点 Ready，FS 与 broker active，broker FD Store 为 80。
+
+### 218 runc/crun 同 snapshotter 三模式持续负载复测（2026-12-17）
+
+上一节直连 `crun` 使用默认 snapshotter。为排除该差异，临时增加
+`runc-direct-steady-218` 和 `crun-direct-steady-218` CRI handler，分别
+指向 `/usr/bin/sysrunc`（上游 runc 1.3.7）和
+`/usr/local/bin/crun-1.30.1`；两者与现有 `sysrunc`、`sysrunc-crun`
+adapter 均使用 `sysrunc` snapshotter。`k3s crictl info` 已核对四个
+handler 的 `BinaryName` 和 snapshotter。每种上游运行时各建直连、
+adapter 空载、adapter+FS 三只 BusyBox 1.36 Pod，六只均 Ready；脚本
+验证只有 FS Pod 的目标文件有真实 `sysruncfs` 挂载。
+
+与上一节相同，每种资源按空闲、直连、空载、FS、FS、空载、直连、空闲
+采样，各工作阶段读取 1000 次。下表是两段均值；FS 服务 CPU 是共享
+daemon 在该窗口的原始增量，包含其他 Pod 请求。
+
+| 上游运行时 | 文件 | 路径 | 墙钟 | 应用 cgroup CPU | FS 服务 cgroup CPU |
+| --- | --- | --- | ---: | ---: | ---: |
+| runc | cpuinfo | 直连 | 3.648 s | 3.164 s | 0.404 s |
+| runc | cpuinfo | adapter 空载 | 3.664 s | 3.164 s | 0.376 s |
+| runc | cpuinfo | adapter + FS | 4.623 s | 1.921 s | 6.000 s |
+| crun | cpuinfo | 直连 | 3.646 s | 3.173 s | 0.190 s |
+| crun | cpuinfo | adapter 空载 | 3.669 s | 3.182 s | 0.346 s |
+| crun | cpuinfo | adapter + FS | 4.420 s | 1.910 s | 6.231 s |
+| runc | meminfo | 直连 | 2.128 s | 1.672 s | 0.512 s |
+| runc | meminfo | adapter 空载 | 2.183 s | 1.725 s | 0.103 s |
+| runc | meminfo | adapter + FS | 4.459 s | 1.880 s | 4.136 s |
+| crun | meminfo | 直连 | 2.140 s | 1.708 s | 0.304 s |
+| crun | meminfo | adapter 空载 | 2.188 s | 1.728 s | 0.342 s |
+| crun | meminfo | adapter + FS | 4.624 s | 1.910 s | 4.326 s |
+
+同 snapshotter 下，空载 adapter 的应用 CPU 与直连接近；启用 FS 后，
+应用侧与共享 FS 服务合计 CPU、墙钟都上升。CPUinfo 为约 112 KiB 的
+大响应，meminfo 的虚拟内容约 957 字节；两者与原生内容并非完全相同。
+节点原有 35 个 FS Pod 未隔离，daemon 在非 FS 阶段也有 CPU 增量，
+不能把上表服务 CPU 全部归因于测试 Pod，也不能据此给出单 Pod 常驻内存
+增量。此轮没有官方 youki 的 Kubernetes 常驻对照；其启动对照见上文。
+逐段数据见 `skills/sysrunc-runtime-validation/data/` 中
+`k8s-steady-{runc,crun}-matched-{cpuinfo,meminfo}-218-20261217.csv`。
+
+测试前后原有 35 个 FS 注解 Pod 的名称、UID、Ready 和容器重启数
+完全一致。六只具名测试 Pod、两只临时 RuntimeClass 和 containerd
+drop-in 已删除；K3s 重启后确认临时 handler 不在 `crictl info` 中。
+节点 Ready，FS/broker active，broker FD Store 为 80。
