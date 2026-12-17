@@ -4482,3 +4482,26 @@ HTTP 200 通过；超过 30 秒仍 Ready、零重启且启动时间不变。
 较早存在的 `special-proof-1797340900926094730` 未动。本轮宿主测试目录
 已清理。这些结果验证了本地导入镜像及已安装宿主二进制，尚未验证已发布镜像
 或 youki 的 `hostUsers:false` Kubernetes Pod；后者仍受 ID 映射挂载限制。
+
+### 218 已安装三运行时完整 FUSE 回归（2026-12-17）
+
+在 Helm revision 72、节点 Ready 的状态下，先确认宿主已安装的 wrapper
+和 prep SHA-256 分别为
+`a2c192f36ed8f2e0d7c928c3760fbbf13f15471021fc28ce5bffd1231865dde8`、
+`5183e7251c11858dbfbf87eedf14e8b3b42e15044fd99a501f74032761eb4377`。
+在私有 mount/PID namespace 内运行当前 `fs/seccomp` 的
+`TestOCIRealFuseIntegration`，预编译测试二进制复用宿主已安装的 FS、
+wrapper、prep 和 hook；上游运行时使用官方 youki 0.8.0 musl、
+镜像内 runc `/usr/bin/sysrunc` 及 crun 1.30.1。测试目录提供名为
+`runc` 的本地链接，供 OCI spec 生成使用。只选择三种运行时子测试，
+不执行独立的 containerd-shim/CRI 子测试。
+
+三种运行时的 `standard`、`nested-system` 各 11 个真实 FUSE 用例，以及
+rootfs-only、FS+rootfs 两个持久化用例全部通过，共 72 个用例；整体
+测试输出 `PASS`。测试前后 35 个已有 FS Pod 的名称、UID、Ready 和重启数
+逐项一致；sysrunc、FS、broker、snapshotter 服务均活跃，broker 的
+systemd FD Store 为 80，节点 Ready。没有新增 `special-proof-*` cgroup；
+旧的 `special-proof-1797340900926094730` 未动。确认临时目录无进程和
+挂载后，已清理本机与 218 宿主的本轮测试二进制。此结果覆盖已安装的本地
+测试镜像，尚不能代表已发布镜像或 youki 的 `hostUsers:false` Kubernetes
+工作负载。
