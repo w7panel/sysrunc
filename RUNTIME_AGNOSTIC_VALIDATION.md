@@ -4419,3 +4419,27 @@ youki 的普通运行中容器 `delete --force` 则通过，说明失败与此�
 测试前基线一致；共享 FS、broker 活跃，broker FD Store 仍有 80 个
 listener，`server1` Ready。youki 的 `hostUsers:false` 仍受其官方
 0.8.0 不支持 ID 映射挂载的限制；本节的无 userns OCI 测试不改变该结论。
+
+### 218 youki 嵌套 cgroup 删除修复与三运行时回归（2026-12-17）
+
+前节发现的删除失败来自 adapter 的 prestart hook：rootfs 持久特殊挂载
+启用 nested-system 模式，hook 将 init 进程移入子 cgroup `init.scope`。
+官方 youki 0.8.0 的 `delete --force` 在删除仍含此子目录的父 cgroup 时
+返回 `could not delete`；普通运行中容器的直接 youki 删除已通过。
+OCI wrapper 现在只对强制删除做受限处理：先从当前 OCI state、bundle
+注解及 init PID 的 `/proc/<pid>/cgroup` 确认该子目录属于嵌套容器；
+上游运行时首次删除失败后，只有子 cgroup 已为空且能被 `rmdir` 删除
+才重试相同的上游删除命令。找不到准确路径或子 cgroup 仍非空时，保留
+原错误和退出码。单元测试覆盖路径校验、空目录重试及非空目录不清理。
+
+在 218 私有 mount/PID namespace 中，以当前源码的本地预编译二进制
+重复真实 `/dev/fuse` 测试。youki 0.8.0 的 22 个 standard/nested-system
+用例及 rootfs-only、FS+rootfs 两个持久化用例全部通过；更新后的重试
+实现又单独复测了两个 rootfs 用例。runc 1.3.7 和 crun 1.30.1 使用
+同一 wrapper 的完整测试也分别通过 24 个用例。`fs` 全量
+`go test ./...` 通过。测试没有留下新的 `special-proof-*` cgroup；
+宿主原有 35 个 FS Pod 身份、Ready 和重启数与基线一致，FS 与 broker
+服务活跃，broker FD Store 仍为 80，节点 Ready。以上只证明无 userns
+的隔离源码集成；当前没有把新 wrapper 安装到共享节点，也没有验证
+youki 的 `hostUsers:false` Kubernetes Pod，后者仍受 ID 映射挂载缺失
+限制。

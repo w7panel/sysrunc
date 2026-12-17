@@ -50,3 +50,62 @@ func TestBundleForRuntimeCreate(t *testing.T) {
 		t.Fatalf("default bundle = (%q, %t, %v)", bundle, prepare, err)
 	}
 }
+
+func TestNestedInitScopePath(t *testing.T) {
+	for _, tc := range []struct {
+		cgroup string
+		want   string
+	}{
+		{"0::/system.slice/test-container/init.scope\n", "/sys/fs/cgroup/system.slice/test-container/init.scope"},
+		{"0::/system.slice/test-container\n", ""},
+		{"0::/system.slice/../other/init.scope\n", ""},
+		{"0::/system.slice/test-container/init.scope\n0::/other\n", ""},
+		{"1:name=/system.slice/test-container/init.scope\n", ""},
+	} {
+		if got := nestedInitScopePath(tc.cgroup); got != tc.want {
+			t.Errorf("nestedInitScopePath(%q) = %q, want %q", tc.cgroup, got, tc.want)
+		}
+	}
+}
+
+func TestDeleteWithNestedScopeRetry(t *testing.T) {
+	runtimePath := filepath.Join(t.TempDir(), "runtime")
+	if err := os.WriteFile(runtimePath, []byte("#!/bin/sh\n[ -d \"$TEST_SCOPE\" ] && exit 42\nexit 0\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name         string
+		keepNonempty bool
+		wantCode     int
+	}{
+		{name: "empty scope removed"},
+		{name: "nonempty scope retained", keepNonempty: true, wantCode: 42},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			scope := filepath.Join(t.TempDir(), "init.scope")
+			if err := os.Mkdir(scope, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if tc.keepNonempty {
+				if err := os.WriteFile(filepath.Join(scope, "busy"), nil, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Setenv("TEST_SCOPE", scope)
+			err := deleteWithNestedScopeRetry(runtimePath, []string{"delete", "--force", "id"}, scope)
+			if tc.wantCode == 0 && err != nil {
+				t.Fatalf("delete retry: %v", err)
+			}
+			if tc.wantCode != 0 {
+				exit, ok := err.(containerExitError)
+				if !ok || exit.code != tc.wantCode {
+					t.Fatalf("delete error = %v, want exit %d", err, tc.wantCode)
+				}
+			}
+			_, statErr := os.Stat(scope)
+			if gotRetained := statErr == nil; gotRetained != tc.keepNonempty {
+				t.Fatalf("scope retained = %t, want %t", gotRetained, tc.keepNonempty)
+			}
+		})
+	}
+}

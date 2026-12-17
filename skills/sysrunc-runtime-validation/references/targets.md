@@ -47,14 +47,13 @@ establish that the outer Kubernetes sandbox used crun. If the test handler
 is configured through a node-local containerd drop-in, record it and the
 required K3s reload as test setup, not as a chart-managed installation.
 
-For a direct youki comparison on 218, run `youki features` before creating a
-`hostUsers:false` Pod. Official youki v0.8.0 GNU and musl builds report
-`linux.mountExtensions.idmap.enabled=false`; the v0.8.0 source and upstream
-main at `e3559c7` reject ID-mapped mounts. The 218 K3s/containerd handler
-therefore refuses `hostUsers:false` before sandbox creation. Test omitted
-`hostUsers` separately, and report the user namespace case as unsupported.
-Do not change the reported OCI features to bypass this gate: the runtime's
-mount validation would still reject the required mounts.
+在 218 直接对比 youki 前，先运行 `youki features`，再尝试创建
+`hostUsers:false` Pod。官方 youki v0.8.0 的 GNU 和 musl 构建均报告
+`linux.mountExtensions.idmap.enabled=false`；v0.8.0 源码及上游 main
+的 `e3559c7` 提交均拒绝 ID 映射挂载。因此，218 的 K3s/containerd handler
+会在创建 sandbox 前拒绝 `hostUsers:false`。单独测试不设置 `hostUsers`
+的情形，并将用户命名空间情形记录为不支持。不要修改报告的 OCI features
+来绕过此检查，因为运行时随后仍会拒绝所需的 ID 映射挂载。
 
 For the Oowy Ubuntu 22.04 image, a fresh crun Pod that starts `/sbin/init`
 without first generating SSH host keys can become Ready but report

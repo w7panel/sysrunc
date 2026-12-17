@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -93,7 +94,86 @@ func run(args []string) error {
 			return foregroundCreateMountStart(runtimePath, args, runAt, spec)
 		}
 	}
+	if deleteAt := commandIndex(args, "delete"); deleteAt >= 0 {
+		if scope := nestedInitScopeForDelete(runtimePath, args, deleteAt); scope != "" {
+			return deleteWithNestedScopeRetry(runtimePath, args, scope)
+		}
+	}
 	return syscall.Exec(runtimePath, append([]string{runtimePath}, args...), os.Environ())
+}
+
+func nestedInitScopeForDelete(runtimePath string, args []string, deleteAt int) string {
+	if deleteAt+1 >= len(args) || args[len(args)-1] == "" || strings.HasPrefix(args[len(args)-1], "-") {
+		return ""
+	}
+	force := false
+	for _, arg := range args[deleteAt+1 : len(args)-1] {
+		if arg == "--force" || arg == "-f" {
+			force = true
+		}
+	}
+	if !force {
+		return ""
+	}
+	id := args[len(args)-1]
+	stateArgs := append(append([]string(nil), args[:deleteAt]...), "state", id)
+	data, err := exec.Command(runtimePath, stateArgs...).Output()
+	if err != nil {
+		return ""
+	}
+	var state specs.State
+	if err := json.Unmarshal(data, &state); err != nil || state.ID != id || state.Pid <= 0 || !filepath.IsAbs(state.Bundle) {
+		return ""
+	}
+	spec, err := readBundleSpec(state.Bundle)
+	if err != nil || spec.Annotations["sysrunc.io/nested-system-container"] != "true" {
+		return ""
+	}
+	cgroup, err := os.ReadFile(fmt.Sprintf("/proc/%d/cgroup", state.Pid))
+	if err != nil {
+		return ""
+	}
+	return nestedInitScopePath(string(cgroup))
+}
+
+func nestedInitScopePath(cgroup string) string {
+	line := strings.TrimSpace(cgroup)
+	if !strings.HasPrefix(line, "0::/") || strings.Contains(line, "\n") {
+		return ""
+	}
+	rel := strings.TrimPrefix(line, "0::/")
+	if rel != filepath.Clean(rel) || !strings.HasSuffix(rel, "/init.scope") || strings.HasPrefix(rel, "../") {
+		return ""
+	}
+	return filepath.Join("/sys/fs/cgroup", rel)
+}
+
+func deleteWithNestedScopeRetry(runtimePath string, args []string, scope string) error {
+	cmd := exec.Command(runtimePath, args...)
+	cmd.Stdin, cmd.Stdout = os.Stdin, os.Stdout
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	if err == nil {
+		_, _ = stderr.WriteTo(os.Stderr)
+		return nil
+	}
+	// The prestart hook moves the init into a child cgroup. Some OCI runtimes
+	// cannot remove the parent until that now-empty child is removed first.
+	if removeErr := os.Remove(scope); removeErr == nil {
+		retry := exec.Command(runtimePath, args...)
+		retry.Stdin, retry.Stdout, retry.Stderr = os.Stdin, os.Stdout, os.Stderr
+		return runtimeCommandError(retry.Run())
+	}
+	_, _ = stderr.WriteTo(os.Stderr)
+	return runtimeCommandError(err)
+}
+
+func runtimeCommandError(err error) error {
+	if exit, ok := err.(*exec.ExitError); ok {
+		return containerExitError{exit.ExitCode()}
+	}
+	return err
 }
 
 func selectedRuntimePath(self string) (string, error) {
