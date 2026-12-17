@@ -47,6 +47,14 @@ def snapshot(paths):
     return {name: (values[2 * i], values[2 * i + 1]) for i, name in enumerate(paths)}
 
 
+def seccomp_mode(pod, status_path):
+    output = run(*KUBECTL, "exec", pod, "--", "grep", "^Seccomp:", status_path)
+    fields = output.split()
+    if len(fields) != 2 or fields[0] != "Seccomp:":
+        raise ValueError(f"{pod} 的 {status_path} Seccomp 状态异常：{output}")
+    return int(fields[1])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--kubeconfig", required=True)
@@ -94,7 +102,12 @@ def main():
         raise ValueError(f"unexpected FS cgroup: {service_cgroup}")
     paths = {"daemon": "/sys/fs/cgroup" + service_cgroup}
     paths.update({mode: pod_cgroup(pod) for mode, pod in PODS.items()})
-    print(json.dumps(paths, ensure_ascii=False), flush=True)
+    security = {
+        mode: {"exec": seccomp_mode(pod, "/proc/self/status"),
+               "pid1": seccomp_mode(pod, "/proc/1/status")}
+        for mode, pod in PODS.items()
+    }
+    print(json.dumps({"cgroups": paths, "seccomp": security}, ensure_ascii=False), flush=True)
     rows = []
     order = list(PODS)
     for sequence, mode in enumerate(("idle", *order, *reversed(order), "idle")):
@@ -108,7 +121,9 @@ def main():
         wall = time.perf_counter() - start
         after = snapshot(paths)
         row = {"sequence": sequence, "mode": mode, "resource": args.resource,
-               "reads": 0 if mode == "idle" else args.reads, "wall_s": round(wall, 6)}
+               "reads": 0 if mode == "idle" else args.reads, "wall_s": round(wall, 6),
+               "exec_seccomp": "" if mode == "idle" else security[mode]["exec"],
+               "pid1_seccomp": "" if mode == "idle" else security[mode]["pid1"]}
         for name in paths:
             row[name + "_cpu_ms"] = round((after[name][0] - before[name][0]) / 1000, 3)
             row[name + "_memory_before_kib"] = before[name][1] // 1024

@@ -5009,3 +5009,66 @@ daemon 在该窗口的原始增量，包含其他 Pod 请求。
 完全一致。六只具名测试 Pod、两只临时 RuntimeClass 和 containerd
 drop-in 已删除；K3s 重启后确认临时 handler 不在 `crictl info` 中。
 节点 Ready，FS/broker active，broker FD Store 为 80。
+
+修正持续负载脚本后，在 revision 90 以三只 crun Pod 做 20 次读取、1 秒
+空闲窗口的现场短测。脚本现在在 CSV 每一工作阶段记录读取进程与 PID 1 的
+`Seccomp` 值。该轮直连和 adapter 空载 Pod 两者均为 `0/0`，FS Pod
+为 `2/2`；因此前述 crun 直连/空载与 FS 读取的差值还包含 FS 模式
+启用的 seccomp 路径，不能全部归于 FUSE 读处理。短测 Pod 已删除，
+35 个原有 FS Pod 的身份、Ready、重启数仍一致，broker FD Store 为 80。
+
+### 218 youki 持续负载与 exec seccomp 差异（2026-12-17）
+
+补齐官方 youki 0.8.0 musl 的持续负载。复用已在隔离测试验证的二进制，
+SHA-256 为 `e101875d5181e7ea439ec2d416e7b5d5c909c146bef4788f2e0dc7203ed562f9`；
+宿主复制后哈希一致。临时直连及 adapter handler 都使用 `sysrunc`
+snapshotter；adapter 副本与宿主已安装 wrapper 哈希一致，其 `.runtime`
+文件指向该 youki 二进制。Helm revision 89 仅将测试 RuntimeClass 加入
+FS 注解允许列表，未加入 seccomp 额外允许名单。三只同镜像、同节点 Pod
+均 Ready，FS Pod 的 cpuinfo、meminfo 真实 FUSE 挂载可读；cpuinfo 为
+111929 字节、72 个处理器条目。
+
+沿用 `kubectl exec` 执行 1000 次 `cat` 的 ABCCBA 采样，得到两段均值：
+
+| 文件 | 路径 | 墙钟 | 应用 cgroup CPU | FS 服务 cgroup CPU |
+| --- | --- | ---: | ---: | ---: |
+| cpuinfo | youki 直连 | 3.609 s | 3.138 s | 0.186 s |
+| cpuinfo | youki + adapter 空载 | 3.690 s | 3.154 s | 0.594 s |
+| cpuinfo | youki + adapter + FS | 2.504 s | 1.758 s | 0.658 s |
+| meminfo | youki 直连 | 2.147 s | 1.679 s | 0.337 s |
+| meminfo | youki + adapter 空载 | 2.240 s | 1.677 s | 0.112 s |
+| meminfo | youki + adapter + FS | 2.411 s | 1.704 s | 0.761 s |
+
+这组数字不能与前面 runc/crun 的 FS 阶段直接比较安全条件。
+youki FS Pod 的 PID 1 是 `Seccomp: 2`，但 `kubectl exec` 的 shell 是
+`Seccomp: 0`；同节点 runc FS Pod 的 PID 1 和 exec 进程均为
+`Seccomp: 2`。这与上文 youki seccomp exec 边界一致。为排除时间段
+变化，随后在同一 revision 新建一只 runc FS Pod，用相同 exec 读取两段
+cpuinfo；墙钟为 4.973/4.275 秒，FS 服务 CPU 为 7.220/5.084 秒。
+youki FS 的低 CPU 不是这次 FS 服务整体变快的证据。
+
+再用两只新 FS Pod，让受 seccomp 保护的 PID 1 shell 收到 `USR1` 后
+自行运行 1000 次 `cat /proc/cpuinfo`，按 runc、youki、youki、runc
+顺序执行。两只 Pod 的 PID 1 均为 `Seccomp: 2`，cpuinfo 也是真实
+`sysruncfs` 挂载。四段墙钟和共享 FS 服务 CPU 如下；触发信号、轮询完成
+与共享节点背景负载计入测量窗口，每种仅两段，只用于验证量级。
+
+| 顺序 | 运行时 | 墙钟 | 应用 cgroup CPU | FS 服务 cgroup CPU |
+| ---: | --- | ---: | ---: | ---: |
+| 1 | runc | 5.435 s | 2.058 s | 7.586 s |
+| 2 | youki | 4.924 s | 2.087 s | 6.029 s |
+| 3 | youki | 4.539 s | 2.054 s | 6.855 s |
+| 4 | runc | 4.615 s | 1.963 s | 5.809 s |
+
+PID 1 路径下两者 FS 服务 CPU 回到相近量级，支持 exec seccomp 差异是
+上面 youki 低值的主要解释；不能据此判定两个运行时性能完全相同。
+原始数据见 `skills/sysrunc-runtime-validation/data/` 下的
+`k8s-steady-youki-matched-{cpuinfo,meminfo}-218-20261217.csv`、
+`k8s-steady-runc-fs-recheck-218-20261217.csv` 和
+`k8s-steady-pid1-fs-runc-youki-218-20261217.csv`。
+
+所有具名测试 Pod、临时 RuntimeClass、youki/adapter 副本和 containerd
+drop-in 已删除；Helm revision 90 恢复
+`admission.additionalRuntimeClasses=[]`，K3s 重启后确认测试 handler
+消失。测试前后原有 35 个 FS Pod 的 UID、Ready 和重启数完全一致；
+节点 Ready，FS/broker active，broker FD Store 为 80。
