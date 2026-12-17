@@ -4282,3 +4282,24 @@ entry. Ubuntu and Rocky systemd reported `running`. The 35-Pod inventory
 matched baseline immediately and after more than 30 seconds. The host node
 remained Ready. The transfer archive was removed from 218. This is a local
 source-image result, not a published-artifact validation.
+
+### 218 fresh default-runc registration after revision 69 (2026-12-17)
+
+The broker concurrency change was also exercised with a new no-PVC Pod on
+the outer 218 node using the default CRI handler, `hostUsers:false`, and
+both FS and seccomp-profile annotations. Server-side dry run injected
+`Localhost/sysrunc-fs.json`. The live CRI sandbox had an empty handler name
+(the default handler) and runtime options selected
+`/usr/bin/sysrunc-oci-runtime`; its `.runtime` file selected the unchanged
+upstream `/usr/bin/sysrunc`, which reported runc 1.3.7. The Pod UID was
+`f513e94a-5e23-4929-b631-0b8afb6045bd`.
+
+The Pod became Ready with zero restarts, a nonidentity UID map,
+`Seccomp: 2`, 14 `sysruncfs` mounts, a readable virtual hostname, and HTTP
+200. Its UID, readiness, and restart count remained stable for more than
+50 seconds. Broker listener and systemd FD Store counts both rose from 80
+to 82 and remained equal. After deleting the named test Pod, FS logged app
+and sandbox unregistration, and both counts returned to 80. All 35
+preexisting FS Pod names, UIDs, readiness states, and restart counts matched
+the pre-test baseline byte for byte. This fills the fresh default-runc
+registration check for local Helm revision 69; the image is not published.

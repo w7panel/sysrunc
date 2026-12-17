@@ -200,8 +200,9 @@ DaemonSet probe and all host components on the target node.
    RUNTIME_AGNOSTIC_VALIDATION.md.
    For broker write-lock changes, run the concurrent `list`/`get` unit test
    with the race detector, then verify fresh listener registration and
-   unregistration plus an installed-node broker restart. The 218 local-image
-   Helm revision 69 result is in that validation document.
+   unregistration with both default runc and crun, plus an installed-node
+   broker restart. The 218 local-image Helm revision 69 results are in that
+   validation document.
    The earlier 218 installed-node FS-crash result in
    `RUNTIME_AGNOSTIC_VALIDATION.md` used a directly staged source binary;
    a later local-image Helm upgrade preserved all 35 existing FS Pods and
