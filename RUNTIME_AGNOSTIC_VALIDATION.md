@@ -4044,3 +4044,12 @@ broker process failure.
 
 The test Pod was deleted. The host broker remained PID 508806 with 80
 seccomp listener descriptors, and all 35 FS-profile Pods remained Ready.
+
+The installer guard was then changed to create the needrestart configuration
+directory when absent. Previously, it only wrote the rule if that directory
+already existed, leaving a host unprotected if needrestart was installed
+after Sysrunc. The host coexistence test now begins without that directory,
+checks the generated rule's exact service match, and removes it through the
+uninstall path. All 32 Bats tests, shell syntax, and diff checks passed.
+This new absent-directory case was validated in the isolated installer test;
+the 218 host already had the directory and did not exercise that branch.

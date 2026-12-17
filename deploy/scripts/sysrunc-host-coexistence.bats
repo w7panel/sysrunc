@@ -306,7 +306,8 @@ EOF
   cp -a "$BATS_TEST_DIRNAME/../systemd" "$test_root/artifacts/systemd"
   sysrunc_artifacts="$test_root/artifacts"
   host_systemd="$test_root/systemd"
-  mkdir -p "$host_systemd" "$host_etc/needrestart/conf.d"
+  mkdir -p "$host_systemd"
+  [ ! -e "$host_etc/needrestart/conf.d" ]
   systemctl() { :; }
 
   config_sysrunc_needrestart

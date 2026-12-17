@@ -191,7 +191,9 @@ DaemonSet probe and all host components on the target node.
    seccomp listener. Before host package operations, verify
    `/etc/needrestart/conf.d/sysrunc-fd-broker.conf` is installed and sets
    `override_rc` for that exact service to `0`. The installer installs this
-   guard even when its binaries and units are unchanged. A healthy FS mount
+   guard even when its binaries and units are unchanged. It creates the
+   configuration directory if absent, so installing needrestart after
+   Sysrunc still loads the guard. A healthy FS mount
    after an accidental broker restart does not prove seccomp listeners survived;
    compare the broker's listener FD count before and after.
    The needrestart batch option skips the override decision and only prints

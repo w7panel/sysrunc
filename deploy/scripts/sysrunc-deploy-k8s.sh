@@ -388,12 +388,11 @@ function config_sysrunc_needrestart() {
 	# needrestart can restart services during an unrelated apt transaction.
 	# The broker owns live seccomp listener FDs, which cannot be recreated if
 	# that process is restarted independently of its containers.
-	if [[ -d "${host_etc}/needrestart/conf.d" ]]; then
-		cat > "${host_etc}/needrestart/conf.d/sysrunc-fd-broker.conf" <<'EOF'
+	mkdir -p "${host_etc}/needrestart/conf.d"
+	cat > "${host_etc}/needrestart/conf.d/sysrunc-fd-broker.conf" <<'EOF'
 # Preserve live seccomp listener FDs across unrelated package upgrades.
 $nrconf{override_rc}->{qr(^sysrunc-fd-broker\.service$)} = 0;
 EOF
-	fi
 }
 
 function copy_sysrunc_config_to_host() {
