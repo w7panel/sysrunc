@@ -315,6 +315,18 @@ EOF
   [ -f "$override" ]
   grep -Fq 'qr(^sysrunc-fd-broker\.service$)} = 0;' "$override"
   perl -c "$override"
+  perl -e '
+    our %nrconf;
+    do $ARGV[0];
+    die $@ if $@;
+    my $rules = $nrconf{override_rc};
+    die "missing needrestart override rules\n" unless ref($rules) eq "HASH";
+    for my $service ("sysrunc-fd-broker.service", "sysrunc-fs.service", "other-sysrunc-fd-broker.service") {
+      my @matches = grep { $service =~ /$_/ } keys %$rules;
+      die "unexpected match for $service\n" unless @matches == ($service eq "sysrunc-fd-broker.service" ? 1 : 0);
+      die "broker restart was not disabled\n" if @matches && $rules->{$matches[0]} != 0;
+    }
+  ' "$override"
 
   rm_systemd_units_from_host
   [ ! -e "$override" ]

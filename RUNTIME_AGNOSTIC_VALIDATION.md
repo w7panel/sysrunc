@@ -3994,6 +3994,19 @@ systemd unit changed. Both service PIDs stayed the same, the broker retained
 80 listeners, and all 35 old FS Pods kept their UIDs, Ready states, and zero
 restarts.
 
+Follow-up inspection found that needrestart 3.11 bypasses its override
+decision in batch mode before printing candidate services. Thus the earlier
+batch listing proved the drop-in was loaded, but did not test its restart
+selection. Evaluating the installed Perl configuration on 218 matched
+the broker service with value 0 and did not match the FS service. The host
+coexistence test now evaluates the generated rule against the broker and
+unrelated service names; all 32 tests pass. A private mount namespace bind
+probe did not make the running broker an outdated-service candidate, so an
+end-to-end needrestart restart-selection test remains open. The probe changed
+no host binary or service. Afterward, all 35 FS Pods remained Ready, the
+broker PID was unchanged at 508806, and it still held 80 seccomp listener
+descriptors.
+
 A fresh `hostUsers:false` `sysrunc-crun` nginx Pod received
 `Localhost/sysrunc-fs.json`, used a CRI sandbox whose UID matched Pod UID
 `7252739e-5496-4b4b-8ff0-42cbbf540c21`, and selected the

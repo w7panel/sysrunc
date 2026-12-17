@@ -194,6 +194,11 @@ DaemonSet probe and all host components on the target node.
    guard even when its binaries and units are unchanged. A healthy FS mount
    after an accidental broker restart does not prove seccomp listeners survived;
    compare the broker's listener FD count before and after.
+   The needrestart batch option skips the override decision and only prints
+   candidate services, so its output cannot prove the broker is excluded from
+   an automatic restart. Evaluate the installed Perl rule against the exact
+   broker service name and an unrelated service. A full end-to-end test also
+   needs the broker to be an outdated-service candidate in an isolated host.
    If an accidental broker restart has already lost listeners, an FS restart
    cannot recreate them for existing containers. For disposable 218 test Pods,
    save the original manifests and PVC names, recreate one Pod at a time,
