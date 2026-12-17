@@ -1,114 +1,17 @@
-# Standalone K3s Deployment on 218
+# 218 独立 K3s Deployment 验收
 
-Use `../fixtures/standalone-k3s-disk-218.yaml` to exercise K3s inside a Sysrunc
-Pod without the `w7panel-ckm` controller. The fixture keeps the K3s image,
-native snapshotter, rootfs annotation, private user namespace, and inner
-network CIDRs used by `w7panel-ckm/pkg/resources/k3s_deployment.go`, while
-removing its CR, token Secret, Service, and generated script. The independent
-ConfigMap carries the mirror endpoints from `w7panel/etc/registries.yaml`.
-The startup command copies its projected `registries.yaml` into the writable
-rootfs before starting K3s, including after Pod recreation; do not mount a
-read-only ConfigMap directly over the persistent K3s configuration file.
-The Deployment is named `default/sysrunc-standalone-k3s-disk-218` and has a
-dedicated `disk-default` 20Gi PVC of the same name. The older
-`default/sysrunc-standalone-k3s-218` Deployment and its 8Gi `local-path` PVC
-remain a separate historical test; do not mutate that bound PVC to switch
-storage classes. On 218 that `local-path` claim exposed the host filesystem
-despite its 8Gi request; the new Longhorn claim exposes a separate 20Gi
-filesystem. The new Deployment uses `Recreate`
-so two K3s servers do not write the same data directory concurrently.
+使用 `../fixtures/standalone-k3s-disk-218.yaml`，在脱离 `w7panel-ckm` 控制器的 Sysrunc Pod 中测试 K3s。该 fixture 保留 `w7panel-ckm/pkg/resources/k3s_deployment.go` 使用的 K3s 镜像、native snapshotter、rootfs 注解、私有用户命名空间和内层网络 CIDR，但不使用其 CR、token Secret、Service 和生成脚本。独立 ConfigMap 包含 `w7panel/etc/registries.yaml` 的镜像 mirror。启动命令在每次 Pod 创建时把投射的 `registries.yaml` 复制到可写 rootfs，再启动 K3s；不要将只读 ConfigMap 直接覆盖持久化 K3s 配置文件。
 
-1. Check the 218 kubeconfig, installed Sysrunc image and FS binary digest,
-   RuntimeClass handler, node label, and existing PVC. Record the current
-   Pod UID and host `/proc/1/mountinfo` count. Apply the fixture. Do not
-   delete or reuse a business CKM or its PVC.
-2. Require the Pod to become 2/2 Ready with `hostUsers:false`,
-   `runtimeClassName: sysrunc`, the injected `sysrunc-rootfs` sidecar, and
-   `sysrunc.io/rootfs-rw-layer`. A first app `StartError` is acceptable only
-   when the normal retry reaches Ready. Check current sandbox handler and
-   snapshotter. Run `df -h / /var/lib/rancher/k3s /var/lib/kubelet` inside
-   `k3s-server` and inspect `/proc/self/mountinfo`; require the K3s data
-   directories to use the dedicated 20Gi PVC. Check `df -h /` in the host
-   PID 1 mount namespace separately when diagnosing disk pressure. This
-   fixture exercises the rootfs path; it does not set
-   `sysrunc.io/fs: "true"` for virtual `/proc` files.
-3. In the `k3s-server` container, use `/bin/kubectl --kubeconfig
-   /etc/rancher/k3s/k3s.yaml get nodes -o wide` and `get pods -A`. Require
-   the inner node to be Ready. Apply
-   `../fixtures/standalone-inner-deployment-218.yaml` through the inner
-   `/bin/kubectl`, require its Deployment to become Available, and read the
-   projected service account namespace from its HTTP response. Resolve the
-   fixture's Service name with `nslookup` and fetch
-   `http://sysrunc-inner-projected-218.default.svc.cluster.local/` from an
-   inner application Pod using the inner cluster DNS; require the response
-   `default`. The outer K3s container uses the outer cluster's DNS and will
-   return NXDOMAIN for this name. This proves the projected
-   volume, K3s Service DNS, Service routing, and kubelet mount propagation.
-   Require the inner CoreDNS, local-path-provisioner, and metrics-server
-   Deployments to become Available. Check their image-pull events and the
-   generated `agent/etc/containerd/certs.d/docker.io/hosts.toml` for the
-   configured mirror; a copied YAML alone does not prove K3s used it.
-   For inner storage, apply `../fixtures/standalone-inner-pvc-218.yaml`,
-   require its `local-path` PVC to bind and its Deployment to become
-   Available, then record `/data/marker`. Keep this PVC across the outer
-   restart. Afterward, recreate only the inner test Deployment's Pod and
-   require a new UID with the same marker value.
-   On 218, if inner containerd still times out pulling Docker Hub's
-   `rancher/mirrored-pause:3.6` and `busybox:1.36`, copy those exact
-   images from the host's K3s containerd to the inner containerd with
-   `k3s ctr images export - IMAGE | kubectl exec -i ... -- /bin/ctr
-   --address /run/k3s/containerd/containerd.sock --namespace k8s.io images
-   import -`, then retry the inner Pod. Check `crictl images` in the inner
-   container. Record the pull timeout separately from runtime startup.
-4. In the outer container, inspect `/var/lib/kubelet` and
-   `/var/lib/rancher/k3s` mount propagation in `/proc/self/mountinfo`. In the
-   host PID 1 mount namespace, compare `/proc/1/mountinfo` entries under the
-   dedicated PVC's `system/special/var/lib/kubelet`,
-   `system/special/var/lib/rancher/k3s`, and `system/special/run/k3s`
-   before and after the inner Pod starts. New inner kubelet or containerd
-   mounts must not propagate onto the host PVC. `/run/k3s` is an additional
-   special path in this fixture; it must use `MS_SLAVE` too, because native
-   snapshotter rootfs binds appear beneath it. A `master:` entry without a
-   `shared:` entry in the outer container's mountinfo is the expected state.
-   Record host systemd PID 1 CPU over several two-second `top` samples, but
-   do not claim this new Pod fixes existing old mount stacks.
-5. Write a marker under `/var/lib/rancher/k3s`, recreate only this
-   Deployment's Pod, and require a new UID, the same marker, Ready inner
-   node, and no new host PVC child mounts. Keep the inner test Deployment
-   and inner PVC Deployment running during recreation; require both and the
-   three K3s system Deployments to return to Available, then read the
-   projected namespace again through the Service. Container restarts during
-   inner K3s recovery are possible; check final readiness and behavior. A disposable inner Pod with
-   `restartPolicy: Never` can become `Unknown` after the outer K3s process
-   restarts; delete that named Pod and create a fresh projected-volume Pod to
-   verify recovery. Keep the PVC for review. Record
-   any failed startup, kubelet, FS, or unmount events before another edit.
+Deployment 名为 `default/sysrunc-standalone-k3s-disk-218`，使用同名专用 `disk-default` 20Gi PVC。旧的 `default/sysrunc-standalone-k3s-218` Deployment 及其 8Gi `local-path` PVC 是独立历史测试；不要修改已绑定 PVC 的 storage class。218 上旧 `local-path` claim 虽请求 8Gi，却暴露宿主文件系统；新的 Longhorn claim 暴露单独的 20Gi 文件系统。新 Deployment 使用 `Recreate`，避免两个 K3s server 同时写同一数据目录。
 
-If the `local-path` PVC stays Pending, inspect the provisioner's helper Pod
-and events first. On a busy 218 host, it can take longer than the API
-object creation; a Pending PVC is not a Sysrunc runtime result. A stuck
-deleting CKM Server Pod with mounts in the host namespace is a separate
-cleanup task. Deleting its `Ckm` CR alone does not prove those mounts were
-unmounted and may remove its PVC. Do not delete a CKM or PVC by discovery.
+1. 核对 218 kubeconfig、已安装 Sysrunc 镜像和 FS 二进制 digest、RuntimeClass handler、节点标签与已有 PVC。记录当前 Pod UID 和宿主 `/proc/1/mountinfo` 条目数，再应用 fixture。不要删除或复用业务 CKM 及其 PVC。
+2. 要求 Pod 最终 2/2 Ready，具有 `hostUsers:false`、`runtimeClassName: sysrunc`、注入的 `sysrunc-rootfs` sidecar 和 `sysrunc.io/rootfs-rw-layer`。应用容器首次 `StartError` 仅在正常重试后到达 Ready 时可接受。核对当前 sandbox handler 与 snapshotter。在 `k3s-server` 内运行 `df -h / /var/lib/rancher/k3s /var/lib/kubelet`，查看 `/proc/self/mountinfo`；K3s 数据目录必须使用专用 20Gi PVC。排查磁盘不足时，另行检查宿主 PID 1 mount namespace 中的 `df -h /`。该 fixture 测试 rootfs 路径，未设置 `sysrunc.io/fs: "true"` 来虚拟化 `/proc`。
+3. 在 `k3s-server` 中运行 `/bin/kubectl --kubeconfig /etc/rancher/k3s/k3s.yaml get nodes -o wide` 和 `get pods -A`，要求内层节点 Ready。通过内层 `/bin/kubectl` 应用 `../fixtures/standalone-inner-deployment-218.yaml`；要求 Deployment Available，并从 HTTP 响应读取投射的 ServiceAccount namespace。在内层应用 Pod 中用 `nslookup` 解析 `sysrunc-inner-projected-218.default.svc.cluster.local`，再获取其 HTTP 地址，要求响应 `default`。外层 K3s 容器使用外层集群 DNS，对该名称返回 NXDOMAIN。此步骤验证投射卷、内层 K3s Service DNS、Service 路由和 kubelet 挂载传播。要求内层 CoreDNS、local-path-provisioner 和 metrics-server Deployment Available；查看拉取事件及生成的 `agent/etc/containerd/certs.d/docker.io/hosts.toml`，确认使用 mirror，不能只凭已复制 YAML 判断。内层存储测试应用 `../fixtures/standalone-inner-pvc-218.yaml`，要求 `local-path` PVC Bound、Deployment Available，并记录 `/data/marker`。外层重启时保留此 PVC；随后只重建内层测试 Deployment 的 Pod，要求新 UID 读到相同标记。若 218 内层 containerd 拉取 Docker Hub 的 `rancher/mirrored-pause:3.6` 或 `busybox:1.36` 超时，可从宿主 K3s containerd 导出**相同镜像**，再通过外层 Pod 中的 `/bin/ctr --address /run/k3s/containerd/containerd.sock --namespace k8s.io images import -` 导入内层，重试内层 Pod。用内层 `crictl images` 核对，并把拉取超时与运行时启动问题分开记录。
+4. 在外层容器的 `/proc/self/mountinfo` 查看 `/var/lib/kubelet`、`/var/lib/rancher/k3s` 的挂载传播。在宿主 PID 1 mount namespace，比较内层 Pod 启动前后专用 PVC 下 `system/special/var/lib/kubelet`、`system/special/var/lib/rancher/k3s`、`system/special/run/k3s` 的 `/proc/1/mountinfo` 条目。内层 kubelet/containerd 新挂载不能传播到宿主 PVC。fixture 中 `/run/k3s` 也是特殊路径，必须使用 `MS_SLAVE`，因为 native snapshotter 的 rootfs bind 位于其下。外层 mountinfo 有 `master:` 而无 `shared:` 是预期状态。每隔两秒采样宿主 systemd PID 1 的 CPU，但不能声称新 Pod 修复了旧挂载堆栈。
+5. 在 `/var/lib/rancher/k3s` 写入标记，只重建此 Deployment 的 Pod；要求新 UID 读到相同标记、内层节点 Ready、宿主 PVC 无新增子挂载。重建期间保持内层测试 Deployment 和 PVC Deployment 运行；要求两者及三个 K3s 系统 Deployment 恢复 Available，并再次通过 Service 读取投射的 namespace。内层 K3s 恢复时容器可能重启，以最终 Ready 和实际行为判断。外层 K3s 进程重启后，`restartPolicy: Never` 的一次性内层 Pod 可能变为 `Unknown`；只删除该具名 Pod，新建投射卷 Pod 验证恢复。保留 PVC，下一次修改前记录启动、kubelet、FS 或卸载错误。
 
-If host PID 1 CPU is high, count its `rootfs/special` mountinfo entries and
-attribute them to named PVCs before changing anything. The 2026-12-16 218
-case had 18,331 such entries, mainly from three old test CKMs, while this
-standalone PVC contributed zero. Cleanup is limited to a CKM explicitly
-identified as disposable, paused, and without a running Server Pod; preserve
-its PVC. For a stale shared PVC bind copy, change only that copy to
-`rprivate`, then use normal recursive unmount. Unmount remaining entries
-beneath that PVC's `rootfs/special` source path deepest first, verifying the
-target prefix for each mount and stopping on errors. Do not use lazy unmount
-or extend the operation to business CKMs. Recount host mounts and sample PID
-1 CPU afterward; see `RUNTIME_AGNOSTIC_VALIDATION.md` for the measured result.
+`local-path` PVC 长时间 Pending 时，先看 provisioner helper Pod 和事件。繁忙的 218 节点可能延后绑定；Pending 不能直接判为 Sysrunc 运行时失败。宿主命名空间中仍有挂载、且卡在删除的 CKM Server Pod 属于单独清理任务。仅删除其 `Ckm` CR 不能证明挂载已卸载，还可能删除 PVC；不要按搜索结果删除 CKM/PVC。
 
-After replacing this standalone K3s Pod, an old inner test Pod may appear
-`Unknown` while its persisted containerd sandbox is `SANDBOX_NOTREADY`.
-If the host still shows a mount under this fixture's
-`system/special/run/k3s/.../sandboxes/OLD_ID/shm`, confirm `OLD_ID` belongs
-to that old inner test Pod with inner `crictl pods --id OLD_ID -o json`.
-Delete only that named, disposable inner Pod through the new K3s API and
-recheck host mountinfo. On 218 this removed the final stale `shm` mount;
-the outer kubelet could not unmount the old PVC while it remained. Keep
-the PVC and the new inner Pod intact.
+宿主 PID 1 CPU 偏高时，先统计 `rootfs/special` mountinfo 条目并归属到具名 PVC，再决定操作。2026-12-16 的 218 案例有 18,331 个此类条目，主要来自三个旧测试 CKM，此独立 PVC 贡献为零。清理范围仅限明确认定为一次性、已暂停且没有运行中 Server Pod 的 CKM，保留 PVC。对陈旧的共享 PVC bind 副本，只将该副本改为 `rprivate`，再正常递归卸载；对该 PVC `rootfs/special` 源路径下剩余挂载，先核对目标前缀，按深度从深到浅卸载，出错即停。不要 lazy unmount，也不要扩展到业务 CKM。结束后重新统计宿主挂载并采样 PID 1 CPU；实测结果见 `RUNTIME_AGNOSTIC_VALIDATION.md`。
+
+替换此外层 K3s Pod 后，旧内层测试 Pod 可能显示 `Unknown`，其持久化 containerd sandbox 为 `SANDBOX_NOTREADY`。若宿主仍有此 fixture 的 `system/special/run/k3s/.../sandboxes/OLD_ID/shm` 挂载，先通过内层 `crictl pods --id OLD_ID -o json` 确认 `OLD_ID` 属于旧内层测试 Pod，再经新 K3s API 仅删除该具名、一次性 Pod，并复查宿主 mountinfo。218 上这样清除了最后的陈旧 `shm` 挂载；该挂载存在时外层 kubelet 无法卸载旧 PVC。保留 PVC 与新的内层 Pod。

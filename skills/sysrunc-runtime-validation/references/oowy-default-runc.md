@@ -1,31 +1,21 @@
-# Oowy systemd images on the default runc handler
+# 默认 runc handler 下的 Oowy systemd 镜像验收
 
-Accept `registry.cdn.w7.cc/oowy/systemd:ubuntu-22.04` and `registry.cdn.w7.cc/oowy/systemd:rockylinux-10` separately on the **outer host cluster**. The goal is for Pods without `runtimeClassName` to run through the default CRI handler, the Sysrunc OCI adapter, and an unchanged upstream runc. Test each image twice: with `hostUsers` omitted, then with `hostUsers: false`. These four results are separate; an earlier Ready state or a pass under `runtimeClassName: sysrunc` does not satisfy this check.
+在**外层宿主集群**分别验收 `registry.cdn.w7.cc/oowy/systemd:ubuntu-22.04` 和 `registry.cdn.w7.cc/oowy/systemd:rockylinux-10`。Pod 不设置 `runtimeClassName`，须经过默认 CRI handler、Sysrunc OCI adapter 和未修改的上游 runc。每个镜像分别测试省略 `hostUsers`、设置 `hostUsers: false`，四项独立记录。旧 Pod Ready 或 `runtimeClassName: sysrunc` 的通过结果不能替代。
 
-## Prepare the node and disposable Pods
+## 准备节点和一次性 Pod
 
-On 218, use the host cluster kubeconfig and `server1`. Record the kubeconfig context, node, adapter binary hash, selected upstream runc path/hash, and loaded containerd configuration. The opt-in Helm value is `ociAdapter.defaultRuncSystemd: true`; configure `ociAdapter.upstreamRuntimePath` to the existing K3s runc. In the loaded `/var/lib/rancher/k3s/agent/etc/containerd/config.toml`, `runc.options.BinaryName` must point to `/usr/bin/sysrunc-oci-runtime`. The adjacent `/usr/bin/sysrunc-oci-runtime.runtime` file must contain the absolute upstream runc path. Keep the original business Deployments and PVCs untouched.
+218 使用宿主集群 kubeconfig 和 `server1`。记录 kubeconfig context、节点、adapter 二进制哈希、所选上游 runc 路径/哈希，以及已加载的 containerd 配置。可选 Helm 值为 `ociAdapter.defaultRuncSystemd: true`；`ociAdapter.upstreamRuntimePath` 指向现有 K3s runc。已加载的 `/var/lib/rancher/k3s/agent/etc/containerd/config.toml` 中，`runc.options.BinaryName` 应指向 `/usr/bin/sysrunc-oci-runtime`，相邻 `/usr/bin/sysrunc-oci-runtime.runtime` 文件应包含上游 runc 绝对路径。保持原业务 Deployment/PVC 不变。
 
-Create four named disposable Pods, one per matrix row. Each uses `restartPolicy: Always`, `nodeName: server1`, a single `systemd` container, `imagePullPolicy: IfNotPresent`, and `command: ["/sbin/init"]`. Do **not** set `runtimeClassName` or an FS/rootfs annotation. Set `hostUsers` exactly as shown:
+每行矩阵新建一个具名一次性 Pod，设置 `restartPolicy: Always`、`nodeName: server1`、单个 `systemd` 容器、`imagePullPolicy: IfNotPresent` 和 `command: ["/sbin/init"]`。不设置 `runtimeClassName` 或 FS/rootfs 注解；`hostUsers` 严格按表设置。全新 Ubuntu 22.04 rootfs 可能缺 SSH host key；直接启动 `/sbin/init` 会使 `ssh.service` 报 `sshd: no hostkeys available`，`is-system-running` 为 `degraded`，即使 adapter 和 systemd target 正常。先记录直接启动结果，再在同一运行时/`hostUsers` 模式下新建具名 Pod，改用 `command: ["/bin/sh", "-ec", "ssh-keygen -A; exec /sbin/init"]`；要求 `running`、失败单元为零、`ssh.service` 活跃。镜像缺 host key 不能归因为运行时故障。
 
-For a fresh Ubuntu 22.04 rootfs, the image can lack SSH host keys. Direct
-`/sbin/init` then leaves `ssh.service` failed with `sshd: no hostkeys
-available`, so `is-system-running` is `degraded` even when the OCI adapter
-and systemd targets work. Record that direct-init result, then test a fresh
-named Pod with `command: ["/bin/sh", "-ec", "ssh-keygen -A; exec /sbin/init"]`
-under the same runtime and `hostUsers` mode. Require
-`is-system-running=running`, zero failed units, and active `ssh.service` in
-this initialized Pod. Do not attribute missing image host keys to a runtime
-failure.
-
-| Pod suffix | Image | `hostUsers` |
+| Pod 后缀 | 镜像 | `hostUsers` |
 | --- | --- | --- |
-| `ubuntu-no-userns` | `registry.cdn.w7.cc/oowy/systemd:ubuntu-22.04` | omit field |
-| `rockylinux-no-userns` | `registry.cdn.w7.cc/oowy/systemd:rockylinux-10` | omit field |
+| `ubuntu-no-userns` | `registry.cdn.w7.cc/oowy/systemd:ubuntu-22.04` | 省略 |
+| `rockylinux-no-userns` | `registry.cdn.w7.cc/oowy/systemd:rockylinux-10` | 省略 |
 | `ubuntu-userns` | `registry.cdn.w7.cc/oowy/systemd:ubuntu-22.04` | `false` |
 | `rockylinux-userns` | `registry.cdn.w7.cc/oowy/systemd:rockylinux-10` | `false` |
 
-For example, the Ubuntu omitted-field Pod is:
+省略字段的 Ubuntu Pod 示例：
 
 ```yaml
 apiVersion: v1
@@ -44,9 +34,7 @@ spec:
       command: ["/sbin/init"]
 ```
 
-Change the name and image for Rocky Linux. Add `hostUsers: false` under `spec` for the other two Pods. Keep these names distinct from business resources.
-
-After the four baseline Pods pass, also check the entrypoint used by the Oowy business Deployments: replace `command: ["/sbin/init"]` in one disposable Pod per image with the Deployment's `/bin/sh`, `-ec`, cloud-init setup script ending in `exec /sbin/init`. Use `hostUsers: false`, omit `runtimeClassName`, and apply the same systemd and CRI assertions below. This catches a failure in command recognition that a direct `/sbin/init` probe would miss. Do not change the business Deployments for this check.
+Rocky Linux 需改名称和镜像；另两个 Pod 在 `spec` 下增加 `hostUsers: false`。测试名称不能与业务资源重复。四个基线 Pod 通过后，每个镜像再用一个一次性 Pod 检查 Oowy 业务 Deployment 的入口：将直接 init 改为 Deployment 的 `/bin/sh`、`-ec`、cloud-init 准备脚本，结尾执行 `/sbin/init`。使用 `hostUsers: false`，省略 `runtimeClassName`，重复下方 systemd/CRI 断言。此项覆盖直接 init 探针无法发现的命令识别问题；不修改业务 Deployment。
 
 ```yaml
 command:
@@ -63,9 +51,9 @@ command:
     exec /sbin/init
 ```
 
-## Check each result
+## 逐项检查
 
-Wait for Ready, then check the live container. Run these commands for **each** Pod:
+Pod Ready 后对**每个**存活容器运行：
 
 ```sh
 kubectl -n default get pod "$POD" -o jsonpath='{.metadata.uid}{" "}{.spec.runtimeClassName}{" "}{.spec.hostUsers}{" "}{.status.containerStatuses[0].restartCount}{" "}{.status.containerStatuses[0].state.running.startedAt}{"\n"}'
@@ -79,47 +67,27 @@ kubectl -n default exec "$POD" -- sh -ec '
 '
 ```
 
-For the omitted-field Pods, `/proc/self/uid_map` should show the host mapping `0 0 4294967295`. For `hostUsers: false`, require a nonidentity mapping. Check `kubectl describe pod` and container logs when an assertion fails. Check the Pod's Kubernetes UID against the current CRI sandbox UID using node `crictl pods --name "$POD" -o json`; require `runtimeHandler: ""` for that sandbox. A blank `runtimeClassName` alone is insufficient evidence. Verify the loaded `runc.options.BinaryName` and `.runtime` file again after Pod creation.
+省略 `hostUsers` 时，`/proc/self/uid_map` 应为宿主映射 `0 0 4294967295`；`hostUsers: false` 要求非恒等映射。断言失败时检查 `kubectl describe pod` 和容器日志。用节点 `crictl pods --name "$POD" -o json` 将 Kubernetes UID 与当前 CRI sandbox UID 对照，要求该 sandbox 的 `runtimeHandler: ""`。空 `runtimeClassName` 本身不足以证明运行时；Pod 创建后再次核对已加载的 `runc.options.BinaryName` 和 `.runtime` 文件。
 
-For an existing Pod that predates a handler configuration change, inspect its sandbox with `crictl inspectp SANDBOX_ID`: require `info.runtimeOptions.binary_name` to name the OCI adapter and `info.snapshotter` to match the intended test path. Containerd retains those options from sandbox creation. A currently loaded default handler does not retroactively change an older Pod's runtime or snapshotter; recreate only a named disposable Pod when checking the new configuration.
+若 Pod 早于 handler 配置变化，用 `crictl inspectp SANDBOX_ID` 检查其 sandbox：`info.runtimeOptions.binary_name` 必须指向 OCI adapter，`info.snapshotter` 符合测试路径。containerd 保留创建 sandbox 时的选项；当前默认 handler 配置不会追溯改变旧 Pod。检查新配置时只重建具名一次性 Pod。
 
-Record the restart count and `startedAt`, wait at least 30 seconds, and repeat Ready, restart count, `startedAt`, PID 1, cgroup, and systemd target checks. Count a Pod as passed only if it remains Ready, the start time and restart count are unchanged, and all assertions still pass. A Pod that briefly becomes Ready before systemd fails is a failure. Report the four rows individually, including any Pending, StartError, or image pull failure and its events. These Pods do not request a rootfs layer, so they do not establish rootfs persistence or FS mount behavior.
+记录重启数和 `startedAt`，等待至少 30 秒，再检查 Ready、重启数、启动时间、PID 1、cgroup 和 systemd target。只有身份和重启数不变且断言全部通过才算通过；短暂 Ready 随后 systemd 失败不算通过。四行分别报告，包括 Pending、StartError、拉取失败及事件。这些 Pod 未请求 rootfs 层，不能证明 rootfs 持久性或 FS 挂载。
 
-## CPU and memory view for the two images
+## 两种镜像的 CPU/内存视图
 
-When resource virtualization is in scope, run a separate FS-enabled Pod for
-each image and requested outer runtime. Give each Pod an explicit CPU and
-memory limit, such as `2` CPUs and `3Gi`, and record its current CRI handler,
-Pod UID, `sysruncfs` mounts, and the installed FS binary hash. Keep a matching
-unlimited Pod as a comparison. Check that `/proc/cpuinfo` processor entries,
-`/proc/stat` per-CPU rows, `/sys/devices/system/cpu/online`, and
-`/proc/meminfo` `MemTotal` agree with the effective cgroup `cpu.max` and
-`memory.max`. For an unlimited Pod, compare against the node capacity instead
-of expecting the limited Pod's values.
+资源虚拟化在验收范围内时，每个镜像和外层运行时另建启用 FS 的 Pod，明确设置 CPU/内存上限，例如 2 CPU、3Gi；记录当前 CRI handler、Pod UID、`sysruncfs` 挂载及已安装 FS 哈希。保留无上限 Pod 作对照。核对 `/proc/cpuinfo` processor 条目、`/proc/stat` 各 CPU 行、`/sys/devices/system/cpu/online` 和 `/proc/meminfo` 的 `MemTotal` 是否与有效 cgroup `cpu.max`、`memory.max` 一致；无限额 Pod 与节点容量比较。
 
-Exercise live accounting: run a short, bounded CPU load and compare the
-increase in `cpu.stat usage_usec` with the increase in `/proc/stat` busy
-ticks; allocate and remove a temporary memory file and compare
-`memory.current` with `/proc/meminfo` `MemFree`. Check `btime` against
-`/proc/uptime`, and check that `procs_running` rises during the CPU load and
-returns afterward. Remove the test load and file. Recheck the same files
-after an FS service restart only when that restart is already authorized and
-controlled for the shared node.
+运行短时间、有上限的 CPU 负载，对照 `cpu.stat usage_usec` 与 `/proc/stat` busy ticks 增量；创建并删除临时内存文件，对照 `memory.current` 与 `/proc/meminfo` `MemFree`。将 `btime` 与 `/proc/uptime` 对照，确认负载期间 `procs_running` 上升、结束后回落。删除负载和文件。仅在共享节点 FS 重启已获授权且受控时，重启后复查相同文件。
 
-Report `/proc/stat` `processes`, `nproc`, and `/proc/self/status`
-`Cpus_allowed_list` separately. `processes` is cumulative forks, so a
-current-task count is not a valid substitute. `nproc` and
-`Cpus_allowed_list` reflect scheduler affinity; a CPU time quota does not
-restrict affinity by itself. Do not claim that every CPU or process view is
-virtualized merely because `/proc/cpuinfo` and `/proc/meminfo` match limits.
+单独报告 `/proc/stat` 的 `processes`、`nproc` 和 `/proc/self/status` 的 `Cpus_allowed_list`。`processes` 是累计 fork 数，当前任务数不能替代；`nproc` 和 `Cpus_allowed_list` 反映调度器 affinity，CPU 时间配额本身不限制 affinity。`/proc/cpuinfo` 和 `/proc/meminfo` 符合限额，不代表所有 CPU/进程视图都已虚拟化。
 
-## FS and rootfs follow-up for annotated business Pods
+## 带注解业务 Pod 的 FS/rootfs 后续检查
 
-Before adding rootfs or a PVC, use a disposable nginx Pod with `sysrunc.io/fs: "true"` and `sysrunc.io/seccomp-profile: "true"`, no RuntimeClass, and `hostUsers` omitted. This isolates the TAPD seccompProfile webhook path from the rootfs sidecar and user namespace. Require the API server's server-side dry run to inject container `Localhost/sysrunc-fs.json`; an existing Pod `RuntimeDefault` seccomp profile must be rejected as a conflict. In the live Pod require an empty current CRI `runtimeHandler`, the adapter `binary_name`, `Seccomp: 2`, a real `sysruncfs` mount, a readable virtual sysctl, working HTTP, and stable Ready after 30 seconds. Check the host's generated `/var/lib/kubelet/seccomp/sysrunc-fs.json` for the fixed `/run/sysrunc/sysfs-seccomp.sock` listener and all seven notify syscalls. The same checks with `hostUsers: false` cover the user namespace case. Remove the disposable Pod when complete; it needs no PVC.
+添加 rootfs/PVC 前，先建无 RuntimeClass、无 PVC、省略 `hostUsers` 的一次性 nginx Pod，设置 `sysrunc.io/fs: "true"` 和 `sysrunc.io/seccomp-profile: "true"`，以便单独检查 TAPD seccompProfile webhook 路径。API server 服务端 dry-run 必须向容器注入 `Localhost/sysrunc-fs.json`；现有 `RuntimeDefault` seccomp profile 必须作为冲突拒绝。真实 Pod 要求当前 CRI `runtimeHandler` 为空、adapter `binary_name` 正确、`Seccomp: 2`、真实 `sysruncfs` 挂载、虚拟 sysctl 可读、HTTP 正常且 Ready 稳定 30 秒。检查宿主生成的 `/var/lib/kubelet/seccomp/sysrunc-fs.json`：listener 固定为 `/run/sysrunc/sysfs-seccomp.sock`，包含七个 notify syscall。再用 `hostUsers: false` 重复。结束后删除该无 PVC Pod。
 
-When validating the Rocky Linux template's `sysrunc.io/fs` and `sysrunc.io/rootfs-rw-layer`, enable `ociAdapter.defaultRuncRootfs: true` together with `ociAdapter.defaultRuncSystemd`, `snapshotter.enabled`, and `admission.enabled`. This routes newly created default-handler Pods through the Sysrunc snapshotter, so test this opt-in separately from the systemd baseline and monitor other new default Pods. Add a dedicated test PVC and use the same annotations with `sysrunc.io/seccomp-profile: "true"`. With the `local-path` StorageClass's `WaitForFirstConsumer` binding, select `server1` using `nodeSelector: {kubernetes.io/hostname: server1}`; a fixed `nodeName` bypasses scheduling and can leave the PVC Pending. Keep the PVC during Pod recreation.
+验证 Rocky Linux 模板的 `sysrunc.io/fs` 和 `sysrunc.io/rootfs-rw-layer` 时，启用 `ociAdapter.defaultRuncRootfs: true`、`ociAdapter.defaultRuncSystemd`、`snapshotter.enabled`、`admission.enabled`。新建的默认 handler Pod 会经 Sysrunc snapshotter；此可选路径与 systemd 基线分开测，并监控其他新默认 Pod。使用专用 PVC 和相同注解，增加 `sysrunc.io/seccomp-profile: "true"`。`local-path` StorageClass 采用 `WaitForFirstConsumer` 绑定时，用 `nodeSelector: {kubernetes.io/hostname: server1}` 选择节点；固定 `nodeName` 会绕过调度，可能使 PVC Pending。重建 Pod 时保留 PVC。
 
-Use a separate PVC and rootfs path for each image. For example, create `oowy-ubuntu-rootfs-218` and `oowy-rockylinux-rootfs-218` as `ReadWriteOnce` `local-path` claims, then apply this Pod template once per image. For Ubuntu use `IMAGE_NAME=ubuntu` and `IMAGE_TAG=ubuntu-22.04`; for Rocky Linux use `IMAGE_NAME=rockylinux` and `IMAGE_TAG=rockylinux-10`. Set `PVC_NAME` to that image's claim. The `rootfs-rw-layer` value is a JSON array encoded as a YAML string; its `volumeName` must match the Pod volume.
+每个镜像使用不同 PVC/rootfs 路径。可建 `oowy-ubuntu-rootfs-218`、`oowy-rockylinux-rootfs-218` 两个 `ReadWriteOnce` `local-path` claim，再分别套用下方模板。Ubuntu 设置 `IMAGE_NAME=ubuntu`、`IMAGE_TAG=ubuntu-22.04`；Rocky 设置 `IMAGE_NAME=rockylinux`、`IMAGE_TAG=rockylinux-10`；`PVC_NAME` 对应该镜像 claim。`rootfs-rw-layer` 是 YAML 字符串编码的 JSON 数组，其中 `volumeName` 必须与 Pod volume 一致。
 
 ```yaml
 apiVersion: v1
@@ -161,219 +129,52 @@ spec:
       command: ["/sbin/init"]
 ```
 
-For Ubuntu, replace the direct init command with the cloud-init shell command above. If checking the exact Deployment environment, also set its `IMAGE_VERSION` and `PVC_NAME` environment variables (`22.04` for Ubuntu, `10` for Rocky Linux). For Rocky Linux, run the direct init template first and then repeat with its Deployment's cloud-init shell command. Keep the app container name equal to the `name` in the rootfs annotation. Do not copy Deployment metadata such as UID, resourceVersion, or status into a test Pod.
+Ubuntu 把直接 init 命令替换为上方 cloud-init shell 命令。验证 Deployment 环境时还要设置 `IMAGE_VERSION`、`PVC_NAME`（Ubuntu `22.04`，Rocky `10`）。Rocky 先测直接 init 模板，再用其 Deployment 的 cloud-init shell 命令重复。应用容器名必须与 rootfs 注解中的 `name` 一致；不要将 Deployment 的 UID、resourceVersion、status 复制进测试 Pod。
 
-The original Ubuntu template uses `sysbox/rootfs-rw-layer`. Change that annotation key to `sysrunc.io/rootfs-rw-layer` when migrating the template to default runc. On 218, Sysbox's existing webhook rejects the old annotation when `runtimeClassName` is omitted; a server-side dry run confirmed this. Keep the original business Deployment unchanged while testing the migrated template in a disposable Pod.
+原 Ubuntu 模板使用 `sysbox/rootfs-rw-layer`；迁移到默认 runc 时改为 `sysrunc.io/rootfs-rw-layer`。218 上旧注解在省略 `runtimeClassName` 时会被现有 Sysbox webhook 拒绝，服务端 dry-run 已证实。测试迁移模板时使用一次性 Pod，保持原业务 Deployment 不变。
 
-Require the admission webhook to inject `sysrunc-rootfs` and `securityContext.seccompProfile: {type: Localhost, localhostProfile: sysrunc-fs.json}` into the app container while leaving `runtimeClassName` unset. Confirm the loaded default `runc` handler forwards `sysrunc.io/rootfs-rw-layer`, `sysrunc.io/rootfs-specialmounts`, `sysrunc.io/fs`, and `sysrunc.io/ticker` through `pod_annotations`. Verify the current CRI sandbox's empty `runtimeHandler`, a real `sysruncfs` mount in the app, seccomp mode 2, a virtual `/proc` or `/proc/sys` read, and the systemd checks above. Write a unique marker under `/root`, delete and recreate only the named test Pod with the same PVC, and require the marker in the new Pod UID. An initial `sysrunc sidecar oci spec unavailable` error is acceptable only if the app retries and the Pod reaches Ready. A Pod stuck in `StartError` fails.
+Admission webhook 必须注入 `sysrunc-rootfs` 和应用容器的 `securityContext.seccompProfile: {type: Localhost, localhostProfile: sysrunc-fs.json}`，且 `runtimeClassName` 仍为空。已加载默认 `runc` handler 的 `pod_annotations` 应转发 `sysrunc.io/rootfs-rw-layer`、`sysrunc.io/rootfs-specialmounts`、`sysrunc.io/fs`、`sysrunc.io/ticker`。核对当前 CRI sandbox 的空 `runtimeHandler`、应用内真实 `sysruncfs` 挂载、seccomp 模式 2、虚拟 `/proc` 或 `/proc/sys` 读取，以及前述 systemd 检查。在 `/root` 写唯一标记，只删除并以相同 PVC 重建具名 Pod；新 UID 中必须看到标记。初次 `sysrunc sidecar oci spec unavailable` 仅在应用重试且最终 Ready 时可接受；一直 `StartError` 算失败。
 
-On admission builds that put `sysrunc-rootfs` first, also check `.spec.containers` order, events for the new Pod UID, and initial app restart count. The sidecar should be created before the app so a first-start spec error is a regression to investigate, even if the app later recovers.
-Rootfs annotation entries must name regular app containers. An init container starts before this regular sidecar and is not a valid rootfs target; `sysrunc-rootfs` is a reserved name and must be rejected as an entry target rather than replaced silently.
+若 admission 构建把 `sysrunc-rootfs` 排在最前，还需检查 `.spec.containers` 顺序、新 UID 对应事件和应用初始重启数。sidecar 应先于应用创建；首次 spec 错误即使后续恢复，也需作为回归调查。rootfs 注解条目只能指向普通应用容器。init container 比普通 sidecar 更早启动，不是有效目标；`sysrunc-rootfs` 是保留名称，条目不得以此为目标并被静默替换。
 
-For each recreated Pod, record its old and new Kubernetes UIDs and verify that they differ. Check `grep '^Seccomp:' /proc/self/status`, `grep 'sysruncfs' /proc/self/mountinfo`, and a read of `/proc/sys/kernel/hostname` inside the app. Check the marker after recreation before writing anything else to `/root`. Require stable Ready, PID 1 systemd, cgroup2, active `basic.target` and `multi-user.target`, the expected user namespace mapping, and an empty CRI sandbox handler again after recreation. Record all retries and their events; repeated `openat2: resource temporarily unavailable` errors are a reliability finding even when a later retry succeeds.
+每次重建记录旧/新 Kubernetes UID，确认不同。在应用内检查 `grep '^Seccomp:' /proc/self/status`、`grep 'sysruncfs' /proc/self/mountinfo` 和 `/proc/sys/kernel/hostname` 读取。向 `/root` 写其他内容前先检查标记。再次要求 Ready 稳定、PID 1 为 systemd、cgroup2、`basic.target`/`multi-user.target` 活跃、用户命名空间映射符合预期、CRI sandbox handler 为空。记录所有重试与事件；反复出现 `openat2: resource temporarily unavailable` 即使最后成功，也属于可靠性问题。
 
-Also create an unannotated default-handler Pod after enabling the snapshotter. Its projected ServiceAccount volume should be readable through `/var/run/secrets/kubernetes.io/serviceaccount` before systemd or another init remounts `/run`. On the common image layout where `/var/run` is a link to `/run`, the OCI prep may set the mount destination to `/run/secrets/kubernetes.io/serviceaccount`; check the live mount and original path together. The two Oowy systemd images remount `/run` during startup, which hides this volume in both older and newer test Pods. Do not use token visibility after systemd starts as their pass criterion. If runc reports `securejoin.OpenInRoot ... openat2 ... resource temporarily unavailable`, record the image's `/var/run` link and the OCI mount destination; this failure was reproduced when resolving that link on a FUSE rootfs.
+启用 snapshotter 后还要建一个无注解的默认 handler Pod。其投射的 ServiceAccount volume 应在 systemd 等 init 重新挂载 `/run` 前，从 `/var/run/secrets/kubernetes.io/serviceaccount` 可读。常见镜像中 `/var/run` 链接到 `/run`，OCI prep 可能把挂载目的地设置为 `/run/secrets/kubernetes.io/serviceaccount`；同时检查实时挂载与原路径。两种 Oowy systemd 镜像启动时重新挂载 `/run`，新旧测试 Pod 都会隐藏该卷；不能把 systemd 启动后的 token 可见性作为通过标准。若 runc 报 `securejoin.OpenInRoot ... openat2 ... resource temporarily unavailable`，记录镜像 `/var/run` 链接和 OCI 挂载目的地；在 FUSE rootfs 上解析该链接曾复现此错误。
 
-## 218 source-build result, 2026-12-11
+## 218 源码构建历史结果（2026-12-11）
 
-## Deployment system disk acceptance
+218 的源码构建曾通过上述两种镜像与两种 `hostUsers` 模式的默认 runc 基线。该日期的结果属于单节点历史记录，不替代当前安装制品的验收；详细 Pod 身份和日志见 `RUNTIME_AGNOSTIC_VALIDATION.md`。
 
-When checking the controller path, create one named, one-replica test
-Deployment per image. Put `sysrunc.io/rootfs-disk-size: 1Gi`,
-`sysrunc.io/rootfs-disk-storage: local-path`, and a unique
-`sysrunc.io/rootfs-disk-volume` claim name on each Deployment's top-level
-annotations. Put `sysrunc.io/fs: "true"` and
-`sysrunc.io/seccomp-profile: "true"` on each Pod template. Use
-`hostUsers: false`, `nodeSelector` for `server1`, and the matching Oowy
-image and cloud-init shell entrypoint above. Leave `runtimeClassName`
-absent. A server-side dry run must keep it absent, generate a rootfs entry
-for the app, and create no PVC. The live Deployment should create and bind
-only its named PVC; the Pod webhook should inject a first-position
-`sysrunc-rootfs` sidecar and the app's localhost seccomp profile. Require
-`kubectl.kubernetes.io/default-container` to name the app, and verify
-`kubectl exec` without `-c` enters that app. The pause sidecar has no shell.
+## Deployment 系统盘验收
 
-For each image, require 2/2 Ready with zero app restarts, PID 1 systemd,
-writable cgroup2, active `basic.target` and `multi-user.target`,
-`Seccomp: 2`, a real `sysruncfs` mount, and a nonidentity UID map. Match
-the current Pod UID to its CRI sandbox and require an empty
-`runtimeHandler`, `binary_name=/usr/bin/sysrunc-oci-runtime`, and the
-Sysrunc snapshotter. Write a unique `/root` marker, observe stable Ready
-and unchanged start time for at least 30 seconds, then delete only the
-named test Pod. Require the Deployment's new Pod UID, the retained marker,
-and all runtime and workload checks again. Keep the two dedicated PVCs
-for review.
+验证控制器路径时，每个镜像建一个具名、单副本测试 Deployment。顶层 annotations 设置 `sysrunc.io/rootfs-disk-size: 1Gi`、`sysrunc.io/rootfs-disk-storage: local-path` 和唯一的 `sysrunc.io/rootfs-disk-volume` claim 名；Pod template 设置 `sysrunc.io/fs: "true"`、`sysrunc.io/seccomp-profile: "true"`。设置 `hostUsers: false`、指向 `server1` 的 `nodeSelector`、匹配的 Oowy 镜像及上方 cloud-init shell 入口；省略 `runtimeClassName`。服务端 dry-run 应保持该字段缺失，为应用生成 rootfs 条目且不创建 PVC。实际 Deployment 应仅创建并绑定其具名 PVC；Pod webhook 应注入排在第一位的 `sysrunc-rootfs` sidecar 和应用 localhost seccomp profile。`kubectl.kubernetes.io/default-container` 应为应用名；验证省略 `-c` 的 `kubectl exec` 进入应用，pause sidecar 没有 shell。
 
-When Docker is requested inside these rootfs-backed systemd Pods, install
-the daemon inside each dedicated test workload and use its own data root.
-Require `docker.service` active, a local `dockerd` PID, both client and
-server versions, and a successful child `docker run`. Docker 29's default
-overlayfs image store can start its daemon but fail the child mount on the
-outer FUSE rootfs; test `vfs` with an independent data root and report that
-configuration explicitly. A local imported shell image can distinguish
-nested runtime failure from registry access failure. If bridge/iptables are
-disabled for the test, use `--network none` and report networking as untested.
-When networking is requested, enable Docker's default bridge while retaining
-the independent `vfs` data root and legacy image store. Validate the daemon
-configuration before restarting it. In each of the four image/`hostUsers`
-combinations, require a child container with a default route through
-`docker0`, a successful DNS lookup through the cluster DNS, and an external
-TCP connection that receives an HTTP status line. For example, run a locally
-imported BusyBox image with `busybox ip route` and `busybox nslookup
-example.com`, then use a local Bash image with `/dev/tcp/archive.ubuntu.com/80`
-to send a minimal HTTP request. Record the actual status code; a 403 or 404
-still proves the request reached an HTTP server, but does not prove the URL's
-content was retrievable. Check the same destination from the outer Pod if a
-child probe fails. Test registry pulls separately from child networking, and
-recheck Docker service state and Pod readiness/restarts afterward.
+每种镜像要求 2/2 Ready、应用重启数零、PID 1 为 systemd、cgroup2 可写、`basic.target`/`multi-user.target` 活跃、`Seccomp: 2`、真实 `sysruncfs` 挂载及非恒等 UID map。当前 Pod UID 必须与 CRI sandbox 一致，`runtimeHandler` 为空、`binary_name=/usr/bin/sysrunc-oci-runtime`，且使用 Sysrunc snapshotter。在 `/root` 写唯一标记，观察至少 30 秒 Ready 与启动时间不变，再只删除具名测试 Pod；要求 Deployment 新 Pod UID、保留标记及全部运行时/工作负载检查再次通过。保留两个专用 PVC 供检查。
 
-For the 218 Oowy Docker acceptance, also pull
-`ccr.ccs.tencentyun.com/afan-public/nginx:latest` from **each workload's own
-Docker daemon**. Record the registry digest, then start a named child on the
-default bridge with `-p 18080:80`. Require `docker ps` to show it running and
-publishing `18080->80/tcp`, and require `curl` to return HTTP 200 from the
-child's port 80. Where the outer image has `curl`, request the child bridge IP
-on port 80 directly and the outer Pod's `127.0.0.1:18080`; otherwise use a
-temporary Kubernetes port-forward to the outer Pod's port 18080 and local
-`curl`. State which path was used. Repeat for both images with `hostUsers`
-omitted and `false`, then check 2/2 Ready and unchanged restart counts. Stop
-temporary port-forwards after the check.
+若要求在这些 rootfs 支持的 systemd Pod 内测试 Docker，在各专用测试工作负载内安装 daemon，使用自身数据目录。要求 `docker.service` 活跃、存在本地 `dockerd` PID、client/server 版本均可取、子容器 `docker run` 成功。Docker 29 默认 overlayfs image store 可能启动 daemon，但在外层 FUSE rootfs 上挂载子容器失败；此时用独立数据目录测试 `vfs` 并明确报告配置。本地导入 shell 镜像可区分嵌套运行时失败与 registry 访问失败。若关闭 bridge/iptables 测试，使用 `--network none`，并将网络记为未测。要求联网时，在保留独立 `vfs` 数据目录和 legacy image store 的同时启用 Docker 默认 bridge；重启前验证 daemon 配置。四种镜像/`hostUsers` 组合均要求子容器经 `docker0` 有默认路由、经集群 DNS 成功解析，以及外部 TCP 连接得到 HTTP 状态行。例如本地导入的 BusyBox 执行 `busybox ip route`、`busybox nslookup example.com`，本地 Bash 镜像通过 `/dev/tcp/archive.ubuntu.com/80` 发送最小 HTTP 请求。记录实际状态码；403/404 证明请求到达 HTTP server，但不证明目标内容可取。子容器失败时，从外层 Pod 对同一目的地做对照。registry 拉取和子容器联网分别测试，之后复查 Docker 服务、Pod Ready 与重启数。
 
-When comparing Docker child OCI runtimes, register an alternate runtime in
-the **test workload's** `/etc/docker/daemon.json`, validate the config, then
-restart only that workload's Docker service. Run the same CCR Nginx image with
-`docker run --runtime crun` under a distinct name and published port. Check
-`docker inspect` for `HostConfig.Runtime=crun`, record the crun binary path,
-version, and hash, and repeat both direct child-port and published-port
-`curl` checks. A Docker child using crun does not prove the outer Kubernetes
-Pod used crun; that requires a separate CRI handler and current sandbox
-identity check. Record older-runtime compatibility failures separately from
-network or Sysrunc FS failures.
+218 的 Oowy Docker 验收还需从**每个工作负载自己的 Docker daemon** 拉取 `ccr.ccs.tencentyun.com/afan-public/nginx:latest`。记录 registry digest，在默认 bridge 上以具名子容器运行并设置 `-p 18080:80`；要求 `docker ps` 显示运行中及 `18080->80/tcp`，`curl` 子容器 80 端口返回 HTTP 200。外层镜像有 `curl` 时，分别请求子容器 bridge IP 的 80 端口和外层 Pod 的 `127.0.0.1:18080`；否则对外层 Pod 的 18080 端口临时 `kubectl port-forward`，本地 `curl`。记录具体路径。两个镜像各在省略/设置 `hostUsers:false` 时重复，并检查 2/2 Ready、重启数不变；结束后停止临时转发。
 
-Repeat the complete Deployment and rootfs path with `hostUsers` omitted for
-both images, using two **new** Deployment names and PVCs. Do not reuse a
-claim already mounted by a `hostUsers: false` Deployment. Require the
-server-side dry run and live Pods to keep both `hostUsers` and
-`runtimeClassName` absent. Repeat the CRI, seccomp, FUSE, systemd, CPU,
-UID-map, marker, Pod-recreation, and stability checks; require the identity
-UID map `0 0 4294967295`. Keep the four Deployment modes and their PVCs
-separate in the acceptance report.
+比较 Docker 子容器 OCI 运行时时，在**测试工作负载的** `/etc/docker/daemon.json` 注册备用运行时，验证配置，再只重启该工作负载的 Docker 服务。用 `docker run --runtime crun` 运行相同 CCR nginx 镜像，使用不同名称和发布端口。`docker inspect` 必须显示 `HostConfig.Runtime=crun`；记录 crun 路径、版本、哈希，重复子容器直接端口和发布端口的 `curl`。Docker 子容器使用 crun 不证明外层 Kubernetes Pod 使用 crun；后者需要专用 CRI handler 与当前 sandbox 身份。旧运行时兼容性失败须与网络或 Sysrunc FS 失败分开记录。
 
-Measure CPU over a timed interval for both images, including after Pod
-recreation. Record the change in the app cgroup's `cpu.stat usage_usec`
-and in PID 1's `/proc/1/stat` CPU ticks over at least 20 seconds. On Ubuntu,
-also record `systemd-resolved` CPU ticks; on Rocky Linux record the busiest
-systemd service process. A Ready Pod can still be consuming one full core.
-If CPU approaches one core, inspect the process's epoll FD registrations,
-the referenced FUSE files, and `/proc/PID/mountinfo` from that process's
-mount namespace. An `epoll_wait -> fuse_file_poll` hotspot together with a
-disconnected `/proc/sys/kernel/hostname` is the 218 regression seen in TAPD
-story `1162789787001016458`. Verify the dedicated Pod's FUSE paths remain
-readable after any FS daemon restart. Do not restart the node's shared FS
-daemon solely for this check while business Pods depend on it; use an
-isolated real-FUSE abort test for the poll behavior, and report the live
-daemon-restart check as not run until a controlled rollout.
+两个镜像还要在省略 `hostUsers` 时完整重测 Deployment/rootfs 路径，使用**新的** Deployment 名和 PVC，不复用 `hostUsers:false` Deployment 已挂载的 claim。服务端 dry-run 与真实 Pod 均须保持 `hostUsers`、`runtimeClassName` 缺失。重复 CRI、seccomp、FUSE、systemd、CPU、UID map、标记、Pod 重建和稳定性检查；UID map 必须是 `0 0 4294967295`。验收报告分别列出四种 Deployment 模式及其 PVC。
 
-On 218, both Deployment paths passed with locally imported admission image
-`docker.io/library/sysrunc-runtime-agnostic:it-218-20261214g`:
+对两个镜像（包括 Pod 重建后）按时间区间测 CPU：至少 20 秒记录应用 cgroup 的 `cpu.stat usage_usec` 和 PID 1 `/proc/1/stat` CPU ticks 增量。Ubuntu 还记录 `systemd-resolved` ticks；Rocky 记录最忙的 systemd 服务进程。Pod Ready 时仍可能占满一个 CPU 核。CPU 接近一核时，检查进程 epoll FD 注册、所引用 FUSE 文件，以及该进程 mount namespace 中的 `/proc/PID/mountinfo`。`epoll_wait -> fuse_file_poll` 热点与断开的 `/proc/sys/kernel/hostname` 同时出现，是 TAPD `1162789787001016458` 在 218 发现的回归。FS daemon 重启后验证专用 Pod 的 FUSE 路径仍可读。业务 Pod 依赖共享 FS daemon 时，不要仅为此检查重启它；可用隔离真实 FUSE abort 测试 poll 行为，受控发布前将共享 daemon 重启检查记为未运行。
 
-| Image | First Pod UID | Recreated Pod UID | Retained marker |
-| --- | --- | --- | --- |
-| Ubuntu 22.04 | `2493a2e0-9d37-428c-87d7-07ed030e51da` | `8ca1303d-2ce1-42a1-8485-51f596153947` | `ubuntu-deployment-1214-218` |
-| Rocky Linux 10 | `54af27cd-ff5e-4005-9e11-9d5edfd7f082` | `74eb4593-9cc3-44de-baf6-6be47800d701` | `rocky-deployment-1214-218` |
+## 218 安装与回归历史结果
 
-This checks a locally imported image on one host node. The source image
-and detailed evidence are in `RUNTIME_AGNOSTIC_VALIDATION.md`.
+2026-12-11 的宿主 `server1` 上，两种镜像在省略 `hostUsers` 和设置 `hostUsers:false` 时，四个基线 Pod 均稳定 Ready 30 秒以上，零重启，CRI sandbox handler 为空。业务 cloud-init 入口的两个补充 Pod 也通过。默认 handler 的 `BinaryName` 指向 `/usr/bin/sysrunc-oci-runtime`，相邻文件选择 K3s runc。这是已安装源码构建，不是已发布 Chart/镜像验收。
 
-## 218 source-build result, 2026-12-11
+同日默认 handler 转发四项 Sysrunc 注解并启用 Sysrunc snapshotter 后，无 RuntimeClass 的 FS/seccomp nginx Pod 通过 profile 注入、`Seccomp: 2`、真实 FUSE、虚拟 hostname 和 HTTP 检查。两种 Oowy 镜像的 `hostUsers:false` 专用 PVC rootfs Pod 在保留标记的情况下以新 UID 重建成功；首次 sidecar spec 错误经应用重试后恢复。Rocky 的一次启动还出现 `openat2: resource temporarily unavailable`，应保留为可靠性观察。
 
-On host node `server1`, all four baseline Pods passed the checks above and remained Ready with zero restarts and unchanged `startedAt` beyond 30 seconds:
+2026-12-14，本地导入的安装器镜像 `docker.io/library/sysrunc-runtime-agnostic:it-218-20261214` 用于 218 installer DaemonSet 与 admission Deployment；**未推送发布**。两种 rootfs Pod 使用原 PVC 重建，均在一次首次 sidecar spec 错误后达到 2/2 Ready，标记、systemd、cgroup2、seccomp、FUSE 和非恒等 UID map 通过。无注解 nginx Pod 走空 handler 和 adapter/Sysrunc snapshotter，ServiceAccount 投射卷可读。另建四个全新直接 init Pod，均保持 Ready 30 秒以上、零重启；两种省略 `hostUsers` 的 UID map 为恒等映射，两种 `false` 为非恒等映射。
 
-| Image | `hostUsers` omitted | `hostUsers: false` |
-| --- | --- | --- |
-| Ubuntu 22.04 | pass, UID `5cffae1a-b3ec-4f7f-94ca-6adf2395c087` | pass, UID `841dc2e6-c73d-48d4-8b0c-122c4d598c5a` |
-| Rocky Linux 10 | pass, UID `19588b4f-579a-4851-a87d-878bd5348931` | pass, UID `ed058b7b-a204-4e9c-b4cb-bc1dec001681` |
+同次测试中，无 userns/rootfs 的 TAPD seccomp webhook dry-run 注入 `Localhost/sysrunc-fs.json`，对已有 `RuntimeDefault` 报冲突。宿主生成的 profile 包含固定 listener 和 `mount`、`umount2`、`sysinfo`、`openat`、`openat2`、`statx`、`getdents64` 七项 notify syscall；真实 nginx Pod 的 seccomp、FUSE 和 HTTP 通过。Rocky 专用 rootfs Pod 改用业务 cloud-init 入口后，保留 PVC 标记并通过稳定性检查。
 
-The two additional Pods using the business cloud-init shell command and `hostUsers: false` also passed after more than 30 seconds, with UIDs `52052ba9-3b9a-41d9-868b-180e47fa6631` (Ubuntu) and `00fabbcd-ad71-4e91-aad6-7637effdceb8` (Rocky Linux). All six observed CRI sandboxes reported an empty `runtimeHandler`. The loaded default runc `BinaryName` was `/usr/bin/sysrunc-oci-runtime`; its `.runtime` file selected K3s's existing `/var/lib/rancher/k3s/data/18fd43a317b2366d41914bc17e9effe1cf7af9d12a97fcf5ec8909cb9cc4fdeb/bin/runc` (SHA-256 `d8f59265a83f7c411df82d81e2d073568d6c50c0478a12af9038d3e759b723e3`). The adapter SHA-256 was `c3ea0783035a5e649c901e1ff9f80266ae3e997c50900db837730da5a822338b`. This is an installed source build check, not a published chart or image release check. The two business-command test Pods were removed after acceptance; the four baseline Pods remain for inspection.
+随后仅更新本地 admission 镜像，使 `sysrunc-rootfs` 排在应用前面。两个专用 Pod 使用原 PVC 重建后，首次应用启动即达到 2/2 Ready、零重启，且无 sidecar spec 错误。另一次本地构建修复了保留名校验：将 `sysrunc-rootfs` 当作 rootfs 条目目标的请求会被拒绝，普通请求仍注入 sidecar。两次镜像都未发布；Helm release 中仍可能是先前镜像值，之后升级前须核对。完整镜像 ID、二进制哈希、Pod UID、标记和时间见 `RUNTIME_AGNOSTIC_VALIDATION.md`。
 
-### FS, seccomp, and PVC rootfs extension on 218
+## `/proc` CPU 与内存验收
 
-The default `runc` handler was additionally configured to forward the four Sysrunc annotations and use `snapshotter = "sysrunc"`; the admission service was run from a locally compiled test binary with both default-runc switches enabled. A disposable nginx Pod without a RuntimeClass and with `sysrunc.io/fs: "true"` plus `sysrunc.io/seccomp-profile: "true"` passed: the webhook injected `Localhost/sysrunc-fs.json`, the current CRI sandbox reported an empty handler, and the container showed `Seccomp: 2`, real `fuse sysruncfs`, readable virtual `/proc/sys/kernel/hostname`, and working local HTTP.
+判断虚拟化前，每个 Oowy 镜像先创建已知 CPU/内存限额的具名 FS Pod。218 的一次性探针设置 `hostUsers: false`、`sysrunc.io/fs: "true"`、`sysrunc.io/seccomp-profile: "true"` 和 2 CPU、3 GiB 限额。默认 runc handler 与需要时的 `sysrunc-crun` 分开检查。要求 `/proc/cpuinfo`、`/proc/meminfo`、`/proc/stat` 均有 `sysruncfs` 挂载；两个 `processor` 条目、两条编号 `cpu` 行、`MemTotal: 3145728 kB`、`cpu.max=200000 100000`、`memory.max=3221225472`。记录 Pod UID、容器启动时间和重启数。`getconf _NPROCESSORS_ONLN`、`free -m` 可辅助核对。`nproc` 可能返回宿主 affinity 集合（218 为 72），因为 CPU quota 本身不会缩小 `sched_getaffinity`；与虚拟 `/proc` 结果分开报告。
 
-Both Oowy images then passed a dedicated PVC rootfs test with `hostUsers: false`, no RuntimeClass, `sysrunc.io/fs`, the localhost seccomp profile, and `sysrunc.io/rootfs-rw-layer`. Rocky Linux used `/sbin/init`; Ubuntu used the cloud-init shell entrypoint above. For each, the webhook injected `sysrunc-rootfs`, PID 1 was systemd, cgroup2 and both systemd targets worked, `Seccomp: 2` and `fuse sysruncfs` were present, and the CRI sandbox handler was empty. A marker written to `/root` survived recreation with the same PVC and a new Pod UID:
-
-| Image | First Pod UID | Recreated Pod UID | Retained marker |
-| --- | --- | --- | --- |
-| Rocky Linux 10 | `95b08bdd-6997-4b01-b8dc-ef64158e4d9f` | `86b38dcb-9ecd-4b08-b9ea-46d9d5640943` | `rootfs-default-runc-218-1211` |
-| Ubuntu 22.04 | `02c63394-2bb2-48d3-a3f3-73225032b29f` | `53ca12ec-0552-4b69-bdf0-b905b25f40ad` | `ubuntu-rootfs-default-runc-218-1211` |
-
-The first app start in each Pod reported `sysrunc sidecar oci spec unavailable`; the app retried and the Pods became 2/2 Ready. One Rocky Linux attempt also hit `openat2: resource temporarily unavailable` under node load before retrying successfully. Keep the PVCs and judge the current Ready state and marker, not the earlier error alone. This extension is still a source-build, single-node check; it has not validated a published installer image or a wider host rollout.
-
-## 218 locally imported installer image, 2026-12-14
-
-The current working tree was built into `docker.io/library/sysrunc-runtime-agnostic:it-218-20261214` (image ID `sha256:2d0eb8df8b0c8f0dd1768d91a76d06a78a7dda703f504826d56149002f901a59`) and imported into 218 containerd. The installer DaemonSet and admission Deployment used this image for the check. It was **not pushed or published**. The installer completed, `server1` was Ready with `sysrunc-runtime=running`, and the installed adapter, prep, and admission binaries matched the image. The selected upstream was the existing K3s runc, SHA-256 `d8f59265a83f7c411df82d81e2d073568d6c50c0478a12af9038d3e759b723e3`.
-
-The two dedicated Pods were recreated with their original PVCs. Both had no `runtimeClassName`, `hostUsers: false`, an injected `Localhost/sysrunc-fs.json` profile and `sysrunc-rootfs` sidecar, and current CRI sandboxes with an empty `runtimeHandler`, `binary_name=/usr/bin/sysrunc-oci-runtime`, and `snapshotter=sysrunc`. Both recovered from one initial sidecar-spec start error and reached 2/2 Ready. A later check found stable app start times and restart counts; PID 1 systemd, cgroup2, active `basic.target` and `multi-user.target`, `Seccomp: 2`, a real `sysruncfs` mount, and nonidentity UID maps passed again.
-
-| Image | Recreated Pod UID | `/root/sysrunc-varrun-marker` retained |
-| --- | --- | --- |
-| Ubuntu 22.04 | `7a02e64c-f0d6-47a3-937a-df46a0764af0` | `varrun-ubuntu-218-1211` |
-| Rocky Linux 10 | `18dcf449-9195-4240-87d0-8a21ca1b69e8` | `varrun-rocky-218-1211` |
-
-An unannotated nginx Pod, UID `88e9bfd4-5957-41b0-9e8f-23c03f5a2c8f`, also used the empty handler and the adapter with the Sysrunc snapshotter. It remained Ready with zero restarts, served HTTP, and read its ServiceAccount namespace through `/var/run/secrets/kubernetes.io/serviceaccount`. The four earlier direct-init baseline Pods remain Running for both images and both `hostUsers` settings; their present restart counts include a node restart and are not the zero-restart acceptance sample recorded above. The two original Oowy business Deployments also returned to Ready, but their existing annotations and RuntimeClasses differ from this disposable default-runc test.
-
-Four **fresh** direct-init Pods were then created under the locally imported image setup, so this baseline does not depend on the older sandboxes. Each new sandbox had an empty `runtimeHandler`, `binary_name=/usr/bin/sysrunc-oci-runtime`, and `snapshotter=sysrunc`. PID 1, writable cgroup2, and both systemd targets passed immediately and again after more than 30 seconds. All four remained Ready with zero restarts and unchanged `startedAt` (`2026-12-14T02:55:19Z`):
-
-| Image | `hostUsers` | Pod UID | UID map |
-| --- | --- | --- | --- |
-| Ubuntu 22.04 | omitted | `191573a6-f050-4c53-9a4f-4f21a2191f70` | `0 0 4294967295` |
-| Rocky Linux 10 | omitted | `efe91fbb-0e8f-42de-87c2-3d8f11c1d580` | `0 0 4294967295` |
-| Ubuntu 22.04 | `false` | `bdb8d10b-96f6-4bc5-8c05-8d7ae149599a` | `0 1165623296 65536` |
-| Rocky Linux 10 | `false` | `37bba50a-7a25-43cb-9f1d-8bd1ede1cab4` | `0 2128084992 65536` |
-
-The loaded host `runc` handler selected the adapter and forwarded the four Sysrunc Pod annotations. The adapter file selected the existing K3s runc; installed adapter and prep hashes were `c3ea0783035a5e649c901e1ff9f80266ae3e997c50900db837730da5a822338b` and `080ce6291491f568e51e88289a174282f0b9fcfa30de27ec43086e239b5155bc`. The fresh Pods have no PVC and can be removed after recording their evidence.
-
-The TAPD webhook path was additionally checked on 218 without a user namespace or rootfs annotation. A server-side dry run injected container `Localhost/sysrunc-fs.json` while leaving both `runtimeClassName` and `hostUsers` unset; a separate dry run with Pod `RuntimeDefault` seccomp was denied with a profile conflict. The host-generated JSON had listener `/run/sysrunc/sysfs-seccomp.sock` and notify rules for `mount`, `umount2`, `sysinfo`, `openat`, `openat2`, `statx`, and `getdents64`. Live nginx Pod `sysrunc-seccomp-no-userns-218`, UID `c461bbba-90f3-4e33-be9e-93be54057a77`, used an empty sandbox handler, `binary_name=/usr/bin/sysrunc-oci-runtime`, and `snapshotter=sysrunc`. It showed `Seccomp: 2`, real `sysruncfs`, an identity UID map, a readable virtual hostname, and working HTTP. After more than 30 seconds it remained Ready with zero restarts and unchanged `startedAt` (`2026-12-14T03:11:15Z`).
-
-Rocky Linux's dedicated rootfs Pod was then rebuilt with its Deployment's `/bin/sh -ec` cloud-init command, using the same PVC and marker. Its UID changed from `18dcf449-9195-4240-87d0-8a21ca1b69e8` to `5570b387-339a-4c0c-a844-29f57b3829fb`. The new Pod had `hostUsers: false`, no RuntimeClass, the injected localhost seccomp profile and rootfs sidecar, and an empty sandbox handler with the adapter and Sysrunc snapshotter. Its first app start reported `sysrunc sidecar oci spec unavailable`, then retried and reached 2/2 Ready. More than 30 seconds later, its app restart count remained 1 and `startedAt` remained `2026-12-14T02:59:33Z`; PID 1 systemd, cgroup2, both targets, `Seccomp: 2`, `sysruncfs`, nonidentity UID mapping, and the retained `varrun-rocky-218-1211` marker passed. The dedicated Pod and PVC remain for inspection.
-
-### Sidecar-first admission recheck on 218
-
-Admission was rolled to locally imported image `docker.io/library/sysrunc-runtime-agnostic:it-218-20261214c` (image ID `sha256:8408d293d436dd5298819bea9c520b68661d63d6f16b6830ab129db4bcc84866`; admission binary SHA-256 `8ec3ac1b81b7484197ebe52777c0833381cd08a5f1301a8db37b8fcf0c347384`). The host installer and runtime binaries were not changed. API server dry run returned container order `sysrunc-rootfs,oowy-rockylinux`.
-
-Both dedicated Pods were recreated once with the same PVCs. Their new specs put `sysrunc-rootfs` before the app. Both reached 2/2 Ready on the first app start with zero restarts, and events for their **new UIDs** had no `sysrunc sidecar oci spec unavailable` error. More than 30 seconds later their app start times and zero restart counts were unchanged. Both retained their `/root/sysrunc-varrun-marker`, had systemd PID 1, writable cgroup2, active `basic.target` and `multi-user.target`, `Seccomp: 2`, `sysruncfs`, and readable virtual hostname. Current CRI sandboxes reported empty `runtimeHandler`, `binary_name=/usr/bin/sysrunc-oci-runtime`, and `snapshotter=sysrunc`.
-
-| Image | Previous Pod UID | New Pod UID | App `startedAt` |
-| --- | --- | --- | --- |
-| Ubuntu 22.04 | `7a02e64c-f0d6-47a3-937a-df46a0764af0` | `6a15372d-3cca-4446-a9b8-3fafc5a2129b` | `2026-12-14T03:23:38Z` |
-| Rocky Linux 10 | `5570b387-339a-4c0c-a844-29f57b3829fb` | `bbbc44af-cd33-49d7-a47c-9d02b9b903bc` | `2026-12-14T03:22:25Z` |
-
-This is a one-node, two-Pod first-start check of the locally imported admission image; repeat it during a published rollout before claiming broader reliability.
-
-The sidecar-first change exposed a validation edge: a rootfs entry named `sysrunc-rootfs` could previously pass entry validation and then be replaced by the canonical pause sidecar. Admission now rejects that reserved target. The updated local image `docker.io/library/sysrunc-runtime-agnostic:it-218-20261214d` (image ID `sha256:06f202f801325db86e8538eda5430d9b49155c0fd04123e065d7b98b845455f8`) ran on 218 with admission binary SHA-256 `55f3e03044ab5229f258e7813735beec36dab13f683cdece2e2654544c9a8ed0`. API server dry run denied the reserved target with `container name sysrunc-rootfs is reserved for the rootfs sidecar`, while a normal rootfs request still returned `sysrunc-rootfs,oowy-rockylinux`. An init-container target is rejected by the regular-container lookup and is covered by a unit test. This image was imported locally, not published.
-
-Keep the two test PVCs. The temporary installer DaemonSet image change used `kubectl patch`; the later admission Deployment image change used `kubectl set image`. Helm release values still name the prior image and may overwrite this test setup on a later Helm upgrade. This result covers locally imported images on one outer host node, not a published release or a multi-node rollout.
-
-## `/proc` CPU and memory acceptance
-
-For each Oowy image, create a named FS-enabled Pod with a known CPU and memory
-limit before judging virtualization. On 218, the disposable probes use
-`hostUsers: false`, `sysrunc.io/fs: "true"`,
-`sysrunc.io/seccomp-profile: "true"`, and limits of 2 CPUs and 3 GiB. Check
-the default runc handler and, when crun is in scope, `sysrunc-crun` separately.
-Require a `sysruncfs` mount for `/proc/cpuinfo`, `/proc/meminfo`, and
-`/proc/stat`; two `processor` entries; two numbered `cpu` rows;
-`MemTotal: 3145728 kB`; `cpu.max=200000 100000`; and
-`memory.max=3221225472`. Keep the Pod UID, container start time, and restart
-count with the result. `getconf _NPROCESSORS_ONLN` and `free -m` are useful
-cross-checks. `nproc` may report the host affinity set (72 on 218), because
-CPU quota does not itself narrow `sched_getaffinity`; report this separately
-from the virtual `/proc` result.
-
-When FS recovery is in scope, also re-read those files in pre-existing Pods
-after a graceful `sysrunc-fs` restart without recreating the Pods. Include a
-systemd service process with its own mount namespace, such as
-`systemd-resolved`: its `/proc` and `/sys` parents may be shared and contain
-nested FUSE mounts. Require readable files in both the app namespace and
-service namespace, unchanged Pod UID and app start time, and no continuing
-`FUSE recovery incomplete` errors. Keep business Deployments untouched.
+FS 恢复在测试范围内时，正常重启 `sysrunc-fs` 后，在不重建 Pod 的情况下复查原有 Pod 的这些文件。还要检查有独立 mount namespace 的 systemd 服务进程，例如 `systemd-resolved`；其 `/proc`、`/sys` 上层可能是共享挂载且包含嵌套 FUSE。应用 namespace 与服务 namespace 都要可读，Pod UID 和应用启动时间不变，且没有持续的 `FUSE recovery incomplete` 错误。保持业务 Deployment 不动。

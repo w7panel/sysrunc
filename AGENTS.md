@@ -1,44 +1,21 @@
-# Sysrunc workspace notes
+# Sysrunc 工作区说明
 
-## Branches
+## 分支
 
-- `main` is the release branch. Its default CRI handler uses the bundled
-  Sysrunc runtime, which is based on runc. Keep release and production changes
-  here.
-- `experiment/runtime-agnostic-fs` explores removing Sysrunc FS's dependency
-  on the modified, bundled runc runtime. Its optional OCI adapter prepares the
-  bundle and coordinates FS mounts, then runs an unmodified upstream OCI
-  runtime such as runc or crun. This still requires an OCI runtime; the goal is
-  to avoid depending on a particular runc fork. An empty
-  `ociAdapter.upstreamRuntimePath` uses the upstream runc built into the image
-  on the host, or K3s' runc when nested. The `runc/` source directory has
-  been removed from this branch. See
-  `RUNTIME_AGNOSTIC_VALIDATION.md` on that branch for tested behavior and
-  remaining validation gaps.
+- `main` 是发布分支。默认 CRI handler 使用项目内置、基于 runc 的 Sysrunc 运行时；发布和生产变更放在此分支。
+- `experiment/runtime-agnostic-fs` 探索让 Sysrunc FS 不再依赖修改版 runc。可选 OCI adapter 负责准备 bundle、协调 FS 挂载，再调用未修改的上游 OCI 运行时，例如 runc 或 crun。仍然需要 OCI 运行时；目标是摆脱对特定 runc fork 的依赖。`ociAdapter.upstreamRuntimePath` 留空时，宿主使用镜像内构建的上游 runc，内层使用 K3s 的 runc。此分支已删除 `runc/` 源码目录。已验证行为和剩余缺口见 `RUNTIME_AGNOSTIC_VALIDATION.md`。
 
-## Validation skills by branch
+## 分支验收 skill
 
-- On `experiment/runtime-agnostic-fs`, use
-  `skills/sysrunc-runtime-validation/SKILL.md` for runtime, FS, systemd, and
-  Docker validation.
+- 在 `experiment/runtime-agnostic-fs` 上，仅用 `skills/sysrunc-runtime-validation/SKILL.md` 验证运行时、FS、systemd 和 Docker。`sysrunc-in-sysrunc-test` 只在 `main` 分支使用。
 
 ## 文档语言
 
 - 后续新增或修改的验证记录、排障结论、验收说明及项目 skill 正文使用中文；命令、文件名、配置字段、日志原文和产品专有名词保留原样。
 - 修改已有英文记录时，将本次实际修改的段落改写为中文；无需为了单次变更翻译整份历史文档。
 
-## L2 rootfs startup
+## L2 rootfs 启动
 
-For a Pod using `sysrunc.io/rootfs-rw-layer`, the first app container start can
-report `sysrunc sidecar oci spec unavailable` while the injected
-`sysrunc-rootfs` sidecar is being created. This first error can be ignored **if
-the app container retries and the Pod becomes Ready**. Check the final Pod
-status and exercise the rootfs layer; do not mark a Pod that remains in
-`StartError` as passed. A disposable test Pod with `restartPolicy: Never` can
-remain stuck after the first error, so use the normal `Always` policy when
-testing this behavior.
+使用 `sysrunc.io/rootfs-rw-layer` 的 Pod，在注入的 `sysrunc-rootfs` sidecar 创建期间，应用容器首次启动可能报 `sysrunc sidecar oci spec unavailable`。只有应用容器随后重试且 Pod 最终 Ready，才能忽略这次错误。检查最终状态并实际读写 rootfs 层；仍停在 `StartError` 的 Pod 不算通过。`restartPolicy: Never` 的一次性 Pod 可能在首次错误后卡住，测试时使用正常的 `Always` 策略。
 
-On 218, the dedicated CKM `ckm-sysrunc-fresh-1125` passed this check with the
-published `w7panel-sysrunc:v0.1.0` image: nginx recovered after one restart,
-and a file written to `/root` survived Pod recreation with the same rootfs
-PVC. Keep the PVC when recreating the named test Pod.
+218 上，专用 CKM `ckm-sysrunc-fresh-1125` 使用已发布镜像 `w7panel-sysrunc:v0.1.0` 通过此项检查：nginx 重启一次后恢复，写入 `/root` 的文件在使用同一 rootfs PVC 重建 Pod 后仍存在。重建具名测试 Pod 时保留 PVC。

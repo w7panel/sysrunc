@@ -1,77 +1,30 @@
-# Systemd and Docker workloads
+# Systemd 与 Docker 工作负载
 
-Apply these checks on the requested L0 or L1 target. Run systemd and Docker separately when only one is requested; if Docker runs as a service under systemd in one container, record both sets of assertions. Choose an image known to contain the requested binaries. Do not treat the presence of the `docker` CLI as a running daemon.
+在本次要求的 L0 或 L1 目标上检查。只要求 systemd 或 Docker 时，分别执行相应检查；若同一容器以 systemd 服务运行 Docker，两组断言都记录。选择已知包含所需二进制的镜像；存在 `docker` CLI 不代表 daemon 正在运行。
 
 ## Systemd
 
-This skill includes an [outer-cluster Ubuntu fixture](../fixtures/systemd-ubuntu-26.yaml) and [checker](../scripts/check-systemd.sh). It creates a sibling Pod, so it is an auxiliary comparison rather than L0 CKM proof. The fixture uses `registry.cdn.w7.cc/oowy/systemd:ubuntu-26.04`, `runtimeClassName: sysrunc`, `hostUsers:false`, Sysrunc FS, and a dedicated rootfs PVC. Its bootstrap generates SSH host keys, masks `netplan-configure.service` because Pod networking comes from CNI, then execs `/sbin/init`. The OCI adapter must supply `ReadKMsg=no` when it shims `/dev/kmsg` to `/dev/null` and remove `CAP_SYS_RAWIO` in a user namespace so systemd skips debugfs, tracefs, and configfs mounts. Adapt namespace, image, storage class, and rootfs path to the target rather than reusing an occupied PVC. For L1, omit the fixture's `hostUsers:false`: the inner application does not need a second user namespace, and it can prevent creation of a fresh network namespace. Run equivalent assertions through the inner Kubernetes API. To test systemd in the L0 CKM itself, use an explicitly prepared CKM Server image that runs systemd and verify the named CKM Pod UID and CRI sandbox.
+本 skill 提供[外层 Ubuntu fixture](../fixtures/systemd-ubuntu-26.yaml)和[检查脚本](../scripts/check-systemd.sh)。它创建同层 Pod，只能作为辅助对照，不能充当 L0 CKM 证据。fixture 使用 `registry.cdn.w7.cc/oowy/systemd:ubuntu-26.04`、`runtimeClassName: sysrunc`、`hostUsers:false`、Sysrunc FS 和专用 rootfs PVC。启动脚本生成 SSH host key；因 Pod 网络由 CNI 提供而 mask `netplan-configure.service`，随后执行 `/sbin/init`。OCI adapter 将 `/dev/kmsg` 映射至 `/dev/null` 时必须提供 `ReadKMsg=no`；处于用户命名空间时要移除 `CAP_SYS_RAWIO`，让 systemd 跳过 debugfs、tracefs、configfs 挂载。按目标调整 namespace、镜像、storage class 和 rootfs 路径，不复用被占用的 PVC。L1 情况省略 fixture 的 `hostUsers:false`：内层应用不需要第二层用户命名空间，设置后可能阻止创建新网络命名空间；通过内层 Kubernetes API 执行等价检查。若测试 L0 CKM 自身的 systemd，使用明确准备且运行 systemd 的 CKM Server 镜像，并核对具名 CKM Pod UID 与 CRI sandbox。
 
-Require Pod Ready, PID 1 `systemd`, `systemctl is-system-running=running`, zero failed units, active journald and SSH, cgroup2 at `/sys/fs/cgroup`, writable delegated `init.scope/cgroup.procs`, and active `basic.target` and `multi-user.target`. Record the app container restart count and `startedAt`; require them to remain unchanged over a stability window. If a rootfs layer is requested, write a marker in the dedicated PVC backed path, recreate the named Pod with the same PVC, and verify the marker from the new Pod UID.
+要求 Pod Ready、PID 1 为 `systemd`、`systemctl is-system-running=running`、失败单元为零、journald/SSH 活跃、`/sys/fs/cgroup` 为 cgroup2、委派的 `init.scope/cgroup.procs` 可写、`basic.target` 和 `multi-user.target` 活跃。记录应用容器重启数与 `startedAt`，稳定窗口内必须不变。需要 rootfs 层时，在专用 PVC 支持的路径写入标记，用同一 PVC 重建具名 Pod，并从新 UID 的 Pod 验证标记。
 
-For host `hostUsers:false` interactive access, run `kubectl exec -it` into
-each requested image and runtime combination. Send a command through the
-session, require `test -t 0` and `test -t 1` to pass inside the container,
-and read `stty size`. Check that the Pod remains Ready with the same UID and
-restart count afterward. A noninteractive `kubectl exec -- command` does not
-cover the TTY input path. For a live kubectl resize event, run
-`python3 skills/sysrunc-runtime-validation/scripts/check-tty-resize.py
---kubeconfig "$L0_KUBECONFIG" --pod POD --container CONTAINER` on one
-`hostUsers:false` Pod per requested runtime. The script requires the same
-session to report `24 80` before the client resize and `40 100` afterward.
-Recheck Pod readiness and restart count after it exits.
+宿主 `hostUsers:false` 交互检查，对每种要求的镜像和运行时组合执行 `kubectl exec -it`。通过会话发送命令，容器内 `test -t 0`、`test -t 1` 必须通过，并读取 `stty size`；随后核对 Pod Ready、UID 和重启数不变。非交互式 `kubectl exec -- command` 不能覆盖 TTY 输入。每种要求的运行时至少选一个 `hostUsers:false` Pod，用 `python3 skills/sysrunc-runtime-validation/scripts/check-tty-resize.py --kubeconfig "$L0_KUBECONFIG" --pod POD --container CONTAINER` 测试真实 kubectl resize；同一会话调整前应报告 `24 80`，调整后为 `40 100`。结束后复查 Ready 和重启数。
 
-When checking the reported 100% systemd CPU symptom after an FS service
-restart, sample PID 1 and `systemd-resolved` CPU ticks over at least 10
-seconds, together with the app cgroup's `cpu.stat usage_usec`. Keep the Pod
-UID and process PID in the result. An old open descriptor can remain attached
-to the disconnected FUSE connection even after the file path recovers;
-`systemd-resolved` can then spin on epoll while PID 1 is idle. Wait for the
-FS recovery scan to finish, then re-read the virtual file in the same Pod.
-For a named disposable test Pod, restart only `systemd-resolved` if its old
-process remains busy, and repeat the CPU sample without recreating the Pod.
-Leave business workloads untouched; report any remaining busy process as an
-open rollout issue. Do not infer that a Ready Pod or a recovered path proves
-already-open descriptors are healthy.
+FS 服务重启后排查所报 systemd CPU 100% 症状时，至少 10 秒采样 PID 1 与 `systemd-resolved` 的 CPU ticks，并读取应用 cgroup 的 `cpu.stat usage_usec`；同时记录 Pod UID 和进程 PID。旧的已打开描述符可能仍挂在断开的 FUSE 连接上，即使路径已恢复；此时 `systemd-resolved` 可能在 epoll 中忙等，而 PID 1 空闲。等待 FS 恢复扫描结束，在同一 Pod 重新读取虚拟文件。若具名一次性测试 Pod 中的旧 `systemd-resolved` 仍忙，只重启该服务，再在不重建 Pod 的情况下采样 CPU。保持业务工作负载不动，把残余忙进程作为待解决问题报告。Pod Ready 或路径已恢复，不能证明此前打开的描述符健康。
 
-For the 218 host CPU check, enter the host through the offline-agent Pod
-and sample process CPU ticks from procfs over at least 10 seconds. Report
-host PID 1 separately from container PID 1. For fuse-overlayfs, aggregate
-only live processes, then map each busy process's rootfs task ID from its
-command line to the current containerd task and Kubernetes container ID
-before attributing its CPU to a workload. A process count alone does not
-establish an orphan or a Sysrunc CPU regression. If the busy process belongs
-to PostgreSQL, record its identity and leave that workload out of the
-requested first-pass investigation.
+218 宿主 CPU 检查通过 offline-agent Pod 进入宿主，从 procfs 采样进程 CPU ticks 至少 10 秒；宿主 PID 1 和容器 PID 1 分开报告。统计 fuse-overlayfs 时仅汇总存活进程，并从命令行提取各忙进程的 rootfs task ID，映射到当前 containerd task 与 Kubernetes container ID 后再归属 CPU。进程数量不能单独证明它是孤儿或 Sysrunc CPU 回归。若忙进程属于 PostgreSQL，记录身份，本轮优先排查时暂不处理。
 
-## Docker inside a Sysrunc workload
+## Sysrunc 工作负载内的 Docker
 
-Use a disposable system container with its **own** `dockerd` and writable data root. For L0 CKM proof, the daemon must run inside the named CKM Server Pod; a sibling Pod is only a comparison. For L1, do not copy the outer CKM's `hostUsers:false` into the inner Docker Pod. Do not mount the L0/L1 host `/var/run/docker.sock`: that would test the host daemon instead. Confirm the daemon process belongs to the workload, `docker version` returns both client and server, and `docker info` reports the expected root directory and storage driver. If using systemd, also confirm `docker.service` is active; otherwise start `dockerd` by the workload's intended process manager.
+使用具有**自身** `dockerd` 和可写数据目录的一次性系统容器。L0 CKM 证据要求 daemon 位于具名 CKM Server Pod；同层 Pod 只能对照。L1 不要把外层 CKM 的 `hostUsers:false` 复制到内层 Docker Pod。不要挂载 L0/L1 宿主 `/var/run/docker.sock`，否则实际测试的是宿主 daemon。确认 daemon 进程属于工作负载、`docker version` 同时返回 client/server、`docker info` 报告预期 root 目录和存储驱动。使用 systemd 时还要确认 `docker.service` 活跃；其他情况用工作负载预定的进程管理方式启动 `dockerd`。
 
-Run a known local or pullable image with `docker run --rm` and verify its output and exit status. Exercise a second container with a bind or named volume only when storage is in scope. For persistence, write a unique marker under the workload's Docker data volume, recreate the outer Pod with the same PVC, and confirm the daemon and marker survive; use a new Pod UID as evidence. Report image pull failure separately from nested runtime failure.
+用本地已有或可拉取的已知镜像执行 `docker run --rm`，验证输出和退出码。只有存储在测试范围内时才增加 bind 或 named volume 子容器。持久化测试在工作负载的 Docker 数据卷中写入唯一标记，以同一 PVC 重建外层 Pod，用新 UID 证明 daemon 与标记仍在。镜像拉取失败与嵌套运行时失败分开记录。
 
-After a Pod recreation, Kubernetes Ready can precede `docker.service` startup.
-Check `systemctl is-enabled docker` and `systemctl is-active docker` separately
-before testing a pull. If the service is disabled in a dedicated test rootfs,
-start it explicitly; enable it only when testing automatic startup across a
-second recreation. A child restored from Docker's persistent data root can
-be stopped after its outer Pod is replaced: restart the named test child and
-wait for its HTTP endpoint before checking the published port.
-After an interrupted `kubectl exec` or test shell, inspect `docker ps -a`
-inside the named outer Pod for the disposable child. A detached `docker run`
-can succeed before the client exits, leaving the child running even when the
-test command is aborted. Complete any remaining checks, then remove only the
-named test child and confirm its absence.
-For a PVC-backed `/var/lib/docker`, also test Pod deletion **while a Docker
-child is running**. Before deletion, check the outer container's
-`/var/lib/docker` mount propagation and the host's PVC mount tree. After
-deletion, require kubelet to unmount the PVC without `Resource busy` or a
-manual child-mount cleanup, then recreate the named Pod with the same PVC.
-Require a new Pod UID, active Docker service, retained image and marker, and
-a working child after an explicit restart. A host-visible overlay mount under
-the PVC's `special/var/lib/docker` path is a failed propagation boundary even
-if the child serves HTTP before deletion.
+重建 Pod 后，Kubernetes Ready 可能早于 `docker.service` 启动。拉取镜像前分别检查 `systemctl is-enabled docker` 与 `systemctl is-active docker`。专用测试 rootfs 中服务被禁用时，先显式启动；只有测试第二次重建后的自动启动时才启用。外层 Pod 替换后，Docker 持久化数据中的子容器可能处于停止状态；显式重启具名子容器，等待 HTTP 端点后再查发布端口。`kubectl exec` 或测试 shell 中断后，在具名外层 Pod 内检查 `docker ps -a`：detached `docker run` 可能已成功，只是客户端退出中断。完成剩余检查后仅删除具名测试子容器，并确认其消失。
 
-From a shell **inside the workload**, a minimal check is:
+对 PVC 支持的 `/var/lib/docker`，还要在 Docker 子容器运行时删除 Pod。删除前检查外层容器的 `/var/lib/docker` 挂载传播及宿主 PVC 挂载树；删除后要求 kubelet 在无 `Resource busy`、无手工清理子挂载的情况下卸载 PVC。用同一 PVC 重建具名 Pod，要求新 UID、Docker 服务活跃、镜像与标记保留，显式重启子容器后可用。即使删除前子容器 HTTP 正常，宿主 PVC 的 `special/var/lib/docker` 下出现可见 overlay 挂载仍表明传播边界失败。
+
+在**工作负载内**执行最小检查：
 
 ```sh
 pidof dockerd
@@ -81,23 +34,8 @@ docker image inspect "$DOCKER_TEST_IMAGE"
 docker run --rm "$DOCKER_TEST_IMAGE" sh -ec 'printf "nested-docker-ok\n"'
 ```
 
-Use a staged image with `/bin/sh` for this example. `docker image inspect` distinguishes a missing image from a daemon or child-runtime failure. Capture the daemon log and the `docker run` exit code when it fails.
-For the CCR nginx child used in the outer crun checks, `getent hosts` and
-`curl` are available, but `wget` is not. A `wget: not found` exit 127 is a
-test command error, not a network failure. Confirm the available client
-inside the child, then run `docker exec <child> curl -fsS --max-time 10 -o
-/dev/null -w '%{http_code}' http://example.com/` and require HTTP 200.
-Check the outer Pod's published localhost port separately.
+示例镜像须有 `/bin/sh`。`docker image inspect` 可区分镜像缺失和 daemon/子容器运行时失败；失败时收集 daemon 日志及 `docker run` 退出码。外层 crun 测试用 CCR nginx 子容器有 `getent hosts`、`curl`，但没有 `wget`；`wget: not found` 的退出码 127 是测试命令错误，不是网络失败。先确认子容器可用客户端，再运行 `docker exec <child> curl -fsS --max-time 10 -o /dev/null -w '%{http_code}' http://example.com/`，要求 HTTP 200；外层 Pod 发布的本地端口另行检查。
 
-If FS is enabled, require a real `sysruncfs` mount and a successful virtual file read inside the **outer** workload before testing Docker's child container. A successful child `docker run` does not by itself prove FS registration, seccomp notification, or persistent rootfs behavior.
+启用 FS 时，在测试 Docker 子容器前，必须先在**外层**工作负载确认真实 `sysruncfs` 挂载与虚拟文件读取。子容器 `docker run` 成功，不能单独证明 FS 注册、seccomp notification 或持久 rootfs 正常。
 
-For Docker inside a CKM system container, also inspect the running child:
-require a procfs mount at `/proc`, readable `/proc/cpuinfo`, and the expected
-`sysruncfs` submounts in `/proc/self/mountinfo`. Record `/proc` ownership;
-an inherited user namespace can display `65534:65534` when the optional
-post-mount chown is denied, so judge the actual proc reads and child workload
-behavior. Compare a `hostUsers:false` default-runc Pod before treating that
-owner as a Sysrunc regression. If child runc reports
-`error mounting "proc" ... operation not permitted`, inspect the inner FS
-seccomp mount result before attributing the failure to Docker networking or
-image pull.
+CKM 系统容器内运行 Docker 时，还要检查运行中的子容器：`/proc` 必须是 procfs 挂载，`/proc/cpuinfo` 可读，`/proc/self/mountinfo` 中具有预期 `sysruncfs` 子挂载。记录 `/proc` 所有者；继承用户命名空间时，若可选 post-mount chown 被拒绝，可能显示 `65534:65534`。以真实 proc 读取和子容器行为判断，并与 `hostUsers:false` 的默认 runc Pod 对照，再认定 Sysrunc 回归。若子容器 runc 报 `error mounting "proc" ... operation not permitted`，先检查内层 FS seccomp mount 结果，勿归因于 Docker 网络或镜像拉取。

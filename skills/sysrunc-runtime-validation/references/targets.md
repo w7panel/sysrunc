@@ -1,71 +1,28 @@
-# L0 and L1 targets
+# L0 与 L1 测试目标
 
-Use explicit target names and kubeconfigs. These checks are examples to adapt to the installed containerd version and deployment mode; inspect the actual configuration rather than assuming a path or handler name.
+明确目标名称和 kubeconfig。以下检查应按实际安装的 containerd 版本和部署方式调整；先查看已加载配置，不要假设路径或 handler 名称。
 
-| Target | Where to run Kubernetes and CRI commands | Required identity checks |
+| 目标 | Kubernetes、CRI 命令执行位置 | 必查身份 |
 | --- | --- | --- |
-| L0 CKM Server Pod on host cluster | `kubectl --kubeconfig "$L0_KUBECONFIG"` for the named CKM Pod; node or installer logs for host CRI | CKM Pod UID and matching sandbox handler, `hostUsers:false`, loaded containerd `BinaryName`, installed wrapper and `.runtime` file (or environment selection), upstream binary and hash, FS and snapshotter behavior in the CKM |
-| L1 CKM K3s | From the explicitly named L0 CKM Server Pod, run `/bin/kubectl --kubeconfig /etc/rancher/k3s/k3s.yaml` and `/bin/crictl --runtime-endpoint unix:///run/k3s/containerd/containerd.sock` | Outer Server Pod `hostUsers:false`, outer runtime class and `/dev/fuse`; inner handler `BinaryName`, selected upstream binary, FS and snapshotter sockets, current application sandbox handler |
+| 宿主集群上的 L0 CKM Server Pod | 对具名 CKM Pod 使用 `kubectl --kubeconfig "$L0_KUBECONFIG"`；宿主 CRI 查看节点或安装器日志 | CKM Pod UID 与对应 sandbox handler、`hostUsers:false`、已加载的 containerd `BinaryName`、已安装 wrapper 和 `.runtime` 文件（或环境变量选择）、上游二进制及哈希、CKM 内 FS 和 snapshotter 行为 |
+| L1 CKM K3s | 从明确指定的 L0 CKM Server Pod 执行 `/bin/kubectl --kubeconfig /etc/rancher/k3s/k3s.yaml` 和 `/bin/crictl --runtime-endpoint unix:///run/k3s/containerd/containerd.sock` | 外层 Server Pod 的 `hostUsers:false`、RuntimeClass 和 `/dev/fuse`；内层 handler 的 `BinaryName`、所选上游二进制、FS/snapshotter socket、当前应用 sandbox handler |
 
-`ociAdapter.upstreamRuntimePath` in the Chart selects the upstream binary. The default host image bundles an unmodified `opencontainers/runc` build at `/usr/bin/sysrunc`; nested mode selects K3s' `/bin/runc`. Confirm the loaded CRI `BinaryName` points to `sysrunc-oci-runtime`, then read its adjacent `.runtime` file or configured `SYSRUNC_OCI_RUNTIME`. Record the upstream binary's version and SHA256. For an L1 Pod, compare its current CRI sandbox UID and handler with the Pod UID; check the loaded `BinaryName` directly because the adapter path ends in `/sysrunc-oci-runtime`.
+Chart 的 `ociAdapter.upstreamRuntimePath` 选择上游二进制。默认宿主镜像在 `/usr/bin/sysrunc` 内置未修改的 `opencontainers/runc` 构建；内层模式选择 K3s 的 `/bin/runc`。确认已加载 CRI `BinaryName` 指向 `sysrunc-oci-runtime`，再读取相邻 `.runtime` 文件或配置的 `SYSRUNC_OCI_RUNTIME`。记录上游二进制版本和 SHA256。L1 Pod 要核对当前 CRI sandbox UID、handler 与 Pod UID；直接检查加载的 `BinaryName`，因为 adapter 路径以 `/sysrunc-oci-runtime` 结尾。
 
-Identify the L0 CKM Server Pod by an explicit name, namespace, and intended test CKM before either L0 or L1 checks. Its outer `hostUsers:false` is required for the nested system test; ordinary inner agent, admission, and application Pods do not inherit that requirement. Check the current L1 workload UID and matching CRI sandbox, since an old sandbox may remain in `crictl pods` output. Do not count a separate L0 Pod as a CKM systemd or Docker workload.
+执行 L0/L1 检查前，用明确名称、namespace 和测试 CKM 确定 L0 Server Pod。嵌套系统测试要求外层 `hostUsers:false`；普通内层 agent、admission 和应用 Pod 不继承这个要求。检查当前 L1 工作负载 UID 对应的 sandbox；`crictl pods` 可能仍列出旧 sandbox。不能用另一个 L0 Pod 代替 CKM systemd 或 Docker 工作负载证据。
 
-When creating a fresh CKM through the `w7panel-ckm` `Ckm` CR, inspect the
-generated Server Deployment before assessing K3s. The current controller
-adds `sysrunc.io/rootfs-rw-layer` only for the literal `sysrunc` runtime
-class. A `sysrunc-crun` class without controller support leaves the K3s
-rootfs unwritable, so the CKM cannot establish an outer crun result. Keep
-the fresh CKM's system PVC and record both the CKM Server Pod UID and inner
-K3s node status before and after a Server Pod recreation.
+通过 `w7panel-ckm` 的 `Ckm` CR 新建 CKM 时，先检查生成的 Server Deployment，再评估 K3s。当前控制器只对字面值 `sysrunc` RuntimeClass 添加 `sysrunc.io/rootfs-rw-layer`。若控制器不支持 `sysrunc-crun`，K3s rootfs 不可写，无法据此得到外层 crun 结果。保留新 CKM 的 system PVC，并在重建 Server Pod 前后记录其 UID 和内层 K3s 节点状态。
 
-After installation or runtime switching, verify the loaded containerd config and current Pod sandbox. A rendered Helm value or staged binary alone does not show that containerd loaded it. Inspect the FS daemon's registration and mount activity, then read a real FUSE file inside a fresh workload. For rootfs or PVC cases, record the claim, storage class, Pod UID before and after recreation, and persistent marker. Do not delete a claim to make a retry pass.
+安装或切换运行时后，检查已加载的 containerd 配置和当前 Pod sandbox。Helm 渲染值或暂存二进制不能证明 containerd 已加载。查看 FS daemon 的注册、挂载活动，并在新工作负载内读取真实 FUSE 文件。rootfs/PVC 用例记录 claim、storage class、重建前后 Pod UID 和持久标记；不能通过删除 claim 让重试通过。
 
-On 218, `k3s crictl pods` can list a `SANDBOX_READY` Pod while `crictl
-inspectp` returns NotFound for the same ID. This occurred on both default
-runc and `sysrunc-crun` sandboxes, so it is not evidence of a Sysrunc-only
-failure. When that occurs, verify the unchanged sandbox ID and matching Pod
-UID, then inspect that ID through
-`k3s ctr -n k8s.io containers info`. Its `Runtime.Options` contains the
-actual adapter `BinaryName`; compare it with the loaded handler config and
-the adapter's adjacent `.runtime` file. Record the CRI inspection failure
-separately rather than treating the RuntimeClass label as runtime proof.
-`crictl inspect` expects a container ID; passing it a sandbox ID and getting
-NotFound does not show that the sandbox exited.
+218 上，`k3s crictl pods` 有时把 sandbox 列为 `SANDBOX_READY`，但 `crictl inspectp` 对同一 ID 返回 NotFound；默认 runc 和 `sysrunc-crun` 都出现过，不能据此认定是 Sysrunc 特有故障。先核对 sandbox ID 未变且 Pod UID 匹配，再用 `k3s ctr -n k8s.io containers info` 检查该 ID。其 `Runtime.Options` 含实际 adapter `BinaryName`；将其与已加载 handler 配置和相邻 `.runtime` 文件对照。单独记录 CRI 检查失败，不能只凭 RuntimeClass 标签判断运行时。`crictl inspect` 需要容器 ID；传入 sandbox ID 返回 NotFound，不表示 sandbox 已退出。
 
-For an **outer Kubernetes crun** comparison, use a dedicated CRI handler and
-RuntimeClass so the default runc handler and existing Pods keep their selected
-runtime. A direct `crun` handler checks Kubernetes support for that binary;
-a `sysrunc-crun` handler with `BinaryName` set to a separate copy of the
-Sysrunc OCI adapter and its adjacent `.runtime` file set to crun checks the
-FS adapter. Verify both handlers in the loaded CRI configuration and inspect
-each new Pod's current sandbox: require its Pod UID, `runtimeHandler`,
-`binary_name`, and snapshotter. For an FS Pod, also require a real `sysruncfs`
-mount, seccomp mode 2, and a successful virtual file read. Repeat systemd
-and Docker workload checks separately; a crun child inside Docker does not
-establish that the outer Kubernetes sandbox used crun. If the test handler
-is configured through a node-local containerd drop-in, record it and the
-required K3s reload as test setup, not as a chart-managed installation.
+比较**外层 Kubernetes crun** 时，配置专用 CRI handler 和 RuntimeClass，保留默认 runc handler 和原 Pod 的选择。直接 `crun` handler 验证该二进制的 Kubernetes 兼容性；`sysrunc-crun` handler 将 `BinaryName` 指向独立的 Sysrunc OCI adapter 副本，相邻 `.runtime` 文件指向 crun，用于验证 FS adapter。核对两者都在已加载 CRI 配置中，并检查每个新 Pod 的当前 sandbox：Pod UID、`runtimeHandler`、`binary_name` 和 snapshotter 均须符合预期。FS Pod 还要有真实 `sysruncfs` 挂载、seccomp 模式 2 和成功的虚拟文件读取。systemd、Docker 工作负载分别检查；Docker 内的 crun 子容器不能证明外层 Kubernetes sandbox 使用 crun。若测试 handler 通过节点本地 containerd drop-in 配置，记录该配置和必要的 K3s reload，并标明这不是 Chart 管理的安装。
 
-在 218 直接对比 youki 前，先运行 `youki features`，再尝试创建
-`hostUsers:false` Pod。官方 youki v0.8.0 的 GNU 和 musl 构建均报告
-`linux.mountExtensions.idmap.enabled=false`；v0.8.0 源码及上游 main
-的 `e3559c7` 提交均拒绝 ID 映射挂载。因此，218 的 K3s/containerd handler
-会在创建 sandbox 前拒绝 `hostUsers:false`。单独测试不设置 `hostUsers`
-的情形，并将用户命名空间情形记录为不支持。不要修改报告的 OCI features
-来绕过此检查，因为运行时随后仍会拒绝所需的 ID 映射挂载。
+在 218 直接对比 youki 前，先运行 `youki features`，再尝试创建 `hostUsers:false` Pod。官方 youki v0.8.0 的 GNU 和 musl 构建均报告 `linux.mountExtensions.idmap.enabled=false`；v0.8.0 源码及上游 main 的 `e3559c7` 提交均拒绝 ID 映射挂载。因此，218 的 K3s/containerd handler 会在创建 sandbox 前拒绝 `hostUsers:false`。单独测试省略 `hostUsers` 的情形，并将用户命名空间情形记录为不支持。不要修改报告的 OCI features 绕过此检查，运行时随后仍会拒绝所需 ID 映射挂载。
 
-For the Oowy Ubuntu 22.04 image, a fresh crun Pod that starts `/sbin/init`
-without first generating SSH host keys can become Ready but report
-`systemctl is-system-running=degraded`: `ssh.service` fails its `sshd -t`
-precheck because `/etc/ssh/ssh_host_*` is absent. This is image startup
-setup, not evidence that crun or Sysrunc FS failed. Recreate the named test
-Pod with `command: ["/bin/sh", "-ec", "ssh-keygen -A; exec /sbin/init"]`;
-require `running` systemd, active `ssh.service`, and zero failed units on
-the new Pod UID. Apply the same bootstrap for both omitted `hostUsers` and
-`hostUsers: false`. See the [default runc Oowy check](oowy-default-runc.md)
-for the equivalent image behavior.
+Oowy Ubuntu 22.04 镜像下，直接以 `/sbin/init` 启动的新 crun Pod 可能 Ready，但 `systemctl is-system-running=degraded`：缺少 `/etc/ssh/ssh_host_*`，导致 `ssh.service` 的 `sshd -t` 预检失败。这属于镜像启动准备问题，不能判为 crun 或 Sysrunc FS 故障。用 `command: ["/bin/sh", "-ec", "ssh-keygen -A; exec /sbin/init"]` 重建具名测试 Pod；新 UID 必须满足 systemd 为 `running`、`ssh.service` 活跃、失败单元为零。省略 `hostUsers` 和设置 `hostUsers: false` 两种模式都使用相同启动准备。默认 runc 下的相同行为见 [Oowy 验收](oowy-default-runc.md)。
 
-For L1, test the FS state channel itself (`sysrunc-oci-prep --check-fs` when the installed release supports it). A listening `sysfs.sock` does not establish that the pathname reaches FS: compare its Unix `SO_PEERCRED` PID with `sysfs.pid` if RPC reports `unknown service`. Also check that the snapshotter's socket pathname exists and its RPC responds. Preserve running FS and snapshotter processes when rootfs workloads depend on them; collect socket path, listener inode, peer PID, and daemon logs before recovery.
+L1 还要验证 FS 状态通道本身：若安装版本支持，运行 `sysrunc-oci-prep --check-fs`。`sysfs.sock` 能监听不代表路径连到 FS；RPC 返回 `unknown service` 时，对照 Unix `SO_PEERCRED` PID 和 `sysfs.pid`。还需检查 snapshotter socket 路径存在且 RPC 有响应。rootfs 工作负载依赖 FS 和 snapshotter 时，先收集 socket 路径、listener inode、peer PID 和 daemon 日志，再恢复，不要破坏仍运行的进程。
 
-The repo's `RUNTIME_AGNOSTIC_VALIDATION.md` records source level FUSE/CRI proof with upstream runc and crun. It does not substitute for L0 or L1 installed node checks.
+仓库的 `RUNTIME_AGNOSTIC_VALIDATION.md` 记录上游 runc/crun 的源码级 FUSE/CRI 证据，不能替代 L0/L1 已安装节点检查。
