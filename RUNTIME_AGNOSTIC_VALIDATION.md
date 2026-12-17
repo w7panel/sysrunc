@@ -4371,3 +4371,24 @@ and the node stayed Ready. This is real systemd FD Store validation of the
 rollback sequence with a deliberately lost acknowledgement, using pipe FDs
 in an isolated unit. It does not inject an actual systemd communication
 failure into the shared broker or verify a published image.
+
+### 218 concurrent registration and broker query latency (2026-12-17)
+
+With local-image Helm revision 70, 12 no-PVC Pods were created together on
+`server1`: six used the default runc handler and six used `sysrunc-crun`.
+All set `hostUsers:false`, enabled FS and the seccomp profile, and received
+`Localhost/sysrunc-fs.json` in a server-side dry run. All 12 became Ready with
+zero restarts. Representative Pods in both groups had 14 `sysruncfs` mounts,
+`Seccomp: 2`, a readable virtual `/proc/cpuinfo`, and HTTP 200. All 12
+remained Ready with zero restarts after more than 30 seconds.
+
+During the burst, a host-local `SOCK_SEQPACKET` client issued 2,371 broker
+`list` queries over 120 seconds. All succeeded; p95 latency was 0.90 ms and
+maximum was 2.79 ms. After transient `exec` listeners drained, broker live
+listeners and systemd FD Store both stabilized at 104, up from 80. The broker
+PID remained 2496698. After deleting the 12 named Pods, both counts returned
+to 80. All 35 preexisting FS Pod names, UIDs, Ready states, and restart
+counts matched the saved baseline; `server1` remained Ready. The offline-agent
+Pod rotated during cleanup, so the final host checks used its new Pod name.
+This measures one 12-Pod burst on the installed local image, not a published
+artifact or a saturation limit.

@@ -218,6 +218,17 @@ DaemonSet probe and all host components on the target node.
    an empty FD Store, and the installed broker listener count and existing
    Pods to remain unchanged. Remove the transient files afterward. The
    218 isolated result is recorded in the validation document.
+   For concurrent registration on 218, use named no-PVC Pods with cached
+   images, `hostUsers:false`, FS and seccomp annotations, and both default
+   runc and `sysrunc-crun` handlers. Server-side dry run must inject
+   `Localhost/sysrunc-fs.json`. While creating the Pods together, query the
+   broker's Unix `SOCK_SEQPACKET` socket with `{"op":"list"}` and record
+   success count, failures, p95, and maximum latency. Require all Pods Ready
+   with zero restarts for at least 30 seconds, real FS mounts and HTTP 200,
+   and equal broker listener and systemd FD Store counts after transient exec
+   listeners drain. Delete only the named test Pods, require counts to return
+   to baseline, and compare existing FS Pod UIDs, readiness, and restarts.
+   The 218 local-image 12-Pod result is in the validation document.
    The earlier 218 installed-node FS-crash result in
    `RUNTIME_AGNOSTIC_VALIDATION.md` used a directly staged source binary;
    a later local-image Helm upgrade preserved all 35 existing FS Pods and
