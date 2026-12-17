@@ -150,6 +150,13 @@ DaemonSet probe and all host components on the target node.
    merely to manufacture the starting state. Use a separate nested node or
    disposable VM, then require the real image entrypoint, pending listener,
    live Pod virtual read, and final broker and systemd FD counts to pass.
+   The 2026-12-17 isolated Ubuntu 26.04 VM on 218 passed a first-time local
+   image Helm migration with two live listeners and an unchanged FS Pod UID;
+   see `RUNTIME_AGNOSTIC_VALIDATION.md`. It did not keep a syscall pending
+   during the upgrade or test a published image. For another K3s v1.37 VM,
+   use overlayfs instead of `native` for large local images and verify that
+   a freshly generated containerd v3 template retains the K3s CNI binary
+   and config directories. Check Node Ready after the installer restart.
    To exercise the installer `stop_sysrunc` → unit/binary copy →
    `start_sysrunc` sequence with a real pending listener, use an isolated
    systemd manager that supports `FileDescriptorStorePreserve=yes` (the

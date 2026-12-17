@@ -3785,17 +3785,42 @@ and 20Gi `disk-default` storage. It does not exercise a first-time host
 systemd FD Store to broker migration; the shared 218 host already uses the
 broker.
 
-### First-time installer migration isolation check (2026-12-17)
+### First-time Helm installer migration in isolated 218 VM (2026-12-17)
 
-The current 218 node still runs broker-backed FS, so it cannot provide the
-old FD Store starting state for a first-time migration. The Helm host
-installer DaemonSet sets `hostPID: true` and mounts the node's `/` at
-`/host`; creating another Pod on the same node would still install into the
-shared host. A full migration check therefore needs a separate disposable
-node or nested host with its own PID 1, systemd, and K3s before running the
-real image installer. Reverting the live shared broker would put existing
-listeners and FS Pods at risk and would not be an isolated acceptance test.
-The 31 current host installer Bats cases passed on December 17. On 218,
-`sysrunc-fs` and `sysrunc-fd-broker` were active, and a three-frame PID 1
-`top` sample read 0%, 12.9%, and 17.5% after mount cleanup. Those checks do
-not close the first-time full installer migration gap.
+The 218 host already uses broker-backed FS. A temporary Ubuntu 26.04 VM with
+systemd 259 and independent K3s v1.37.1 was therefore started on 218 for the
+old-FD-Store-to-broker upgrade. Its QEMU binary was an existing Ubuntu host
+package (`qemu-system-x86`, installed 2026-11-19); the VM was a separate
+systemd service under `/system.slice`. The old and new Sysrunc images were
+locally imported source builds, not published artifacts. The old chart came
+from `633ba98` and the new chart from this branch. Both releases used the
+host installer with the snapshotter disabled.
+
+The old Helm installer completed with `Done.`. A fresh nginx Pod with
+`hostUsers: false`, `runtimeClassName: sysrunc`, and `sysrunc.io/fs: "true"`
+became Ready. It had actual `sysruncfs` `/proc` mounts, readable virtual
+`/proc/cpuinfo`, and working localhost HTTP. Before upgrade,
+`sysrunc-fs.service` had `NFileDescriptorStore=2`; the broker was inactive.
+The Pod UID was `867fd58e-97ad-4b27-94ce-60b13be90070`, with zero restarts.
+
+Helm revision 2 upgraded that same release to the new image. The new
+installer logged `Done.` and created `/tmp/sysrunc-install-complete`. The
+Sysrunc wrapper, FS, and broker services were active. After upgrade,
+systemd's FS FD Store was 0 and the broker process held two
+`anon_inode:seccomp notify` descriptors. The same Pod UID and zero restart
+count remained; virtual `/proc/cpuinfo` and `/proc/meminfo` reads and HTTP
+worked immediately and again after 30 seconds. The K3s node was Ready.
+This proves live listener and FUSE preservation through the real image
+installer entrypoint in an isolated VM. It did not hold a syscall pending
+across the upgrade, and it does not prove a published image.
+
+The first VM attempt exposed an independent K3s setup problem: `native`
+snapshotting copied large image layers until container creation timed out.
+Changing this VM to overlayfs made container creation work. On fresh K3s
+v1.37.1, the old installer-created containerd v3 template lacked K3s's CNI
+paths, leaving the node NotReady after the installer restarted K3s. Adding
+`/var/lib/rancher/k3s/data/cni` and
+`/var/lib/rancher/k3s/agent/etc/cni/net.d` to that VM's template restored
+Ready. The current branch now includes those paths in its generated default
+template, covered by the host coexistence Bats suite (31/31 pass) and
+`bash -n`. The new installer preserved the repaired CNI settings on upgrade.

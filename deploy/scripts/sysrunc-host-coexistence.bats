@@ -64,6 +64,8 @@ EOF
   config_k3s_containerd_for_sysrunc
   [ -f "$host_k3s_containerd_conf_template" ]
   [ ! -e "$host_k3s_containerd_conf_template_backup" ]
+  grep -Fq 'bin_dirs = ["/var/lib/rancher/k3s/data/cni"]' "$host_k3s_containerd_conf_template"
+  grep -Fq 'conf_dir = "/var/lib/rancher/k3s/agent/etc/cni/net.d"' "$host_k3s_containerd_conf_template"
   grep -Fq '[proxy_plugins."sysrunc"]' "$host_k3s_containerd_conf_template"
   grep -Fq '[plugins.'"'"'io.containerd.cri.v1.runtime'"'"'.containerd.runtimes.sysrunc]' "$host_k3s_containerd_conf_template"
   grep -Fq 'snapshotter = "sysrunc" # sysrunc-default-runc-systemd' "$host_k3s_containerd_conf_template"
