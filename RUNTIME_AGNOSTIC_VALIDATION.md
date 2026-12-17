@@ -3904,6 +3904,11 @@ short-lived OCI invocation costs for one trivial, already cached workload,
 not steady Pod CPU/memory, image pull time, systemd startup, or throughput
 under application load. The official GNU youki binary differs from the musl
 binary used for the earlier Kubernetes Pod comparison.
+The 90 measured rows are saved in
+`skills/sysrunc-runtime-validation/data/oci-direct-218-20261217.csv`;
+`run1_*` holds the high-resolution wall and CPU sequence, and `run2_*`
+holds the separate GNU `time` sequence used for peak RSS. The summary above
+was recomputed from that file after export.
 
 The containerd image mount and snapshot were removed, the temporary host
 bundle and youki binary were deleted, and no OCI runtime state remained.

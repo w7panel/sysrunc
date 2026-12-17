@@ -243,3 +243,5 @@ in a separate identical sequence. Keep steady Pod memory and containerd shim
 RSS separate from the short-lived OCI runtime process. Unmount the temporary
 containerd image snapshot and remove runtime state after testing. The 218
 direct OCI results and their limits are in `RUNTIME_AGNOSTIC_VALIDATION.md`.
+The [218 raw benchmark rows](data/oci-direct-218-20261217.csv) keep the
+high-resolution timing and GNU `time` RSS sequences separate.
