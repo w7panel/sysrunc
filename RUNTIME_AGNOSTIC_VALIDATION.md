@@ -4657,3 +4657,61 @@ cgroup 限额不变。升级前后 35 个原有 FS Pod 的名称、UID、Ready �
 Ready。删除本轮具名测试 Pod 后，broker FD Store 从 82 回到基线 80，
 测试宿主二进制已删除。此结果覆盖本地导入测试镜像和 218 节点，未验证
 已发布镜像或不同资源分配模式的所有组合。
+
+### 218 上游 OCI 运行时与 Sysrunc 开销对照（2026-12-17）
+
+TAPD `1162789787001016487` 增加“不使用 Sysrunc”对照。先核对宿主
+`k3s crictl info`：当前默认 `runc` handler 的 `BinaryName` 实为
+`/usr/bin/sysrunc-oci-runtime`，不能拿默认 Pod 当作 runc 直连。测试专用
+`runc-direct-perf-218` handler 指向未经改动的 `/usr/bin/sysrunc`
+（上游 runc 1.3.7），并使用与 adapter 相同的 `sysrunc` snapshotter；
+`crun` 直连 handler 指向 crun 1.30.1。OCI 侧另用官方 youki 0.8.0 musl
+二进制测试，不依赖 Kubernetes handler。所有路径都在 `server1`，使用已
+缓存的 BusyBox 1.36、相同 OCI spec 与 `/bin/true`；直连和 adapter 空载
+模式各预热 3 轮，再轮换顺序测 30 轮。adapter 空载模式不启用 FS，可隔离
+wrapper 与 prep 的启动开销。GNU `time` 的峰值 RSS 在另一组相同的 30 轮
+中测量；数值是短命运行时进程的峰值，不是稳态 Pod/daemon 内存。
+
+| 上游运行时 | 直连 OCI `run` 中位 / p95 | adapter 空载中位 / p95 | 增加的中位墙钟时间 | 直连 / adapter CPU 中位 | 直连 / adapter 峰值 RSS 中位 |
+| --- | --- | --- | --- | --- | --- |
+| runc 1.3.7 | 85.98 / 98.82 ms | 110.66 / 121.46 ms | 24.68 ms（29%） | 75.44 / 101.84 ms | 11,208 / 11,784 KiB |
+| crun 1.30.1 | 18.77 / 25.69 ms | 42.46 / 46.61 ms | 23.69 ms（126%） | 17.74 / 43.54 ms | 1,844 / 11,120 KiB |
+| youki 0.8.0 musl | 93.67 / 106.70 ms | 114.67 / 120.99 ms | 21.00 ms（22%） | 72.79 / 96.92 ms | 5,274 / 11,120 KiB |
+
+Kubernetes 另使用相同缓存 BusyBox、`sleep 3600`、`server1`、不设置
+`hostUsers`，按轮次交替新建具名 Pod；每种路径 5 次，记录 API 创建请求开始
+到 Ready 的墙钟时间。runc 直连使用上述临时 handler；crun 直连使用节点
+原有 `crun` handler。adapter 空载使用 `sysrunc` 或 `sysrunc-crun`；FS
+模式在 adapter 上增加 `sysrunc.io/fs=true`。所有 30 个 Pod 均 Ready，
+随后删除，没有留下具名测试 Pod。
+
+| 上游运行时 | 直连中位 | adapter 空载中位 | adapter + FS 中位 |
+| --- | --- | --- | --- |
+| runc | 1.476 s | 1.519 s（+0.043 s） | 1.735 s（较直连 +0.259 s） |
+| crun | 1.250 s | 1.453 s（+0.203 s） | 1.681 s（较直连 +0.431 s） |
+
+Kubernetes 结果包含 API、kubelet、containerd、CNI 和 Ready 轮询开销；
+5 次样本只说明此次 218 节点的现象，不支持微小差值的稳定排序。crun
+直连 handler 使用默认 snapshotter，而 `sysrunc-crun` 使用 `sysrunc`
+snapshotter，故 Kubernetes 的 crun 差值还包含 snapshotter 路径差异。
+OCI 对照使用同一个 rootfs 与 spec，可更准确地归因于 wrapper/prep。
+youki 的临时 Kubernetes handler此前已清理，本轮只完成其直接 OCI 对照；
+不能把它扩展为 youki Kubernetes FS 性能结论。现有 35 个 FS Pod 的
+daemon 负载无法从其他业务负载中单独扣除，本轮“负载增加”结论只覆盖每次
+启动的运行时 CPU 与峰值 RSS，不代表持续运行时 CPU。
+
+高频短命 FS 模式的直接 OCI 压测在第 12 轮 runc `adapter-fs` 卡住：
+`/bin/true` 停在内核 `zap_pid_ns_processes`，同一 PID namespace 内有
+一个由 `sysrunc-fs` 领养但尚未回收的 `runc:[2:INIT]` 僵尸进程；FS 日志
+显示注册成功，并有 `SCM_RIGHTS: connection reset by peer` 及预热警告。
+这轮没有可靠的完整耗时序列，不能声称 FS 高频压测通过。停止具名压测
+并重启 FS 后，相关进程退出，broker FD Store 为 80。正常 Kubernetes
+长运行 Pod 的 5 轮 FS 测试均 Ready；两种测试场景应分别追踪。
+
+原始结果见 `skills/sysrunc-runtime-validation/data/oci-sysrunc-compare-218-20261217.csv`
+和 `skills/sysrunc-runtime-validation/data/k8s-sysrunc-compare-218-20261217.csv`，
+复测脚本位于同一 skill 的 `scripts/`。测试后卸载并删除临时 containerd
+snapshot，删除临时 OCI 状态、运行时二进制、Pod、RuntimeClass 和
+containerd drop-in；重启 K3s 后确认临时 handler 不在加载配置中。
+`server1` Ready，FS/broker 活跃，FD Store 为 80；原有 35 个 FS Pod 的
+UID、Ready 和重启数与测试前相同。
