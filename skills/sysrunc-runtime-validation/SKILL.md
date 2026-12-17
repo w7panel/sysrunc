@@ -195,7 +195,8 @@ DaemonSet probe and all host components on the target node.
    failures, virtual reads, seccomp-backed operations, and app responses in
    the original Pods. Repeat the Pod comparison after 30 seconds. Do not
    kill a broker whose FD Store does not hold every live listener. The 218
-   broker migration and installed-node crash result are in
+   broker migration and installed-node crash results, including the final
+   local-image Helm revision 68 repeat, are in
    RUNTIME_AGNOSTIC_VALIDATION.md.
    The earlier 218 installed-node FS-crash result in
    `RUNTIME_AGNOSTIC_VALIDATION.md` used a directly staged source binary;

@@ -4209,3 +4209,27 @@ reads and nginx responses still worked; Ubuntu/Rocky systemd reported
 `running`. `go test ./...` in `fs`, 34/34 host coexistence Bats tests,
 shell syntax, and `git diff --check` passed. The host transfer tar was
 removed. This is a 218 local-image result, not a published artifact.
+
+### 218 revision 68 broker crash check (2026-12-17)
+
+The final locally imported image was also tested after an installed-host
+broker crash. Before the check, `sysrunc-fd-broker.service` was active with
+PID 715328, `FileDescriptorStoreMax=65536`,
+`FileDescriptorStorePreserve=yes`, 80 live seccomp listener descriptors,
+and 80 systemd FD Store copies. FS PID 715516 pointed to the broker socket.
+All 35 FS-annotated Pods were Ready with zero restarts; their names, UIDs,
+Ready states, and restart counts were saved.
+
+Only broker PID 715328 received SIGKILL. Systemd restarted it as PID
+1009610 with 80 live listeners and 80 stored copies; FS restarted as PID
+1009634. Recovery scanned 80 candidates, attempted 191 mount recoveries,
+reported 143 successes, 47 unsupported, and zero failures. Original runc
+and crun FS Pods read their virtual hostnames, retained 14 `sysruncfs`
+mounts, and served HTTP 200. Listing `/proc/sys/kernel` in an original Pod
+produced a new `getdents64` seccomp notify fast-path log entry at 14:37:57.
+Ubuntu and Rocky systemd Pods both reported `running` and read virtual
+hostnames. The saved Pod inventory matched byte for byte immediately after
+recovery and again after more than 30 seconds. Broker and FS services
+remained active, and the broker still had 80 listeners and 80 stored copies.
+This validates the installed revision 68 local image on 218; the image is
+not a published release.
