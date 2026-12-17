@@ -46,6 +46,11 @@ start it explicitly; enable it only when testing automatic startup across a
 second recreation. A child restored from Docker's persistent data root can
 be stopped after its outer Pod is replaced: restart the named test child and
 wait for its HTTP endpoint before checking the published port.
+After an interrupted `kubectl exec` or test shell, inspect `docker ps -a`
+inside the named outer Pod for the disposable child. A detached `docker run`
+can succeed before the client exits, leaving the child running even when the
+test command is aborted. Complete any remaining checks, then remove only the
+named test child and confirm its absence.
 For a PVC-backed `/var/lib/docker`, also test Pod deletion **while a Docker
 child is running**. Before deletion, check the outer container's
 `/var/lib/docker` mount propagation and the host's PVC mount tree. After

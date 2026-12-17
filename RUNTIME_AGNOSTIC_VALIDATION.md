@@ -3710,3 +3710,22 @@ non-FS binary payloads. It proves the real installer component stop/copy/start
 ordering can hand off a live seccomp listener. It does not cover the complete
 image installer entrypoint, a live FUSE mount, or first-time migration of
 Kubernetes Pods; those remain separate installed-node acceptance gaps.
+
+### 218 post-upgrade systemd and nested Docker regression (2026-12-16 to 2026-12-17)
+
+After Helm revision 64, the existing `hostUsers:false` Ubuntu and Rocky FS
+systemd Pods each gained zero PID 1 CPU ticks over 12 seconds. Their cgroup
+CPU usage rose by 5,936 and 18,219 µs, respectively; both still reported
+`systemctl is-system-running=running`.
+
+The two existing outer Docker system containers retained active, enabled
+`docker.service` instances with separate `/var/lib/docker-vfs` data roots.
+Each ran the cached CCR nginx image as a new child using Docker's default
+`runc`. Both children had 14 `sysruncfs` mounts, readable `/proc/cpuinfo`,
+working DNS for `example.com`, HTTP 200 from `http://example.com/`, and
+HTTP 200 through their published outer localhost ports 18086 and 18087.
+The Ubuntu child was removed immediately. The Rocky detached child continued
+running after its `kubectl exec` command was interrupted; it was inspected
+again and removed on December 17. Neither child remains. All four outer
+Pods retained their UIDs, Ready states, and zero restart counts; the broker
+returned to 89 listeners and both FS and broker services stayed active.
