@@ -70,11 +70,65 @@ type repairResponse struct {
 	ID          uint64   `json:"id,omitempty"`
 	Paths       []string `json:"paths,omitempty"`
 	Data        []byte   `json:"data,omitempty"`
+	RawDataSize int      `json:"raw_data_size,omitempty"`
 	Error       string   `json:"error,omitempty"`
 	Unsupported bool     `json:"unsupported,omitempty"`
 	Stale       bool     `json:"stale,omitempty"`
 	Stopped     bool     `json:"stopped,omitempty"`
 	Missing     bool     `json:"missing,omitempty"`
+}
+
+const rawResponseThreshold = 4096
+const maxRawResponseSize = 64 << 20
+
+// Large proc snapshots are already bytes. Sending them as JSON base64 makes
+// both processes scan and allocate around the whole snapshot again.
+func writeResponse(output io.Writer, response repairResponse) error {
+	raw := response.Data
+	if len(raw) > rawResponseThreshold && len(raw) <= maxRawResponseSize {
+		response.Data = nil
+		response.RawDataSize = len(raw)
+	} else {
+		raw = nil
+	}
+	if err := json.NewEncoder(output).Encode(response); err != nil {
+		return err
+	}
+	if raw != nil {
+		n, err := output.Write(raw)
+		if err != nil {
+			return err
+		}
+		if n != len(raw) {
+			return io.ErrShortWrite
+		}
+	}
+	return nil
+}
+
+type responseDecoder struct{ input *bufio.Reader }
+
+func newResponseDecoder(input io.Reader) *responseDecoder {
+	return &responseDecoder{input: bufio.NewReader(input)}
+}
+
+func (d *responseDecoder) Decode(response *repairResponse) error {
+	line, err := d.input.ReadBytes('\n')
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(line, response); err != nil {
+		return err
+	}
+	if response.RawDataSize == 0 {
+		return nil
+	}
+	if response.RawDataSize < 0 || response.RawDataSize > maxRawResponseSize || len(response.Data) != 0 {
+		return fmt.Errorf("invalid raw worker response size %d", response.RawDataSize)
+	}
+	response.Data = make([]byte, response.RawDataSize)
+	_, err = io.ReadFull(d.input, response.Data)
+	return err
 }
 
 func repairResponseError(response repairResponse) error {
@@ -262,7 +316,7 @@ func RunWithRepair(ctx context.Context, role Role, input io.Reader, output io.Wr
 		response.ID = id
 		outputMu.Lock()
 		defer outputMu.Unlock()
-		return json.NewEncoder(output).Encode(response)
+		return writeResponse(output, response)
 	}
 	dispatch := func(id uint64, work func() repairResponse) error {
 		if id == 0 {
@@ -993,7 +1047,7 @@ func (p *process) forget(id uint64) {
 }
 
 func (p *process) readResponses() {
-	decoder := json.NewDecoder(p.output)
+	decoder := newResponseDecoder(p.output)
 	for {
 		var response repairResponse
 		if err := decoder.Decode(&response); err != nil {

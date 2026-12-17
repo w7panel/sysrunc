@@ -20,6 +20,44 @@ import (
 	"github.com/w7panel/sysrunc/fs/recovery"
 )
 
+func TestResponseFramingMixedAndTruncated(t *testing.T) {
+	large := bytes.Repeat([]byte("processor\t: 1\n"), 10000)
+	var output bytes.Buffer
+	for _, response := range []repairResponse{
+		{ID: 1, Data: []byte("ready")},
+		{ID: 2, Data: large},
+		{ID: 3, Error: "finished"},
+	} {
+		if err := writeResponse(&output, response); err != nil {
+			t.Fatal(err)
+		}
+	}
+	decoder := newResponseDecoder(&output)
+	for _, expected := range []repairResponse{
+		{ID: 1, Data: []byte("ready")},
+		{ID: 2, Data: large},
+		{ID: 3, Error: "finished"},
+	} {
+		var got repairResponse
+		if err := decoder.Decode(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got.ID != expected.ID || got.Error != expected.Error || !bytes.Equal(got.Data, expected.Data) {
+			t.Fatalf("response %d mismatch: data length %d", expected.ID, len(got.Data))
+		}
+	}
+	var truncated bytes.Buffer
+	if err := writeResponse(&truncated, repairResponse{Data: large}); err != nil {
+		t.Fatal(err)
+	}
+	if err := newResponseDecoder(bytes.NewReader(truncated.Bytes()[:truncated.Len()-1])).Decode(&repairResponse{}); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("truncated response error = %v", err)
+	}
+	if err := newResponseDecoder(strings.NewReader(`{"raw_data_size":67108865}` + "\n")).Decode(&repairResponse{}); err == nil {
+		t.Fatal("oversized response accepted")
+	}
+}
+
 func TestFuseRepairCommand(t *testing.T) {
 	in, out := io.Pipe()
 	var response bytes.Buffer
@@ -552,7 +590,7 @@ func TestProcWorkerSlabinfoRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	var response repairResponse
-	if err := json.NewDecoder(&output).Decode(&response); err != nil {
+	if err := newResponseDecoder(&output).Decode(&response); err != nil {
 		t.Fatal(err)
 	}
 	if response.Error != "" || !bytes.HasPrefix(response.Data, []byte("slabinfo - version:")) {

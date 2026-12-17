@@ -4873,4 +4873,59 @@ CPU 100% 的证据。daemon `memory.current` 在 259–289 MiB 间波动，
 
 脚本的参数化版本通过 20 次读取、1 秒空闲的短测核对；测试后删除两只
 Pod，broker FD Store 回到 80，原有 35 个 FS Pod 仍全部 Ready。
-本轮定位到高频虚拟文件读取的负载成本，尚未实现或验证降低该成本的改动。
+本轮定位到高频虚拟文件读取的负载成本；后续优化和复测见下节。
+
+### 218 proc worker 大响应传输优化与复测（2026-12-17）
+
+在相同 FS Pod 进行 2500 次 `/proc/cpuinfo` 读取时，宿主对
+`sysrunc-fs` 的 99 Hz CPU profile 捕获 2297 个样本且无丢失。
+`encoding/json.Decoder.readValue` 占 9.19%，`stateInString` 占 7.31%，
+另外还出现 base64 解码和 GC 热点。proc worker 原先将约 112 KiB 的
+CPUinfo 内容作为 JSON `[]byte` 返回，JSON 会将其编码为 base64。
+
+内部 worker 响应现在对大于 4096 字节且不超过 64 MiB 的 `Data` 使用
+JSON 长度头加原始字节帧，小响应和超过上限的响应仍使用原 JSON 格式。
+主进程逐帧读取、校验长度并用 `io.ReadFull` 取原始字节；同一输出锁覆盖
+头与数据，保留并发响应的边界。新增测试覆盖大、小响应交替、原始内容中
+的换行、截断和超限头；`go test ./worker ./handler/implementations ./fuse
+./seccomp -count=1` 全部通过。最终大文件回退条件在第一次现场优化复测后
+补上，避免极大虚拟文件因长度上限而读取失败。
+
+第一版测试镜像 `it-218-worker-raw-20261217` 已推送，digest 为
+`sha256:860de283e7f5e0aabb418aaa2586c65b02a3e7c9bd07fdc492e301290575c096`；
+revision 87 installer 的 imageID 与之相同，宿主和镜像内 `sysrunc-fs`
+SHA-256 均为
+`4a5071944319551c9191e053835a42e42f42dbf33e0e5712fdeeb1e43caf1ed1`。
+最终镜像 `it-218-worker-raw-bounded-20261217` 也已推送，digest 为
+`sha256:f7e3e68dbb880adb10180587127f4fbb15abc93911d0c5241ebc5ab0e376f0aa`；
+revision 88 installer 的 imageID 与之相同、日志 `Done.`，宿主与镜像内
+`sysrunc-fs` SHA-256 均为
+`cb7f15fba1b2cdc55be76db9fc0752ef194290e3c1f1c24facbf1e861ddf056a`。
+
+使用与上节相同的两只 crun Pod、资源路径、顺序、读取次数、真实 cgroup
+采样方法；每个版本的直连和 FS 路径各有两段 1000 次读取。下表为
+`/proc/cpuinfo` 两段均值，原始逐段记录见
+`skills/sysrunc-runtime-validation/data/k8s-steady-proc-load-218-20261217.csv`、
+`k8s-steady-proc-load-worker-raw-218-20261217.csv` 和
+`k8s-steady-proc-load-worker-raw-bounded-218-20261217.csv`。
+
+| 版本 | 直连墙钟 | FS 墙钟 | FS daemon CPU（FS 阶段） |
+| --- | ---: | ---: | ---: |
+| 原 JSON/base64，revision 86 | 3.382 s | 8.184 s | 10.536 s |
+| 原始字节帧，revision 87 | 3.362 s | 5.157 s | 7.311 s |
+| 带大文件回退的最终版，revision 88 | 3.306 s | 4.408 s | 5.458 s |
+
+`/proc/meminfo` 小于 4096 字节，revision 87 的 FS 墙钟为 5.370 秒、
+daemon CPU 为 5.532 秒；原版分别为 4.991 和 5.119 秒，本优化不承诺
+改善小文件。最终版的虚拟 CPUinfo 和 meminfo 分别为 111929、957 字节，
+CPUinfo 有 72 个 `processor` 条目，默认 runc FS Pod 的虚拟读取也通过。
+revision 88 的后续 profile 捕获 1734 个样本，JSON 解码已不在主要热点，
+热点转为 Go GC 和 FUSE 请求处理。不同版本的测量分批进行，共享节点仍有
+其他工作负载，表中下降比例是现场观测，不能作为严格隔离的因果估计。
+
+revision 87 安装器因重新构建的 OCI 工具等制品发生变化，按既有规则轮换
+了 3 个 `runtimeClassName: sysrunc` Pod；控制器重建后均 Ready。revision
+88 只更新 FS，没有轮换这些 Pod。两次升级前后的 36 个 FS 注解 Pod
+（含本轮测试 Pod）名称、UID、Ready、重启数均未变化；升级后 FS error
+级别日志为空。删除两只具名测试 Pod 后，原有 35 个 FS Pod 均 Ready，
+broker FD Store 回到 80，节点与 Sysrunc/FS/broker 服务正常。

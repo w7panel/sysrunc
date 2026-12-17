@@ -1,0 +1,7 @@
+sequence,mode,resource,reads,wall_s,daemon_cpu_ms,daemon_memory_before_kib,daemon_memory_after_kib,direct_cpu_ms,direct_memory_before_kib,direct_memory_after_kib,fs_cpu_ms,fs_memory_before_kib,fs_memory_after_kib
+0,idle,/proc/cpuinfo,0,10.00007,480.726,266848,267292,0.0,700,700,0.0,3668,3668
+1,direct,/proc/cpuinfo,1000,3.317451,123.46,281716,271596,3067.799,700,700,0.0,3668,3668
+2,fs,/proc/cpuinfo,1000,4.419705,5721.646,272276,251404,0.0,700,700,1912.881,3668,3780
+3,fs,/proc/cpuinfo,1000,4.396676,5194.113,251196,253296,0.0,700,700,1898.801,3668,4028
+4,direct,/proc/cpuinfo,1000,3.294147,151.538,252036,255380,3065.53,700,1400,0.0,3668,3668
+5,idle,/proc/cpuinfo,0,10.000067,761.014,254624,264536,0.0,700,700,0.0,3668,3668
