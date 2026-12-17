@@ -1,6 +1,6 @@
 # Standalone K3s Deployment on 218
 
-Use `../fixtures/standalone-k3s-218.yaml` to exercise K3s inside a Sysrunc
+Use `../fixtures/standalone-k3s-disk-218.yaml` to exercise K3s inside a Sysrunc
 Pod without the `w7panel-ckm` controller. The fixture keeps the K3s image,
 native snapshotter, rootfs annotation, private user namespace, and inner
 network CIDRs used by `w7panel-ckm/pkg/resources/k3s_deployment.go`, while
@@ -9,8 +9,11 @@ ConfigMap carries the mirror endpoints from `w7panel/etc/registries.yaml`.
 The startup command copies its projected `registries.yaml` into the writable
 rootfs before starting K3s, including after Pod recreation; do not mount a
 read-only ConfigMap directly over the persistent K3s configuration file.
-The Deployment is named `default/sysrunc-standalone-k3s-218` and has a
-dedicated `local-path` PVC of the same name. The Deployment uses `Recreate`
+The Deployment is named `default/sysrunc-standalone-k3s-disk-218` and has a
+dedicated `disk-default` 20Gi PVC of the same name. The older
+`default/sysrunc-standalone-k3s-218` Deployment and its 8Gi `local-path` PVC
+remain a separate historical test; do not mutate that bound PVC to switch
+storage classes. The new Deployment uses `Recreate`
 so two K3s servers do not write the same data directory concurrently.
 
 1. Check the 218 kubeconfig, installed Sysrunc image and FS binary digest,
@@ -30,8 +33,10 @@ so two K3s servers do not write the same data directory concurrently.
    `/bin/kubectl`, require its Deployment to become Available, and read the
    projected service account namespace from its HTTP response. Resolve the
    fixture's Service name with `nslookup` and fetch
-   `http://sysrunc-inner-projected-218.default.svc.cluster.local/` from the
-   inner container; require the response `default`. This proves the projected
+   `http://sysrunc-inner-projected-218.default.svc.cluster.local/` from an
+   inner application Pod using the inner cluster DNS; require the response
+   `default`. The outer K3s container uses the outer cluster's DNS and will
+   return NXDOMAIN for this name. This proves the projected
    volume, K3s Service DNS, Service routing, and kubelet mount propagation.
    Require the inner CoreDNS, local-path-provisioner, and metrics-server
    Deployments to become Available. Check their image-pull events and the

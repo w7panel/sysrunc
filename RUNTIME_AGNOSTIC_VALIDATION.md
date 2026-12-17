@@ -3729,3 +3729,38 @@ running after its `kubectl exec` command was interrupted; it was inspected
 again and removed on December 17. Neither child remains. All four outer
 Pods retained their UIDs, Ready states, and zero restart counts; the broker
 returned to 89 listeners and both FS and broker services stayed active.
+
+### 218 standalone K3s with disk-default 20Gi (2026-12-17)
+
+The new `default/sysrunc-standalone-k3s-disk-218` Deployment uses the
+standalone fixture in `skills/sysrunc-runtime-validation/fixtures/` and a
+dedicated `disk-default` 20Gi PVC. The PVC bound to
+`pvc-ee978439-5516-4b79-b16a-c1c1fae96755`; the older 8Gi `local-path`
+standalone PVC was left intact. The outer Pod ran on Ready node `server1`
+with `runtimeClassName: sysrunc`, `hostUsers: false`, and its injected rootfs
+sidecar. It reached 2/2 Ready. The nested K3s node was Ready, as were its
+CoreDNS, local-path-provisioner, metrics-server, projected-volume test, and
+PVC test Deployments. Inner image pulls were slow, so exact cached images
+were imported from the outer K3s containerd into the inner containerd.
+The generated inner containerd `hosts.toml` contained the configured mirror.
+
+The inner Service resolved to `10.53.222.9` from the inner application Pod,
+and HTTP returned `default`. The outer K3s container uses the outer cluster
+DNS (`10.43.0.10`), which returned NXDOMAIN for that inner Service name;
+this is expected and is not an inner DNS failure. The inner `local-path` PVC
+`sysrunc-inner-pvc-218` bound, and its marker remained
+`2026-12-17T02:36:31Z` after the outer Pod was recreated. The outer Pod UID
+changed from `5f161bdc-dde1-4921-b812-5d3edda085f0` to
+`79247863-ae8d-46d2-88b9-29be46b6e76a`; its persistent rootfs marker
+remained `sysrunc-disk-default-218-20261217`. After recreation, old inner
+test Pods briefly showed `Unknown`; deleting those named disposable Pods
+let their Deployments create new Pods. The final five inner Pods were all
+Running and Ready, both application Pods had zero restarts, and inner DNS,
+HTTP, and PVC marker checks passed again. The dedicated PVC contributed zero
+`system/special` entries to the host PID 1 mountinfo before and after the
+outer Pod recreation.
+
+This is an installed 218 test of the rootfs-backed standalone K3s workload
+and 20Gi `disk-default` storage. It does not exercise a first-time host
+systemd FD Store to broker migration; the shared 218 host already uses the
+broker.
