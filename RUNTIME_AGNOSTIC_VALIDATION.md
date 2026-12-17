@@ -4727,7 +4727,7 @@ UID、Ready 和重启数与测试前相同。
 只回收处于其他 PID namespace 的领养子进程，保留同 namespace 的挂载辅助
 进程给原调用方等待。`go test ./nsenter` 通过。
 
-最终测试镜像
+首个完整通过的测试镜像
 `ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:it-218-reaper-sigchld-20261217`
 已推送；CCR manifest digest 为
 `sha256:0e065ef8db3dc483188a59c73af196402108cffb4a50775d9b72553c461fb75f`。
@@ -4750,7 +4750,7 @@ rootfs 与 `/bin/true`，runc、crun、youki 各完成 3 轮预热、30 轮计�
 `oci-sysrunc-fs-reaper-218-20261217.csv`，它不是 Helm 安装后的证据。
 revision 82 的 100 ms 定时版本也完成了同样的 180 条记录，原始数据另存
 `oci-sysrunc-fs-reaper-installed-218-20261217.csv`；该版本已由 revision 83
-替换，不能把它当作当前安装版本。最终检查中原有 35 个 FS Pod 均 Running、
+替换，不能把它当作当前安装版本。该轮检查中原有 35 个 FS Pod 均 Running、
 重启数为 0，FS 和 broker 活跃，broker FD Store 为 80，installer 日志为
 `Done.`，FS 在本轮压测后的 error 级别日志为空。空闲时相邻 10 秒窗口中，
 revision 82 与 83 的 FS cgroup CPU 用量分别为 1773 和 447 ms；共享节点的
@@ -4758,3 +4758,48 @@ revision 82 与 83 的 FS cgroup CPU 用量分别为 1773 和 447 ms；共享节
 常驻 CPU 回归结论。此处的启动指标
 只覆盖直接 OCI 路径；与上节的直连和 adapter 空载结果比较时，应保留测试
 条件与轮数差异。
+
+### 218 显式回收请求范围修正（2026-12-17）
+
+继续检查发现，revision 83 的 `SIGCHLD` 与定时路径已按容器 PID namespace
+限定，但显式 `nsenterReapReq` 仍会执行 `wait4(-1)`，可能与同一时刻的
+`fusermount3` 或其他辅助进程的 `Wait` 竞争。现在三种触发路径都只扫描 FS
+各线程的直接子进程，并只回收位于其他 PID namespace 的领养进程。同步
+nsenter agent 的后台 `Wait` 在找到 agent 后立即安排，覆盖发送请求失败的
+路径；异步 agent 仍由 `TerminateRequest` 等待。新增测试验证显式请求不会
+取走同 namespace 中由原调用方等待的子进程；
+`go test ./nsenter ./state -count=1` 通过。
+
+测试镜像
+`ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:it-218-reaper-scoped-all-20261217`
+已推送，CCR manifest digest 为
+`sha256:5e605b719ce1b698fed9d0084be8b9aac3730494f73065cdd2cb0e4d01e39a23`。
+218 Helm revision 84 的 installer `imageID` 与之相同，日志为 `Done.`；宿主与
+镜像内 `sysrunc-fs` SHA-256 均为
+`aa16e452bc638b4594b86eeacb5d77dae493115f4554d0c418702fbfb1c95d7a`。
+使用 `ctr images mount --rw` 挂载相同 BusyBox 1.36 rootfs 后，在宿主私有
+mount namespace 中用已安装 FS/adapter 重测 runc、crun、youki：各 3 轮
+预热、30 轮计时和 30 轮 RSS 测量，180 条记录全部完成。首次误用 `ctr`
+默认只读挂载时，runc 无法在 rootfs 下创建 `/proc` 并在第一轮失败；改为
+可写挂载后通过，这属于测试准备错误。
+
+| 运行时 | FS 模式 OCI `run` 墙钟中位数 | 启动 CPU 中位数 | 峰值 RSS 中位数 |
+| --- | ---: | ---: | ---: |
+| runc | 338.02 ms | 193.27 ms | 12,828 KiB |
+| crun | 153.39 ms | 108.39 ms | 12,348 KiB |
+| youki | 226.14 ms | 169.43 ms | 12,380 KiB |
+
+原始数据见
+`skills/sysrunc-runtime-validation/data/oci-sysrunc-fs-reaper-scoped-218-20261217.csv`。
+与上文同节点、同 BusyBox rootfs 和 OCI spec 的直连基线相比，当前版本的
+FS 模式墙钟中位数分别多 252.04 ms（runc）、134.62 ms（crun）和
+132.47 ms（youki）；启动 CPU 中位数分别多 117.83、90.65 和
+96.64 ms；短命运行时进程峰值 RSS 中位数分别多 1,620、10,504 和
+7,106 KiB。直连基线与 FS 模式分批测得，增量包含 FUSE 挂载及实际 FS
+准备工作，不能全部归因于 OCI adapter。无 FS 的 adapter 空载路径增时
+约 21–25 ms，见上文同批次直连对照。常驻 FS daemon、shim 与业务 Pod
+未做隔离负载实验，故没有持续 CPU/内存增量的可靠数值。
+升级前后的 35 个原有 FS Pod 的名称、UID、Ready、重启数完全一致；
+`server1` Ready，FS/broker 活跃，broker FD Store 为 80。revision 84 安装
+后至压测完成，FS 的 error 级别日志为空。此处只证明直接 OCI 路径和现存 Pod
+未受影响，不能推断所有 Kubernetes 工作负载的启动时延。

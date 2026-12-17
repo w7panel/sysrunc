@@ -759,6 +759,11 @@ func (e *NSenterEvent) SendRequest() error {
 		return err
 	}
 	e.Process = process
+	// Wait for synchronous agents even if sending the request later fails.
+	// Async agents are waited for by TerminateRequest instead.
+	if !e.Async {
+		e.reaper.reapProcessAsync(e.Process)
+	}
 
 	//
 	// Transfer the nsenterEvent details to grand-child for processing.
@@ -825,8 +830,6 @@ func (e *NSenterEvent) SendRequest() error {
 		e.reaper.nsenterReapReq()
 		return ierr
 	}
-
-	e.reaper.reapProcessAsync(e.Process)
 
 	return nil
 }

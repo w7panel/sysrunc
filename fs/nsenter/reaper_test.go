@@ -115,3 +115,19 @@ func TestReaperDoesNotClaimRecoveryChild(t *testing.T) {
 		t.Fatalf("reaper claimed a child waited by another subsystem: %v", err)
 	}
 }
+
+func TestReaperDoesNotClaimUnmountHelper(t *testing.T) {
+	zr := newZombieReaper()
+	cmd := exec.Command("true")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	// fusermount3 is also a direct child in FS's PID namespace. Its caller
+	// may not hold ProtectChildWait, so an explicit reap request must leave it.
+	time.Sleep(50 * time.Millisecond)
+	zr.nsenterReapReq()
+	time.Sleep(50 * time.Millisecond)
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("reaper claimed a helper waited by its caller: %v", err)
+	}
+}
