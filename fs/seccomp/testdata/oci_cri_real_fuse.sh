@@ -78,7 +78,7 @@ p = pathlib.Path(sys.argv[1])
 with tarfile.open(p/'layer.tar', 'w') as layer:
     layer.add(p/'image', arcname='.')
 digest = hashlib.sha256((p/'layer.tar').read_bytes()).hexdigest()
-config = {'architecture':'amd64','os':'linux','config':{'Entrypoint':['/bin/probe','pause']},'rootfs':{'type':'layers','diff_ids':['sha256:'+digest]}}
+config = {'architecture':'amd64','os':'linux','config':{'Entrypoint':['/bin/probe','pause'],'Env':['PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin']},'rootfs':{'type':'layers','diff_ids':['sha256:'+digest]}}
 (p/'config.json').write_text(json.dumps(config))
 manifest = [{'Config':'config.json','RepoTags':['localhost/proof:cri'],'Layers':['layer.tar']}]
 (p/'manifest.json').write_text(json.dumps(manifest))

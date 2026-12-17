@@ -4505,3 +4505,29 @@ systemd FD Store 为 80，节点 Ready。没有新增 `special-proof-*` cgroup�
 挂载后，已清理本机与 218 宿主的本轮测试二进制。此结果覆盖已安装的本地
 测试镜像，尚不能代表已发布镜像或 youki 的 `hostUsers:false` Kubernetes
 工作负载。
+
+### 218 已安装三运行时的 containerd shim 与 CRI 回归（2026-12-17）
+
+在 Helm revision 72 上，用私有 mount/PID namespace 和专用临时目录运行
+`TestOCIRealFuseIntegration` 的 `containerd-shim`、`containerd-CRI`
+子测试。测试使用宿主已安装的 FS、wrapper、prep、hook，另启隔离的
+containerd；上游运行时为官方 youki 0.8.0 musl、镜像内 runc 和
+crun 1.30.1。shim 子测试的三种运行时均通过，容器内探针确认真实
+`sysruncfs` 并写出预期结果。
+
+CRI 首次运行到 youki sandbox 创建时失败，报
+`PATH environment variable is not set`。原因是测试脚本生成的临时
+OCI 镜像只设置 `Entrypoint`，未设置进程 `Env`；此错误不来自安装的
+wrapper。已为该测试镜像补上常规 `PATH`，重新运行后，三个运行时各自
+通过 CRI sandbox 创建、应用启动、真实 FUSE 读取、正常退出及清理；
+测试日志分别出现 `CRI app read real FUSE at startup with` 对应路径，
+整体 `PASS`。
+
+测试前后 35 个既有 FS Pod 的 UID、Ready 状态和重启数一致，宿主
+sysrunc、FS、broker、snapshotter 服务活跃，broker PID 保持
+`1729785`、systemd FD Store 为 80，节点 Ready。没有新增测试 cgroup；
+先前存在的 `special-proof-1797340900926094730` 和
+`containerd-proof-1-1797388631935890380` 未动。确认无测试进程和挂载后，
+本机及 218 宿主的具名测试目录已清理。本节证明本地安装二进制与隔离
+containerd 的 shim/CRI 路径；不等同于发布制品或 youki
+`hostUsers:false` Kubernetes Pod 的验收。
