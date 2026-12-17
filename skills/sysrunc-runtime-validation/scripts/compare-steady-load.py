@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""在同一节点读取真实 cgroup 计数，比较直连与 Sysrunc FS 的 proc 读取。"""
+"""在同一节点读取真实 cgroup 计数，比较直连、adapter 空载与 FS 的 proc 读取。"""
 import argparse
 import csv
 import json
@@ -53,8 +53,10 @@ def main():
     parser.add_argument("--namespace", default="default")
     parser.add_argument("--agent-pod", required=True)
     parser.add_argument("--direct-pod", required=True)
+    parser.add_argument("--plain-pod")
     parser.add_argument("--fs-pod", required=True)
     parser.add_argument("--direct-runtime-class", required=True)
+    parser.add_argument("--plain-runtime-class")
     parser.add_argument("--fs-runtime-class", required=True)
     parser.add_argument("--resource", choices=("/proc/cpuinfo", "/proc/meminfo"), required=True)
     parser.add_argument("--reads", type=int, default=1000)
@@ -63,12 +65,20 @@ def main():
     args = parser.parse_args()
     if args.reads < 1 or args.idle_seconds <= 0:
         parser.error("--reads 和 --idle-seconds 必须大于零")
+    if bool(args.plain_pod) != bool(args.plain_runtime_class):
+        parser.error("--plain-pod 和 --plain-runtime-class 必须同时设置")
 
     global KUBECTL, AGENT, PODS
     KUBECTL = ["kubectl", "--kubeconfig", args.kubeconfig, "-n", args.namespace]
     AGENT = args.agent_pod
-    PODS = {"direct": args.direct_pod, "fs": args.fs_pod}
-    for mode, runtime_class in (("direct", args.direct_runtime_class), ("fs", args.fs_runtime_class)):
+    PODS = {"direct": args.direct_pod}
+    runtime_classes = {"direct": args.direct_runtime_class}
+    if args.plain_pod:
+        PODS["plain"] = args.plain_pod
+        runtime_classes["plain"] = args.plain_runtime_class
+    PODS["fs"] = args.fs_pod
+    runtime_classes["fs"] = args.fs_runtime_class
+    for mode, runtime_class in runtime_classes.items():
         pod = json.loads(run(*KUBECTL, "get", "pod", PODS[mode], "-o", "json"))
         if pod["spec"].get("runtimeClassName") != runtime_class:
             raise ValueError(f"{PODS[mode]} RuntimeClass 不符合预期")
@@ -82,14 +92,12 @@ def main():
     service_cgroup = host("systemctl", "show", "sysrunc-fs.service", "-p", "ControlGroup", "--value")
     if not service_cgroup.startswith("/system.slice/"):
         raise ValueError(f"unexpected FS cgroup: {service_cgroup}")
-    paths = {
-        "daemon": "/sys/fs/cgroup" + service_cgroup,
-        "direct": pod_cgroup(PODS["direct"]),
-        "fs": pod_cgroup(PODS["fs"]),
-    }
+    paths = {"daemon": "/sys/fs/cgroup" + service_cgroup}
+    paths.update({mode: pod_cgroup(pod) for mode, pod in PODS.items()})
     print(json.dumps(paths, ensure_ascii=False), flush=True)
     rows = []
-    for sequence, mode in enumerate(("idle", "direct", "fs", "fs", "direct", "idle")):
+    order = list(PODS)
+    for sequence, mode in enumerate(("idle", *order, *reversed(order), "idle")):
         before = snapshot(paths)
         start = time.perf_counter()
         if mode == "idle":

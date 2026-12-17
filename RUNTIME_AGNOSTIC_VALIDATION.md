@@ -4929,3 +4929,39 @@ revision 87 安装器因重新构建的 OCI 工具等制品发生变化，按既
 （含本轮测试 Pod）名称、UID、Ready、重启数均未变化；升级后 FS error
 级别日志为空。删除两只具名测试 Pod 后，原有 35 个 FS Pod 均 Ready，
 broker FD Store 回到 80，节点与 Sysrunc/FS/broker 服务正常。
+
+### 218 crun 直连、adapter 空载与 FS 三模式持续负载对照（2026-12-17）
+
+为区分 OCI adapter 本身与虚拟文件服务的开销，在 revision 88 上使用同一
+BusyBox 1.36、同一节点的三只具名 Pod：直连 `crun`、`sysrunc-crun`
+且不启用 FS、`sysrunc-crun` 且启用 FS。脚本确认前两只 Pod 的目标文件
+没有 `sysruncfs` 挂载，第三只有真实挂载。三只 Pod 均 Ready；
+`/proc/cpuinfo` 和 `/proc/meminfo` 分别按空闲、直连、adapter 空载、
+FS、FS、adapter 空载、直连、空闲顺序采样。每个工作阶段新起
+1000 次 BusyBox `cat`；从宿主实际应用与 FS 服务 cgroup 读取 CPU 和
+内存计数。下表为每种路径两段均值，FS 服务 CPU 是同一时间窗口的原始
+增量。
+
+| 文件 | 路径 | 1000 次墙钟 | 应用 cgroup CPU | FS 服务 cgroup CPU |
+| --- | --- | ---: | ---: | ---: |
+| cpuinfo | crun 直连 | 3.338 s | 3.086 s | 0.159 s |
+| cpuinfo | crun + adapter 空载 | 3.570 s | 3.142 s | 0.327 s |
+| cpuinfo | crun + adapter + FS | 4.414 s | 1.904 s | 6.054 s |
+| meminfo | crun 直连 | 1.840 s | 1.616 s | 0.087 s |
+| meminfo | crun + adapter 空载 | 2.108 s | 1.686 s | 0.098 s |
+| meminfo | crun + adapter + FS | 4.501 s | 1.872 s | 4.040 s |
+
+两次空闲 10 秒窗口的 FS 服务 CPU 为：cpuinfo 1.195/0.834 秒，
+meminfo 1.335/1.076 秒。adapter 空载与直连的应用 CPU 接近，
+FS 模式则使服务 CPU 和总墙钟明显增加；这与虚拟 `/proc` 读取路径相符。
+节点原有 35 个 FS Pod 同时运行，FS 服务 CPU 包含其他请求，不能将
+全部数值归因于这一只测试 Pod。直连 `crun` 的默认 snapshotter 与
+`sysrunc-crun` 的 `sysrunc` snapshotter 不同，Pod 内存基线差异也不能
+归因于 adapter。此次只覆盖 crun 的高频读取负载，仍不能推断三种运行时
+的隔离空闲常驻负载。逐段原始计数见
+`skills/sysrunc-runtime-validation/data/k8s-steady-crun-three-mode-cpuinfo-218-20261217.csv`
+和 `k8s-steady-crun-three-mode-meminfo-218-20261217.csv`。
+
+采样脚本原双 Pod 参数用 20 次读取和 1 秒空闲窗口在 218 复核通过；
+三 Pod 参数完成上述全量采样。三只具名 Pod 已删除；原有 FS 注解 Pod
+35/35 Ready，节点 Ready，FS 与 broker active，broker FD Store 为 80。

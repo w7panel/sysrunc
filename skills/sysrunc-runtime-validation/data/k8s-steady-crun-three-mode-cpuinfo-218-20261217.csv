@@ -1,0 +1,9 @@
+sequence,mode,resource,reads,wall_s,daemon_cpu_ms,daemon_memory_before_kib,daemon_memory_after_kib,direct_cpu_ms,direct_memory_before_kib,direct_memory_after_kib,plain_cpu_ms,plain_memory_before_kib,plain_memory_after_kib,fs_cpu_ms,fs_memory_before_kib,fs_memory_after_kib
+0,idle,/proc/cpuinfo,0,10.00007,1195.381,277920,282304,0.0,476,476,0.0,3284,3284,0.0,3276,3276
+1,direct,/proc/cpuinfo,1000,3.293576,163.651,283240,282312,3093.853,476,940,0.0,3284,3284,0.0,3276,3276
+2,plain,/proc/cpuinfo,1000,3.563089,151.639,283756,283244,0.0,588,476,3121.769,3284,4948,0.0,3276,3276
+3,fs,/proc/cpuinfo,1000,4.423843,6045.282,282316,255276,0.0,476,476,0.0,3676,3676,1920.422,3276,3976
+4,fs,/proc/cpuinfo,1000,4.404,6062.991,253816,253372,0.0,476,476,0.0,3676,3676,1887.64,3668,4324
+5,plain,/proc/cpuinfo,1000,3.576851,502.415,253060,254220,0.0,476,476,3161.581,3676,4136,0.0,3668,3668
+6,direct,/proc/cpuinfo,1000,3.383352,153.698,256952,266588,3078.18,476,1248,0.0,3676,3676,0.0,3668,3668
+7,idle,/proc/cpuinfo,0,10.000069,833.921,270008,273864,0.0,632,476,0.0,3676,3676,0.0,3668,3668

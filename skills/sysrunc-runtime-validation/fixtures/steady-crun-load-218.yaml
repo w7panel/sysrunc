@@ -18,6 +18,23 @@ spec:
 apiVersion: v1
 kind: Pod
 metadata:
+  name: sysrunc-steady-crun-plain-218
+  namespace: default
+  labels:
+    app: sysrunc-steady-load-218
+spec:
+  nodeName: server1
+  runtimeClassName: sysrunc-crun
+  restartPolicy: Always
+  containers:
+    - name: app
+      image: docker.io/library/busybox:1.36
+      imagePullPolicy: IfNotPresent
+      command: ["/bin/sleep", "3600"]
+---
+apiVersion: v1
+kind: Pod
+metadata:
   name: sysrunc-steady-crun-fs-218
   namespace: default
   labels:
