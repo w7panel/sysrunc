@@ -232,3 +232,14 @@ host network and mount namespaces and read the same key in another Pod.
 Require only the test Pod to see the changed value, then verify restoration.
 
 Do not infer L1 success from L0, systemd success from Docker, or ordinary container success from an FS enabled workload. Use `RUNTIME_AGNOSTIC_VALIDATION.md` for this branch's recorded evidence and open validation gaps.
+
+For a runc/crun/youki performance comparison, report Kubernetes Pod
+create-to-Ready separately from direct OCI `run` time. Use the same cached
+image, OCI spec, node, and trivial command for each runtime; warm up first,
+rotate execution order, and collect repeated wall time, user/system CPU,
+and peak RSS. A Python `wait4` child can inherit the Python parent's memory
+peak before `exec`, so measure runtime peak RSS with GNU `/usr/bin/time -f %M`
+in a separate identical sequence. Keep steady Pod memory and containerd shim
+RSS separate from the short-lived OCI runtime process. Unmount the temporary
+containerd image snapshot and remove runtime state after testing. The 218
+direct OCI results and their limits are in `RUNTIME_AGNOSTIC_VALIDATION.md`.
