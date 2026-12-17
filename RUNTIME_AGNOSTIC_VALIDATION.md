@@ -5072,3 +5072,9 @@ drop-in 已删除；Helm revision 90 恢复
 `admission.additionalRuntimeClasses=[]`，K3s 重启后确认测试 handler
 消失。测试前后原有 35 个 FS Pod 的 UID、Ready 和重启数完全一致；
 节点 Ready，FS/broker active，broker FD Store 为 80。
+
+随后将 `compare-steady-load.py` 的挂载检查从“mountinfo 中出现匹配行”
+改为同时要求目标文件 `stat` 的设备号与该 `sysruncfs` 挂载的设备号
+一致，避免把被后续挂载覆盖的旧记录当成有效挂载。纯解析检查对可见与
+被覆盖设备分别返回真、假；218 revision 90 上三只 crun Pod 各 5 次
+cpuinfo 读取的短测通过，测试 Pod 已删除，broker FD Store 回到 80。

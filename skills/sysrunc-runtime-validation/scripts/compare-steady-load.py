@@ -3,6 +3,7 @@
 import argparse
 import csv
 import json
+import os
 import shlex
 import subprocess
 import time
@@ -55,6 +56,21 @@ def seccomp_mode(pod, status_path):
     return int(fields[1])
 
 
+def effective_sysruncfs_mount(mountinfo, resource, device):
+    visible_device = f"{os.major(device)}:{os.minor(device)}"
+    for line in mountinfo.splitlines():
+        if " - " not in line:
+            continue
+        mount, filesystem = line.split(" - ", 1)
+        fields = mount.split()
+        fs_fields = filesystem.split()
+        if (len(fields) >= 5 and len(fs_fields) >= 2 and
+                fields[2] == visible_device and fields[4] == resource and
+                fs_fields[:2] == ["fuse", "sysruncfs"]):
+            return True
+    return False
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--kubeconfig", required=True)
@@ -93,7 +109,8 @@ def main():
         if pod["status"].get("phase") != "Running":
             raise ValueError(f"{PODS[mode]} 尚未运行")
         mountinfo = run(*KUBECTL, "exec", PODS[mode], "--", "cat", "/proc/self/mountinfo")
-        mounted = any(f" {args.resource} " in line and "sysruncfs" in line for line in mountinfo.splitlines())
+        device = int(run(*KUBECTL, "exec", PODS[mode], "--", "stat", "-c", "%d", args.resource))
+        mounted = effective_sysruncfs_mount(mountinfo, args.resource, device)
         if mounted != (mode == "fs"):
             raise ValueError(f"{PODS[mode]} 的 {args.resource} 挂载不符合预期")
 
