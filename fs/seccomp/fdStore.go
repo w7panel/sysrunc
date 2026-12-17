@@ -25,6 +25,8 @@ type fdStore struct {
 	timeout time.Duration
 }
 
+func (s *fdStore) Close() error { return s.bus.Close() }
+
 type storedFD struct {
 	Name      string
 	Mode      uint32

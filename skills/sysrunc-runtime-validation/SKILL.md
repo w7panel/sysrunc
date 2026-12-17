@@ -203,6 +203,12 @@ DaemonSet probe and all host components on the target node.
    unregistration with both default runc and crun, plus an installed-node
    broker restart. The 218 local-image Helm revision 69 results are in that
    validation document.
+   For same-name listener replacement, inject a failed new FD Store add in
+   an isolated test and require the old broker FD and stored copy to remain
+   usable; then retry replacement after the store recovers. On a shared
+   host, validate normal registration with fresh runc and crun Pods rather
+   than disrupting systemd FD Store. The 218 revision 70 result and its
+   simulated-failure boundary are in the validation document.
    The earlier 218 installed-node FS-crash result in
    `RUNTIME_AGNOSTIC_VALIDATION.md` used a directly staged source binary;
    a later local-image Helm upgrade preserved all 35 existing FS Pods and

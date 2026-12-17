@@ -4303,3 +4303,45 @@ and sandbox unregistration, and both counts returned to 80. All 35
 preexisting FS Pod names, UIDs, readiness states, and restart counts matched
 the pre-test baseline byte for byte. This fills the fresh default-runc
 registration check for local Helm revision 69; the image is not published.
+
+### 218 broker replacement rollback (2026-12-17)
+
+Code review found that replacing a same-name listener removed and closed the
+old broker FD before the new FD was confirmed in systemd FD Store. If the
+new store operation failed, `get` returned `listener not found` for the
+previously healthy listener. A focused test first reproduced this failure
+with a store that rejects its second add. The broker now keeps the old FD
+available while it tries the replacement; on failure it removes any
+uncertain new copy and re-adds the old one to systemd. The test then checks
+that the old FD still carries data, the store has one copy, and a later
+replacement succeeds after the simulated store failure clears. The focused
+test, full `go test ./...` in `fs`, and the `fs/seccomp` race suite passed.
+
+A local image based on revision 69 contained only the new FS binary. Tag
+`it-218-broker-fdstore-rollback-20261217` had image ID
+`sha256:a10c6f7a08bcb6a6552061f061ac284fe283cc202fd7d3735a612bf496ba4ec7`;
+the image and installed host FS SHA-256 were both
+`250c86945f9b03451bbd7c2948ce70e6e525d8abc235ff4b92f3f9b3cf448eaf`.
+The compressed archive matched its SHA-256 on 218 before local import.
+Helm revision 70 installed it. The installer Pod became Ready, had the
+completion marker, and logged `Done.`. Broker, FS, wrapper, and snapshotter
+were active; the broker and systemd FD Store each held 80 listeners. FS
+recovery scanned 80 candidates, attempted 190 recoveries, reported 143
+successes, 47 unsupported, and zero failures. All 35 existing FS Pod names,
+UIDs, Ready states, and restart counts matched the pre-upgrade baseline.
+
+Two disposable `hostUsers:false` FS Pods started together, one with the
+default CRI handler selecting the upstream runc adapter and one with the
+`sysrunc-crun` handler. Both received `Localhost/sysrunc-fs.json`, had a
+nonidentity UID map, `Seccomp: 2`, 14 `sysruncfs` mounts, a readable virtual
+hostname, HTTP 200, stable UIDs, Ready state, and zero restarts beyond 30
+seconds. Their UIDs were `5bb8e5dd-8492-49e8-b94c-c2fb8c975ee0` and
+`8ccd2799-13b9-4740-b346-8e8c382063e3`. Broker and FD Store counts rose
+from 80 to 84 and remained equal. After deleting both Pods, FS logged four
+unregistrations and both counts returned to 80. The 35 existing FS Pod
+identities and restart counts still matched baseline; original runc/crun
+virtual reads and HTTP probes worked, Ubuntu and Rocky systemd reported
+`running`, and the node stayed Ready. The transfer archive was removed from
+218. The forced store failure was tested in process with a rejecting store;
+it was not injected into the shared host systemd manager. This remains a
+local-image result, not a published-artifact validation.

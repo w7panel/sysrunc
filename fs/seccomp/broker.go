@@ -24,10 +24,17 @@ type FDBroker struct {
 	listener  *net.UnixListener
 	lock      *os.File
 	fds       map[string]int
-	store     *fdStore
+	store     brokerListenerStore
 	closed    bool
 	closeOnce sync.Once
 	closeErr  error
+}
+
+type brokerListenerStore interface {
+	add(int, string) error
+	remove(int) error
+	entries() ([]storedFD, error)
+	Close() error
 }
 
 type brokerMessage struct {
@@ -190,7 +197,7 @@ func (b *FDBroker) Close() error {
 			delete(b.fds, name)
 		}
 		if b.store != nil {
-			if err := b.store.bus.Close(); b.closeErr == nil {
+			if err := b.store.Close(); b.closeErr == nil {
 				b.closeErr = err
 			}
 		}
@@ -231,18 +238,25 @@ func (b *FDBroker) addListener(name string, fd int) error {
 				return fmt.Errorf("remove previous stored listener: %w", err)
 			}
 		}
-		b.mu.Lock()
-		unix.Close(old)
-		delete(b.fds, name)
-		b.mu.Unlock()
 	}
 	if b.store != nil {
 		if err := b.store.add(fd, name); err != nil {
-			_ = b.store.remove(fd)
-			return fmt.Errorf("store listener: %w", err)
+			failure := fmt.Errorf("store listener: %w", err)
+			if cleanupErr := b.store.remove(fd); cleanupErr != nil {
+				failure = errors.Join(failure, fmt.Errorf("remove rejected listener: %w", cleanupErr))
+			}
+			if exists {
+				if restoreErr := b.store.add(old, name); restoreErr != nil {
+					failure = errors.Join(failure, fmt.Errorf("restore previous stored listener: %w", restoreErr))
+				}
+			}
+			return failure
 		}
 	}
 	b.mu.Lock()
+	if exists {
+		unix.Close(old)
+	}
 	b.fds[name] = fd
 	b.mu.Unlock()
 	return nil

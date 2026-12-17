@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -214,5 +215,110 @@ func TestFDBrokerReadsContinueWhileRegistrationWaits(t *testing.T) {
 	locked = false
 	if err := <-addDone; err != nil {
 		t.Fatal(err)
+	}
+}
+
+type rejectingBrokerStore struct {
+	mu       sync.Mutex
+	fds      map[int]string
+	addCount int
+}
+
+func (s *rejectingBrokerStore) add(fd int, name string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.addCount++
+	if s.addCount == 2 {
+		return fmt.Errorf("simulated systemd store failure")
+	}
+	s.fds[fd] = name
+	return nil
+}
+
+func (s *rejectingBrokerStore) remove(fd int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.fds, fd)
+	return nil
+}
+
+func (s *rejectingBrokerStore) entries() ([]storedFD, error) { return nil, nil }
+func (s *rejectingBrokerStore) Close() error                 { return nil }
+
+func (s *rejectingBrokerStore) count() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.fds)
+}
+
+func TestFDBrokerReplacementFailureRetainsPreviousListener(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "broker.sock")
+	broker, err := NewFDBroker(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &rejectingBrokerStore{fds: make(map[int]string)}
+	broker.store = store
+	done := make(chan error, 1)
+	go func() { done <- broker.Serve() }()
+	defer func() {
+		broker.Close()
+		if err := <-done; err != nil && !errors.Is(err, net.ErrClosed) {
+			t.Errorf("broker serve: %v", err)
+		}
+	}()
+	name, err := (listenerIdentity{container: "replace", initPID: 11, initStart: 22}).name()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var first, second [2]int
+	if err := unix.Pipe2(first[:], unix.O_CLOEXEC); err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(first[0])
+	defer unix.Close(first[1])
+	if err := unix.Pipe2(second[:], unix.O_CLOEXEC); err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(second[0])
+	defer unix.Close(second[1])
+	client := NewBrokerClient(path)
+	if err := client.Add(first[0], name); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Add(second[0], name); err == nil {
+		t.Fatal("replacement unexpectedly succeeded")
+	}
+	fd, err := client.Get(name)
+	if err != nil {
+		t.Fatalf("previous listener disappeared after failed replacement: %v", err)
+	}
+	defer unix.Close(fd)
+	if _, err := unix.Write(first[1], []byte("old")); err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]byte, 3)
+	if n, err := unix.Read(fd, buf); err != nil || n != 3 || string(buf) != "old" {
+		t.Fatalf("previous listener content = %q (%d): %v", buf, n, err)
+	}
+	if got := store.count(); got != 1 {
+		t.Fatalf("stored listener count after rollback = %d, want 1", got)
+	}
+	if err := client.Add(second[0], name); err != nil {
+		t.Fatalf("replacement did not succeed after store recovered: %v", err)
+	}
+	replaced, err := client.Get(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(replaced)
+	if _, err := unix.Write(second[1], []byte("new")); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := unix.Read(replaced, buf); err != nil || n != 3 || string(buf) != "new" {
+		t.Fatalf("replacement listener content = %q (%d): %v", buf, n, err)
+	}
+	if got := store.count(); got != 1 {
+		t.Fatalf("stored listener count after replacement = %d, want 1", got)
 	}
 }
