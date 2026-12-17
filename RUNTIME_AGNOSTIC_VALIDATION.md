@@ -4837,3 +4837,40 @@ Ready，15 个 FS 轮次全部通过真实挂载与读取检查，所有具名�
 副本，重启 K3s 并确认临时 handler 已从加载配置中消失。`server1` Ready，
 `sysrunc`、FS 与 broker 服务 active，broker FD Store 为 80；原有 35 个 FS
 Pod 相比测试前名称、UID、Ready 和重启数均未变化。
+
+### 218 高频虚拟 `/proc` 读取的持续负载对照（2026-12-17）
+
+为补查上节的常驻负载缺口，使用两只同节点 BusyBox 1.36 Pod：
+`sysrunc-steady-crun-direct-218` 使用直连 `crun`，
+`sysrunc-steady-crun-fs-218` 使用 `sysrunc-crun` 并启用 FS。
+前者的 `/proc/cpuinfo` 无 `sysruncfs` 挂载，后者有真实 FUSE 挂载。
+两者均不设置 `hostUsers`、均为 1/1 Ready。节点原有 35 个 FS Pod 继续
+运行，故这不是隔离 daemon 的实验；直连 `crun` 与 `sysrunc-crun` 使用的
+snapshotter 也不同，Pod 内存差值不能单独归因于 FS。
+
+对 `/proc/cpuinfo` 和 `/proc/meminfo` 各执行空闲 10 秒、直连 1000 次、
+FS 1000 次、FS 1000 次、直连 1000 次、空闲 10 秒。每一段从宿主真实
+cgroup `cpu.stat` 和 `memory.current` 读取 FS 服务与两只应用容器的
+前后计数；每次读取均用新的 BusyBox `cat` 进程。原始数据见
+`skills/sysrunc-runtime-validation/data/k8s-steady-proc-load-218-20261217.csv`，
+复测脚本和 Pod fixture 位于同一 skill。下表是两段 1000 次读取的均值，
+daemon CPU 包含同一时段其他 FS 工作负载。
+
+| 资源 | 路径 | 1000 次墙钟 | 应用 cgroup CPU | FS daemon cgroup CPU |
+| --- | --- | ---: | ---: | ---: |
+| `/proc/cpuinfo` | crun 直连 | 3.382 s | 3.126 s | 0.630 s |
+| `/proc/cpuinfo` | crun + FS | 8.184 s | 2.069 s | 10.536 s |
+| `/proc/meminfo` | crun 直连 | 1.839 s | 1.591 s | 0.101 s |
+| `/proc/meminfo` | crun + FS | 4.991 s | 1.914 s | 5.119 s |
+
+两段空闲窗口的 FS daemon CPU 分别为：`cpuinfo` 试验 0.495/0.812 秒
+（每 10 秒），`meminfo` 试验 0.628/1.000 秒（每 10 秒）。因此高频
+虚拟 `/proc` 读取确实使 FS 服务 CPU 明显增加；这不是 systemd 空闲时
+CPU 100% 的证据。daemon `memory.current` 在 259–289 MiB 间波动，
+无法从共享服务和页面缓存中分离出单个测试 Pod 的增量。`cpuinfo` 直连
+和虚拟文件约为 111930/111929 字节，`meminfo` 约为 1672/957 字节；
+虚拟化内容与长度不同，不能把墙钟差值解释为纯 adapter 开销。
+
+脚本的参数化版本通过 20 次读取、1 秒空闲的短测核对；测试后删除两只
+Pod，broker FD Store 回到 80，原有 35 个 FS Pod 仍全部 Ready。
+本轮定位到高频虚拟文件读取的负载成本，尚未实现或验证降低该成本的改动。

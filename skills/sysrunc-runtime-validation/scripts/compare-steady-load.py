@@ -1,0 +1,117 @@
+#!/usr/bin/env python3
+"""在同一节点读取真实 cgroup 计数，比较直连与 Sysrunc FS 的 proc 读取。"""
+import argparse
+import csv
+import json
+import shlex
+import subprocess
+import time
+
+KUBECTL = []
+AGENT = ""
+PODS = {}
+
+
+def run(*args):
+    result = subprocess.run(args, text=True, capture_output=True)
+    if result.returncode:
+        raise RuntimeError(f"{args}: {result.stderr}")
+    return result.stdout.strip()
+
+
+def host(*args):
+    return run(*KUBECTL, "exec", AGENT, "--", "nsenter", "-t", "1", "-m", "-p", "-r", "--", *args)
+
+
+def pod_cgroup(pod):
+    info = json.loads(run(*KUBECTL, "get", "pod", pod, "-o", "json"))
+    cid = info["status"]["containerStatuses"][0]["containerID"].split("://", 1)[1]
+    runtime = json.loads(host("k3s", "crictl", "inspect", cid))
+    pid = runtime["info"]["pid"]
+    line = host("cat", f"/proc/{pid}/cgroup")
+    path = line.split("::", 1)[1]
+    if not path.startswith("/kubepods.slice/") or "\n" in path:
+        raise ValueError(f"unexpected cgroup: {path}")
+    return "/sys/fs/cgroup" + path
+
+
+def snapshot(paths):
+    script = "\n".join(
+        f"awk '$1 == \"usage_usec\" {{print $2}}' {shlex.quote(path + '/cpu.stat')}; "
+        f"cat {shlex.quote(path + '/memory.current')}"
+        for path in paths.values()
+    )
+    values = [int(value) for value in host("sh", "-c", script).splitlines()]
+    if len(values) != len(paths) * 2:
+        raise ValueError(f"unexpected snapshot: {values}")
+    return {name: (values[2 * i], values[2 * i + 1]) for i, name in enumerate(paths)}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--kubeconfig", required=True)
+    parser.add_argument("--namespace", default="default")
+    parser.add_argument("--agent-pod", required=True)
+    parser.add_argument("--direct-pod", required=True)
+    parser.add_argument("--fs-pod", required=True)
+    parser.add_argument("--direct-runtime-class", required=True)
+    parser.add_argument("--fs-runtime-class", required=True)
+    parser.add_argument("--resource", choices=("/proc/cpuinfo", "/proc/meminfo"), required=True)
+    parser.add_argument("--reads", type=int, default=1000)
+    parser.add_argument("--idle-seconds", type=float, default=10)
+    parser.add_argument("--output", required=True)
+    args = parser.parse_args()
+    if args.reads < 1 or args.idle_seconds <= 0:
+        parser.error("--reads 和 --idle-seconds 必须大于零")
+
+    global KUBECTL, AGENT, PODS
+    KUBECTL = ["kubectl", "--kubeconfig", args.kubeconfig, "-n", args.namespace]
+    AGENT = args.agent_pod
+    PODS = {"direct": args.direct_pod, "fs": args.fs_pod}
+    for mode, runtime_class in (("direct", args.direct_runtime_class), ("fs", args.fs_runtime_class)):
+        pod = json.loads(run(*KUBECTL, "get", "pod", PODS[mode], "-o", "json"))
+        if pod["spec"].get("runtimeClassName") != runtime_class:
+            raise ValueError(f"{PODS[mode]} RuntimeClass 不符合预期")
+        if pod["status"].get("phase") != "Running":
+            raise ValueError(f"{PODS[mode]} 尚未运行")
+        mountinfo = run(*KUBECTL, "exec", PODS[mode], "--", "cat", "/proc/self/mountinfo")
+        mounted = any(f" {args.resource} " in line and "sysruncfs" in line for line in mountinfo.splitlines())
+        if mounted != (mode == "fs"):
+            raise ValueError(f"{PODS[mode]} 的 {args.resource} 挂载不符合预期")
+
+    service_cgroup = host("systemctl", "show", "sysrunc-fs.service", "-p", "ControlGroup", "--value")
+    if not service_cgroup.startswith("/system.slice/"):
+        raise ValueError(f"unexpected FS cgroup: {service_cgroup}")
+    paths = {
+        "daemon": "/sys/fs/cgroup" + service_cgroup,
+        "direct": pod_cgroup(PODS["direct"]),
+        "fs": pod_cgroup(PODS["fs"]),
+    }
+    print(json.dumps(paths, ensure_ascii=False), flush=True)
+    rows = []
+    for sequence, mode in enumerate(("idle", "direct", "fs", "fs", "direct", "idle")):
+        before = snapshot(paths)
+        start = time.perf_counter()
+        if mode == "idle":
+            time.sleep(args.idle_seconds)
+        else:
+            script = f'i=0; while [ "$i" -lt {args.reads} ]; do cat {args.resource} >/dev/null; i=$((i+1)); done'
+            run(*KUBECTL, "exec", PODS[mode], "--", "sh", "-ec", script)
+        wall = time.perf_counter() - start
+        after = snapshot(paths)
+        row = {"sequence": sequence, "mode": mode, "resource": args.resource,
+               "reads": 0 if mode == "idle" else args.reads, "wall_s": round(wall, 6)}
+        for name in paths:
+            row[name + "_cpu_ms"] = round((after[name][0] - before[name][0]) / 1000, 3)
+            row[name + "_memory_before_kib"] = before[name][1] // 1024
+            row[name + "_memory_after_kib"] = after[name][1] // 1024
+        rows.append(row)
+        print(json.dumps(row, ensure_ascii=False), flush=True)
+    with open(args.output, "w", newline="") as output:
+        writer = csv.DictWriter(output, fieldnames=rows[0].keys(), lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+if __name__ == "__main__":
+    main()
