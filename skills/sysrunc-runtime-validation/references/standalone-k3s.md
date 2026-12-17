@@ -13,7 +13,9 @@ The Deployment is named `default/sysrunc-standalone-k3s-disk-218` and has a
 dedicated `disk-default` 20Gi PVC of the same name. The older
 `default/sysrunc-standalone-k3s-218` Deployment and its 8Gi `local-path` PVC
 remain a separate historical test; do not mutate that bound PVC to switch
-storage classes. The new Deployment uses `Recreate`
+storage classes. On 218 that `local-path` claim exposed the host filesystem
+despite its 8Gi request; the new Longhorn claim exposes a separate 20Gi
+filesystem. The new Deployment uses `Recreate`
 so two K3s servers do not write the same data directory concurrently.
 
 1. Check the 218 kubeconfig, installed Sysrunc image and FS binary digest,

@@ -3769,6 +3769,16 @@ container also saw this 20Gi filesystem and retained its marker. The 218
 host PID 1 mount namespace reported 276G available on its 878G root
 filesystem. At this check, disk pressure was therefore in neither the new
 test PVC nor the host root filesystem.
+The older standalone test's `local-path` PVC requested 8Gi, but its
+`/var/lib/rancher/k3s` reported the host's 878G filesystem (594G used,
+276G available); that request did not enforce an 8Gi filesystem limit.
+The new `disk-default` PVC is a distinct 20Gi Longhorn filesystem. The
+current outer sandbox ID
+`d0e007e599f7439a31da5e62ba0c9be8e181e84516f1a5770f9de9739578bf6d`
+matched the new Pod UID, reported `runtimeHandler: sysrunc`, and used
+containerd's `sysrunc` snapshotter. Its host runtime selector pointed to
+`/usr/bin/sysrunc-oci-runtime`, whose `.runtime` file selected the upstream
+`/usr/bin/sysrunc` binary.
 
 This is an installed 218 test of the rootfs-backed standalone K3s workload
 and 20Gi `disk-default` storage. It does not exercise a first-time host
