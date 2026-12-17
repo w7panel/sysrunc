@@ -20,10 +20,12 @@ import (
 // replacing a crashed manager.
 type FDBroker struct {
 	mu        sync.Mutex
+	opMu      sync.Mutex
 	listener  *net.UnixListener
 	lock      *os.File
 	fds       map[string]int
 	store     *fdStore
+	closed    bool
 	closeOnce sync.Once
 	closeErr  error
 }
@@ -180,7 +182,9 @@ func HandoffFDBrokerToSystemd(path string) error {
 func (b *FDBroker) Close() error {
 	b.closeOnce.Do(func() {
 		b.closeErr = b.listener.Close()
+		b.opMu.Lock()
 		b.mu.Lock()
+		b.closed = true
 		for name, fd := range b.fds {
 			unix.Close(fd)
 			delete(b.fds, name)
@@ -191,6 +195,7 @@ func (b *FDBroker) Close() error {
 			}
 		}
 		b.mu.Unlock()
+		b.opMu.Unlock()
 		if err := b.lock.Close(); b.closeErr == nil {
 			b.closeErr = err
 		}
@@ -208,6 +213,66 @@ func (b *FDBroker) Serve() error {
 	}
 }
 
+// A systemd FD Store operation can wait for D-Bus for over a minute. Keep
+// those writes serialized without blocking reads of already retained FDs.
+func (b *FDBroker) addListener(name string, fd int) error {
+	b.opMu.Lock()
+	defer b.opMu.Unlock()
+	b.mu.Lock()
+	if b.closed {
+		b.mu.Unlock()
+		return fmt.Errorf("FD broker is closed")
+	}
+	old, exists := b.fds[name]
+	b.mu.Unlock()
+	if exists {
+		if b.store != nil {
+			if err := b.store.remove(old); err != nil {
+				return fmt.Errorf("remove previous stored listener: %w", err)
+			}
+		}
+		b.mu.Lock()
+		unix.Close(old)
+		delete(b.fds, name)
+		b.mu.Unlock()
+	}
+	if b.store != nil {
+		if err := b.store.add(fd, name); err != nil {
+			_ = b.store.remove(fd)
+			return fmt.Errorf("store listener: %w", err)
+		}
+	}
+	b.mu.Lock()
+	b.fds[name] = fd
+	b.mu.Unlock()
+	return nil
+}
+
+func (b *FDBroker) removeListener(name string) error {
+	b.opMu.Lock()
+	defer b.opMu.Unlock()
+	b.mu.Lock()
+	if b.closed {
+		b.mu.Unlock()
+		return fmt.Errorf("FD broker is closed")
+	}
+	fd, exists := b.fds[name]
+	b.mu.Unlock()
+	if !exists {
+		return nil
+	}
+	if b.store != nil {
+		if err := b.store.remove(fd); err != nil {
+			return fmt.Errorf("remove stored listener: %w", err)
+		}
+	}
+	b.mu.Lock()
+	unix.Close(fd)
+	delete(b.fds, name)
+	b.mu.Unlock()
+	return nil
+}
+
 func (b *FDBroker) serveConn(conn *net.UnixConn) {
 	defer conn.Close()
 	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
@@ -222,79 +287,55 @@ func (b *FDBroker) serveConn(conn *net.UnixConn) {
 		}
 	}()
 	response := brokerMessage{}
-	var returnedFD int = -1
 	if request.Name != "" {
 		if _, err := parseListenerIdentity(request.Name); err != nil {
 			response.Error = err.Error()
 		}
 	}
 	if response.Error == "" {
-		b.mu.Lock()
 		switch request.Op {
 		case "add":
 			if request.Name == "" || len(received) != 1 {
 				response.Error = "add requires one named listener"
+			} else if err := b.addListener(request.Name, received[0]); err != nil {
+				response.Error = err.Error()
 			} else {
-				if old, ok := b.fds[request.Name]; ok {
-					if b.store != nil {
-						if err := b.store.remove(old); err != nil {
-							response.Error = fmt.Sprintf("remove previous stored listener: %v", err)
-						}
-					}
-					if response.Error == "" {
-						unix.Close(old)
-						delete(b.fds, request.Name)
-					}
-				}
-				if response.Error == "" && b.store != nil {
-					if err := b.store.add(received[0], request.Name); err != nil {
-						_ = b.store.remove(received[0])
-						response.Error = fmt.Sprintf("store listener: %v", err)
-					}
-				}
-				if response.Error == "" {
-					b.fds[request.Name] = received[0]
-					received = nil
-				}
+				received = nil
 			}
 		case "remove":
 			if request.Name == "" || len(received) != 0 {
 				response.Error = "remove requires a name and no descriptor"
-			} else if fd, ok := b.fds[request.Name]; ok {
-				if b.store != nil {
-					if err := b.store.remove(fd); err != nil {
-						response.Error = fmt.Sprintf("remove stored listener: %v", err)
-					}
-				}
-				if response.Error == "" {
-					unix.Close(fd)
-					delete(b.fds, request.Name)
-				}
+			} else if err := b.removeListener(request.Name); err != nil {
+				response.Error = err.Error()
 			}
 		case "list":
 			if len(received) != 0 || request.Name != "" {
 				response.Error = "list takes no arguments"
 			} else {
+				b.mu.Lock()
 				for name := range b.fds {
 					response.Names = append(response.Names, name)
 				}
+				b.mu.Unlock()
 				sort.Strings(response.Names)
 			}
 		case "get":
 			if request.Name == "" || len(received) != 0 {
 				response.Error = "get requires a name and no descriptor"
-			} else if fd, ok := b.fds[request.Name]; ok {
-				returnedFD = fd
 			} else {
+				b.mu.Lock()
+				if fd, ok := b.fds[request.Name]; ok {
+					// Keep the mutex until sendmsg duplicates the descriptor.
+					_ = writeBrokerMessage(conn, response, fd)
+					b.mu.Unlock()
+					return
+				}
+				b.mu.Unlock()
 				response.Error = "listener not found"
 			}
 		default:
 			response.Error = "invalid broker operation"
 		}
-		// Keep the mutex until sendmsg duplicates a returned descriptor.
-		_ = writeBrokerMessage(conn, response, returnedFD)
-		b.mu.Unlock()
-		return
 	}
 	_ = writeBrokerMessage(conn, response, -1)
 }

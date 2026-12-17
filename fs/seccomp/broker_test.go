@@ -2,10 +2,12 @@ package seccomp
 
 import (
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -128,5 +130,89 @@ func TestFDBrokerRequestDeadlinesCoverSystemdStore(t *testing.T) {
 	}
 	if got := brokerRequestTimeout("get"); got >= fdStoreOperationTimeout {
 		t.Fatalf("read-only broker deadline %s is unexpectedly long", got)
+	}
+}
+
+func TestFDBrokerReadsContinueWhileRegistrationWaits(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "broker.sock")
+	broker, err := NewFDBroker(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- broker.Serve() }()
+	defer func() {
+		broker.Close()
+		if err := <-done; err != nil && !errors.Is(err, net.ErrClosed) {
+			t.Errorf("broker serve: %v", err)
+		}
+	}()
+	client := NewBrokerClient(path)
+	first, err := (listenerIdentity{container: "first", initPID: 11, initStart: 22}).name()
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := (listenerIdentity{container: "second", initPID: 11, initStart: 22}).name()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var firstPipe, secondPipe [2]int
+	if err := unix.Pipe2(firstPipe[:], unix.O_CLOEXEC); err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(firstPipe[0])
+	defer unix.Close(firstPipe[1])
+	if err := unix.Pipe2(secondPipe[:], unix.O_CLOEXEC); err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(secondPipe[0])
+	defer unix.Close(secondPipe[1])
+	if err := client.Add(firstPipe[0], first); err != nil {
+		t.Fatal(err)
+	}
+
+	broker.opMu.Lock()
+	locked := true
+	defer func() {
+		if locked {
+			broker.opMu.Unlock()
+		}
+	}()
+	addDone := make(chan error, 1)
+	go func() { addDone <- client.Add(secondPipe[0], second) }()
+	select {
+	case err := <-addDone:
+		t.Fatalf("registration did not wait for the write lock: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	readDone := make(chan error, 1)
+	go func() {
+		names, err := client.List()
+		if err != nil {
+			readDone <- err
+			return
+		}
+		if len(names) != 1 || names[0] != first {
+			readDone <- fmt.Errorf("stored names during registration: %v", names)
+			return
+		}
+		fd, err := client.Get(first)
+		if err == nil {
+			unix.Close(fd)
+		}
+		readDone <- err
+	}()
+	select {
+	case err := <-readDone:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("existing listener queries blocked behind registration")
+	}
+	broker.opMu.Unlock()
+	locked = false
+	if err := <-addDone; err != nil {
+		t.Fatal(err)
 	}
 }

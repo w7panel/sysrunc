@@ -4233,3 +4233,52 @@ recovery and again after more than 30 seconds. Broker and FS services
 remained active, and the broker still had 80 listeners and 80 stored copies.
 This validates the installed revision 68 local image on 218; the image is
 not a published release.
+
+### 218 broker concurrent read fix (2026-12-17)
+
+The broker previously held its descriptor-map mutex across systemd FD Store
+add and remove calls. A slow notification or D-Bus confirmation could block
+unrelated `list` and `get` requests until their five-second client deadline
+expired. Add and remove now use a separate serial write mutex; reads of
+already retained listeners use the descriptor-map mutex only briefly. The
+close path waits for any in-progress write before closing descriptors or
+the systemd connection. A concurrent unit test holds the write mutex while
+a registration waits and verifies that both `list` and `get` for an existing
+listener finish within one second. The focused test and the complete
+`fs/seccomp` suite passed with the race detector; `go test ./...` in `fs`
+also passed.
+
+A local image based on revision 68 changed only `sysrunc-fs`. Its tag is
+`it-218-broker-fdstore-concurrency-20261217`, image ID is
+`sha256:ba2380b8a53e6d0153a01ae213c06bddb749b01d1005e9e6d341df003669555d`,
+and both image and installed host FS SHA-256 are
+`df4151fa3f1ec3ec1548d138411913b2ad6347225e8c86ae5a1042ef55c61def`.
+The compressed archive SHA-256 matched after transfer to 218, and the image
+was imported locally. Helm revision 69 installed it. The new installer Pod
+became Ready, had `/tmp/sysrunc-install-complete`, and logged `Done.`.
+Broker, FS, wrapper, and snapshotter were active; broker and FD Store each
+held 80 listeners. All 35 FS Pod names, UIDs, Ready states, and restart
+counts matched the pre-upgrade baseline. FS recovery reported 191 attempts,
+143 successes, 47 unsupported, and zero failures.
+
+A fresh `hostUsers:false` `sysrunc-crun` Pod used the real CRI handler and
+upstream crun 1.30.1, received the localhost seccomp profile, and passed its
+nonidentity UID map, `Seccomp: 2`, 14 `sysruncfs` mounts, virtual hostname,
+and HTTP 200 checks. UID `3fc6b349-4820-42ab-9e18-360f517a08bf` remained
+Ready with zero restarts after 54 seconds. Broker and FD Store settled at 82
+listeners and returned to 80 after the named Pod was deleted. Existing
+runc/crun virtual-file reads and Ubuntu/Rocky systemd checks passed; all 35
+old Pod identities and restart counts still matched baseline.
+
+The final installed image also passed a broker crash test. With 80 live
+listeners and 80 stored copies, only broker PID 1519822 received SIGKILL.
+Systemd restarted it as PID 1702774 and FS as PID 1702790. The broker again
+held 80 live listeners and 80 stored copies. FS recovery scanned 80
+candidates, attempted 192 recoveries, reported 141 successes, 49
+unsupported, and zero failures. Original runc and crun FS Pods retained
+virtual-file access, 14 mounts, and HTTP 200; an original Pod's
+`/proc/sys/kernel` listing produced a new seccomp getdents64 fast-path log
+entry. Ubuntu and Rocky systemd reported `running`. The 35-Pod inventory
+matched baseline immediately and after more than 30 seconds. The host node
+remained Ready. The transfer archive was removed from 218. This is a local
+source-image result, not a published-artifact validation.
