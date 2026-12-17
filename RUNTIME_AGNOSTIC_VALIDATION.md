@@ -3860,6 +3860,21 @@ containerd drop-in, and the youki test binary were removed after testing.
 The live containerd process will discard the removed handler configuration
 on its next normal K3s restart; no extra restart was done for cleanup.
 
+Follow-up source inspection on 2026-12-17 narrowed the youki result.
+The official v0.8.0 GNU and musl x86_64 binaries both report
+`linux.mountExtensions.idmap.enabled=false` in `youki features`; both also
+report `linux.seccomp=null`. The v0.8.0 source explicitly sets the ID-map
+feature to false in `crates/youki/src/commands/features.rs`, and
+`crates/libcontainer/src/container/mount_validation.rs` rejects any
+ID-mapped mount with `MountIdmapUnsupported`. The current upstream main
+checkout at `e3559c7` (2026-12-15) retains that rejection. GitHub's latest
+release API reported v0.8.0. Containerd's OCI runtime path checks
+`mountExtensions.idmap.enabled` before using ID-mapped mounts. Thus a
+different official v0.8.0 build or an altered feature declaration cannot
+make this user-namespace case work; actual ID-mapped mount support must be
+implemented upstream. This does not change the successful no-`hostUsers`
+youki result.
+
 During test preparation, installing GNU `time` through apt unexpectedly
 restarted `sysrunc-fd-broker.service` through needrestart. The service and
 `sysrunc-fs.service` returned active; FS recovery logged 153 successes, 44

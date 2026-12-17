@@ -47,6 +47,15 @@ establish that the outer Kubernetes sandbox used crun. If the test handler
 is configured through a node-local containerd drop-in, record it and the
 required K3s reload as test setup, not as a chart-managed installation.
 
+For a direct youki comparison on 218, run `youki features` before creating a
+`hostUsers:false` Pod. Official youki v0.8.0 GNU and musl builds report
+`linux.mountExtensions.idmap.enabled=false`; the v0.8.0 source and upstream
+main at `e3559c7` reject ID-mapped mounts. The 218 K3s/containerd handler
+therefore refuses `hostUsers:false` before sandbox creation. Test omitted
+`hostUsers` separately, and report the user namespace case as unsupported.
+Do not change the reported OCI features to bypass this gate: the runtime's
+mount validation would still reject the required mounts.
+
 For the Oowy Ubuntu 22.04 image, a fresh crun Pod that starts `/sbin/init`
 without first generating SSH host keys can become Ready but report
 `systemctl is-system-running=degraded`: `ssh.service` fails its `sshd -t`
