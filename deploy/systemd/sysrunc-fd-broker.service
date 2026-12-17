@@ -2,13 +2,20 @@
 Description=Sysrunc seccomp listener FD broker
 Documentation=https://github.com/w7panel/sysrunc
 # Keep this unit independent so its listeners survive an FS service restart.
+StartLimitIntervalSec=0
 
 [Service]
 Type=notify
-NotifyAccess=main
+NotifyAccess=all
+Environment=SYSRUNC_FD_BROKER_FDSTORE=1
 ExecStart=/usr/bin/sysrunc-fs --fd-broker /run/sysrunc/fd-broker.sock
+ExecReload=/usr/bin/sysrunc-fs --fd-broker-handoff /run/sysrunc/fd-broker.sock
 TimeoutStartSec=30
 TimeoutStopSec=30
+Restart=on-failure
+RestartSec=2
+FileDescriptorStoreMax=65536
+FileDescriptorStorePreserve=yes
 OOMScoreAdjust=-500
 LimitNOFILE=infinity
 

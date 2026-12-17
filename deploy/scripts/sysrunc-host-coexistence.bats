@@ -333,6 +333,43 @@ EOF
   [ ! -e "$override" ]
 }
 
+@test "broker upgrade stores live listeners before restarting the broker" {
+  printf '2\n2\n' > "$test_root/listener-counts"
+  fs_fd_broker_listener_count() {
+    head -1 "$test_root/listener-counts"
+    sed -i '1d' "$test_root/listener-counts"
+  }
+  systemctl() {
+    case "$*" in
+      "is-active --quiet sysrunc-fd-broker.service") return 0 ;;
+      "show sysrunc-fd-broker.service -p NFileDescriptorStore --value") printf '2\n' ;;
+      *) printf '%s\n' "$*" >> "$test_root/systemctl-calls" ;;
+    esac
+  }
+
+  migrate_running_broker_fdstore
+  local expected
+  expected=$(printf 'reload sysrunc-fd-broker.service\nrestart sysrunc-fd-broker.service\n')
+  [ "$(cat "$test_root/systemctl-calls")" = "$expected" ]
+  [ ! -s "$test_root/listener-counts" ]
+}
+
+@test "failed broker FD handoff never restarts its live listener owner" {
+  fs_fd_broker_listener_count() { printf '2\n'; }
+  systemctl() {
+    case "$*" in
+      "is-active --quiet sysrunc-fd-broker.service") return 0 ;;
+      "reload sysrunc-fd-broker.service") return 1 ;;
+      "restart sysrunc-fd-broker.service") printf 'unexpected restart\n' >> "$test_root/restarts" ;;
+    esac
+  }
+
+  run migrate_running_broker_fdstore
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"FD broker listener handoff failed"* ]]
+  [ ! -e "$test_root/restarts" ]
+}
+
 @test "unit comparison accepts configured FS options without a false update" {
   cp -a "$BATS_TEST_DIRNAME/../systemd" "$test_root/artifacts/systemd"
   sysrunc_artifacts="$test_root/artifacts"

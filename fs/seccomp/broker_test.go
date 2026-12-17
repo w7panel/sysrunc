@@ -100,3 +100,33 @@ func TestFDBrokerPreservesNonSocketPath(t *testing.T) {
 		t.Fatalf("non-socket path changed: %q, %v", data, err)
 	}
 }
+
+func TestFDBrokerFDStoreRequiresSystemd(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "broker.sock")
+	t.Setenv("SYSRUNC_FD_BROKER_FDSTORE", "1")
+	t.Setenv("NOTIFY_SOCKET", "")
+	if _, err := NewFDBroker(path); err == nil {
+		t.Fatal("broker started without a systemd FD store")
+	}
+	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("failed broker left socket behind: %v", err)
+	}
+	t.Setenv("SYSRUNC_FD_BROKER_FDSTORE", "")
+	broker, err := NewFDBroker(path)
+	if err != nil {
+		t.Fatalf("broker could not retry after failed FD store initialization: %v", err)
+	}
+	defer broker.Close()
+}
+
+func TestFDBrokerRequestDeadlinesCoverSystemdStore(t *testing.T) {
+	if got := brokerRequestTimeout("add"); got <= fdStoreOperationTimeout+fdStoreConfirmationTimeout {
+		t.Fatalf("add deadline %s does not cover FD store notification and confirmation %s", got, fdStoreOperationTimeout+fdStoreConfirmationTimeout)
+	}
+	if got := brokerRequestTimeout("remove"); got <= fdStoreOperationTimeout {
+		t.Fatalf("remove deadline %s does not cover FD store notification %s", got, fdStoreOperationTimeout)
+	}
+	if got := brokerRequestTimeout("get"); got >= fdStoreOperationTimeout {
+		t.Fatalf("read-only broker deadline %s is unexpectedly long", got)
+	}
+}

@@ -497,6 +497,7 @@ function install_sysrunc() {
 	config_sysrunc
 	copy_sysrunc_config_to_host
 	copy_sysrunc_to_host
+	migrate_running_broker_fdstore
 	start_sysrunc
 }
 
@@ -521,6 +522,31 @@ function fs_fd_broker_listener_count() {
 		done
 		printf "%s\n" "$count"
 	' sh "$broker_pid"
+}
+
+function migrate_running_broker_fdstore() {
+	# The old broker remains active while the wrapper and FS are stopped.
+	# Copy its live listeners into the newly configured systemd FD store
+	# before restarting it with the new binary. Do not restart on a failed
+	# handoff: the old process still owns the listeners.
+	if ! systemctl is-active --quiet sysrunc-fd-broker.service; then
+		return
+	fi
+	local before after stored
+	before=$(fs_fd_broker_listener_count) || die "cannot count live FD broker listeners"
+	[[ "$before" =~ ^[0-9]+$ ]] || die "invalid FD broker listener count"
+	if (( before > 0 )); then
+		systemctl reload sysrunc-fd-broker.service || die "FD broker listener handoff failed"
+		stored=$(systemctl show sysrunc-fd-broker.service -p NFileDescriptorStore --value) ||
+			die "cannot inspect FD broker systemd store"
+		[[ "$stored" =~ ^[0-9]+$ ]] && (( stored >= before )) ||
+			die "FD broker systemd store retained ${stored} of ${before} listeners"
+	fi
+	systemctl restart sysrunc-fd-broker.service || die "FD broker restart failed"
+	systemctl is-active --quiet sysrunc-fd-broker.service || die "FD broker did not restart"
+	after=$(fs_fd_broker_listener_count) || die "cannot count restored FD broker listeners"
+	[[ "$after" == "$before" ]] ||
+		die "FD broker restored ${after} of ${before} listeners"
 }
 
 function precheck_fs_upgrade() {

@@ -181,6 +181,12 @@ func setupRunDir() error {
 
 // sysrunc-fs main function
 func main() {
+	if len(os.Args) == 3 && os.Args[1] == "--fd-broker-handoff" {
+		if err := seccomp.HandoffFDBrokerToSystemd(os.Args[2]); err != nil {
+			logrus.Fatal(err)
+		}
+		return
+	}
 	if len(os.Args) == 3 && os.Args[1] == "--fd-broker" {
 		broker, err := seccomp.NewFDBroker(os.Args[2])
 		if err != nil {

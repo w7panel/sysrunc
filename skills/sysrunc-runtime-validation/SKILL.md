@@ -171,6 +171,13 @@ DaemonSet probe and all host components on the target node.
    checks the installer component sequence, not the full Helm entrypoint or
    live Kubernetes FUSE recovery. See the isolated result in
    `RUNTIME_AGNOSTIC_VALIDATION.md`.
+   When upgrading an old broker that already owns listeners, the installer
+   must stop FS, install the new binary and unit, reload the still-running
+   broker to copy every listener into its systemd FD Store, verify the stored
+   count, and only then restart the broker. A failed handoff must leave the
+   old broker running. Compare the broker's listener count before and after,
+   as well as the FS Pod inventory. The 218 local-image Helm revision 66
+   exercised this first-time broker handoff with 80 live listeners.
    For an installed-host unclean restart, first verify the broker unit is
    active, its PID and retained-listener count, the FS process environment,
    a fresh dirty checkpoint, and all FS-annotated Pods' UIDs, Ready states,
@@ -179,16 +186,26 @@ DaemonSet probe and all host components on the target node.
    remain stable, recovery failures stay zero, and the same Pods regain
    virtual-file reads and app responses with unchanged identities. Repeat
    Pod and service checks after 30 seconds and inspect host mount counts.
-   Do not kill the broker while it holds live listeners: restarting that
-   process alone cannot restore its FDs. The 218 installed-node result in
+   For a broker crash check, require its unit to have
+   FileDescriptorStoreMax>0 and FileDescriptorStorePreserve=yes, and require
+   NFileDescriptorStore to equal the live broker seccomp-listener FD count.
+   Record all FS Pod UIDs, readiness, and restart counts before sending
+   SIGKILL only to the broker's main PID. Require a new broker PID,
+   automatic restart, the same listener and FD Store counts, zero FS recovery
+   failures, virtual reads, seccomp-backed operations, and app responses in
+   the original Pods. Repeat the Pod comparison after 30 seconds. Do not
+   kill a broker whose FD Store does not hold every live listener. The 218
+   broker migration and installed-node crash result are in
+   RUNTIME_AGNOSTIC_VALIDATION.md.
+   The earlier 218 installed-node FS-crash result in
    `RUNTIME_AGNOSTIC_VALIDATION.md` used a directly staged source binary;
    a later local-image Helm upgrade preserved all 35 existing FS Pods and
    passed a fresh crun FS Pod check. That upgrade reused the already-staged
    binary and units, so first-time installer migration and published-image
    behavior still need separate validation.
    On Ubuntu hosts with `needrestart`, an unrelated `apt` transaction can
-   automatically restart `sysrunc-fd-broker.service` and lose every retained
-   seccomp listener. Before host package operations, verify
+   automatically restart an old broker without FD Store and lose every
+   retained seccomp listener. Before host package operations, verify
    `/etc/needrestart/conf.d/sysrunc-fd-broker.conf` is installed and sets
    `override_rc` for that exact service to `0`. The installer installs this
    guard even when its binaries and units are unchanged. It creates the
@@ -212,8 +229,9 @@ DaemonSet probe and all host components on the target node.
    PID must stay stable. Delete the Pod afterward and verify the real host
    broker PID, listener count, and FS Pod readiness. This tests package
    restart selection, not actual broker FD survival after a process failure.
-   If an accidental broker restart has already lost listeners, an FS restart
-   cannot recreate them for existing containers. For disposable 218 test Pods,
+   If an accidental broker restart has already lost listeners because no
+   systemd FD Store held them, an FS restart cannot recreate them for
+   existing containers. For disposable 218 test Pods,
    save the original manifests and PVC names, recreate one Pod at a time,
    and require a new UID, Ready state, retained rootfs marker where applicable,
    working virtual files, and new broker listeners. For controller-owned Pods,

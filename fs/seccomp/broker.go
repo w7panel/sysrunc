@@ -23,6 +23,7 @@ type FDBroker struct {
 	listener  *net.UnixListener
 	lock      *os.File
 	fds       map[string]int
+	store     *fdStore
 	closeOnce sync.Once
 	closeErr  error
 }
@@ -32,6 +33,17 @@ type brokerMessage struct {
 	Name  string   `json:"name,omitempty"`
 	Names []string `json:"names,omitempty"`
 	Error string   `json:"error,omitempty"`
+}
+
+func brokerRequestTimeout(op string) time.Duration {
+	switch op {
+	case "add":
+		return fdStoreOperationTimeout + fdStoreConfirmationTimeout + 5*time.Second
+	case "remove":
+		return fdStoreOperationTimeout + 5*time.Second
+	default:
+		return 5 * time.Second
+	}
 }
 
 func NewFDBroker(path string) (*FDBroker, error) {
@@ -80,7 +92,89 @@ func NewFDBroker(path string) (*FDBroker, error) {
 		closeLock()
 		return nil, err
 	}
-	return &FDBroker{listener: listener, lock: lock, fds: make(map[string]int)}, nil
+	broker := &FDBroker{listener: listener, lock: lock, fds: make(map[string]int)}
+	if os.Getenv("SYSRUNC_FD_BROKER_FDSTORE") == "1" {
+		store, err := newFDStore()
+		if err != nil {
+			listener.Close()
+			closeLock()
+			return nil, fmt.Errorf("initialize FD broker systemd store: %w", err)
+		}
+		inherited, err := systemdActivationListeners()
+		if err != nil {
+			store.bus.Close()
+			listener.Close()
+			closeLock()
+			return nil, fmt.Errorf("restore FD broker listeners: %w", err)
+		}
+		for _, entry := range inherited {
+			if _, exists := broker.fds[entry.name]; exists {
+				store.bus.Close()
+				listener.Close()
+				closeLock()
+				return nil, fmt.Errorf("duplicate inherited FD broker listener %s", entry.name)
+			}
+			broker.fds[entry.name] = entry.fd
+			store.names[entry.fd] = entry.name
+		}
+		broker.store = store
+	}
+	return broker, nil
+}
+
+// HandoffFDBrokerToSystemd copies a running broker's listeners into its
+// systemd unit before the broker is restarted with FD store support. Run this
+// from ExecReload in the broker unit so systemd accepts the notification.
+func HandoffFDBrokerToSystemd(path string) error {
+	store, err := newFDStore()
+	if err != nil {
+		return err
+	}
+	defer store.bus.Close()
+	entries, err := store.entries()
+	if err != nil {
+		return err
+	}
+	client := NewBrokerClient(path)
+	names, err := client.List()
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		if _, err := parseListenerIdentity(name); err != nil {
+			return err
+		}
+		fd, err := client.Get(name)
+		if err != nil {
+			return fmt.Errorf("get broker listener %s: %w", name, err)
+		}
+		var stat unix.Stat_t
+		if err := unix.Fstat(fd, &stat); err != nil {
+			unix.Close(fd)
+			return err
+		}
+		present := false
+		for _, entry := range entries {
+			if entry.Name != name {
+				continue
+			}
+			if entry.Inode != stat.Ino || entry.DevMajor != unix.Major(uint64(stat.Dev)) ||
+				entry.DevMinor != unix.Minor(uint64(stat.Dev)) {
+				unix.Close(fd)
+				return fmt.Errorf("systemd already stores a different listener named %s", name)
+			}
+			present = true
+			break
+		}
+		if !present {
+			if err := store.add(fd, name); err != nil {
+				unix.Close(fd)
+				return fmt.Errorf("store broker listener %s: %w", name, err)
+			}
+		}
+		unix.Close(fd)
+	}
+	return nil
 }
 
 func (b *FDBroker) Close() error {
@@ -90,6 +184,11 @@ func (b *FDBroker) Close() error {
 		for name, fd := range b.fds {
 			unix.Close(fd)
 			delete(b.fds, name)
+		}
+		if b.store != nil {
+			if err := b.store.bus.Close(); b.closeErr == nil {
+				b.closeErr = err
+			}
 		}
 		b.mu.Unlock()
 		if err := b.lock.Close(); b.closeErr == nil {
@@ -111,11 +210,12 @@ func (b *FDBroker) Serve() error {
 
 func (b *FDBroker) serveConn(conn *net.UnixConn) {
 	defer conn.Close()
-	conn.SetDeadline(time.Now().Add(5 * time.Second))
+	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
 	request, received, err := readBrokerMessage(conn)
 	if err != nil {
 		return
 	}
+	conn.SetDeadline(time.Now().Add(brokerRequestTimeout(request.Op)))
 	defer func() {
 		for _, fd := range received {
 			unix.Close(fd)
@@ -136,17 +236,40 @@ func (b *FDBroker) serveConn(conn *net.UnixConn) {
 				response.Error = "add requires one named listener"
 			} else {
 				if old, ok := b.fds[request.Name]; ok {
-					unix.Close(old)
+					if b.store != nil {
+						if err := b.store.remove(old); err != nil {
+							response.Error = fmt.Sprintf("remove previous stored listener: %v", err)
+						}
+					}
+					if response.Error == "" {
+						unix.Close(old)
+						delete(b.fds, request.Name)
+					}
 				}
-				b.fds[request.Name] = received[0]
-				received = nil
+				if response.Error == "" && b.store != nil {
+					if err := b.store.add(received[0], request.Name); err != nil {
+						_ = b.store.remove(received[0])
+						response.Error = fmt.Sprintf("store listener: %v", err)
+					}
+				}
+				if response.Error == "" {
+					b.fds[request.Name] = received[0]
+					received = nil
+				}
 			}
 		case "remove":
 			if request.Name == "" || len(received) != 0 {
 				response.Error = "remove requires a name and no descriptor"
 			} else if fd, ok := b.fds[request.Name]; ok {
-				unix.Close(fd)
-				delete(b.fds, request.Name)
+				if b.store != nil {
+					if err := b.store.remove(fd); err != nil {
+						response.Error = fmt.Sprintf("remove stored listener: %v", err)
+					}
+				}
+				if response.Error == "" {
+					unix.Close(fd)
+					delete(b.fds, request.Name)
+				}
 			}
 		case "list":
 			if len(received) != 0 || request.Name != "" {
@@ -240,7 +363,7 @@ func (c *BrokerClient) request(op, name string, fd int) (brokerMessage, []int, e
 		return brokerMessage{}, nil, err
 	}
 	defer conn.Close()
-	conn.SetDeadline(time.Now().Add(5 * time.Second))
+	conn.SetDeadline(time.Now().Add(brokerRequestTimeout(op)))
 	if err := writeBrokerMessage(conn, brokerMessage{Op: op, Name: name}, fd); err != nil {
 		return brokerMessage{}, nil, err
 	}

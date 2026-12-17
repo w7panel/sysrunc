@@ -197,10 +197,10 @@ unshare -m --propagation private go test -race -v ./seccomp \
    containers; it currently returns a clear error. Real-FUSE OCI console
    input and resize, plus host Kubernetes `exec -it` input and live resize,
    passed on 218 as recorded below.
-5. Repeat installed-host unclean recovery on another node and assess broker
-   process failure. A broker-backed FS SIGKILL with all 35 existing FS Pods
-   passed on 218 below. An already open disconnected FUSE descriptor still
-   requires its process to reopen it; broker failure loses retained FDs.
+5. Repeat installed-host unclean recovery on another node. Broker-backed FS
+   SIGKILL and broker SIGKILL with all 35 existing FS Pods passed on 218
+   below. An already open disconnected FUSE descriptor still requires its
+   process to reopen it after FS recovery.
 6. Validate the opt-in `sysrunc.io/seccomp-profile` webhook path on other
    Kubernetes nodes and runtimes. The dedicated 218 CKM L1 runc case passed
    below. This profile uses an allow default and replaces runtime default
@@ -4077,3 +4077,135 @@ belonged to test-postgresql-0, and 18.7% to the running
 metrics-traffic-traffic-workloads-29958093 Job. PostgreSQL was left out
 of further investigation as requested. The sample does not establish a
 Sysrunc systemd CPU regression or an orphaned overlay process.
+
+### 218 broker FD Store migration and crash recovery (2026-12-17)
+
+The broker now stores each accepted seccomp listener in its own systemd FD
+Store before acknowledging registration, restores named inherited listeners
+after a restart, and removes both copies on unregistration. Its unit enables
+FD Store preservation and automatic restart. An ExecReload helper copies
+listeners from an old running broker into systemd before the installer
+restarts it. The installer checks the stored count and refuses to restart
+the old broker if that handoff fails.
+
+Source checks passed: 34/34 host coexistence Bats tests, shell syntax, and
+go test ./... in fs. In a dedicated transient systemd unit on 218, a real
+seccomp getppid request remained pending while a broker process exited with
+status 23. Systemd restarted the broker, delivered its stored listener, and
+the request returned 424242; the unit ended successfully with an empty FD
+Store. A second isolated test started with broker FD Store disabled,
+reloaded twice to hand off one live listener without duplication, then
+restarted and completed the same pending request. A third test started with
+an old unit lacking FD Store settings; replacing its unit file and running
+daemon-reload applied the new settings to the live service. Reload stored
+the listener, restart recovered it, and both the final FD Store and unit
+were clean. The named isolated units and host test files were removed.
+
+A local image based on the already installed revision 65 image changed only
+the FS binary, installer script, and broker unit. Its image ID was
+sha256:0d63758d0bd7a61c7b98b640bb32b8128910ceac79295c07af64d6c4daaaae03;
+the packaged FS binary SHA-256 was
+61e3db57b9fe27dbb9eb29e33b6198c45db1452b408e96c5c7cfc2fce1ecb256.
+All other packaged Sysrunc binary hashes matched the installed host. The
+image archive was checked by SHA-256 after transfer and imported into 218
+containerd; it was not published to a registry. Helm revision 66 used
+tag it-218-broker-fdstore-20261217. Helm --wait returned before the new
+installer Pod was Ready, so acceptance waited separately for its completion
+marker and final Done. log.
+
+Before upgrade, 35 FS-profile Pods were Ready with zero restarts and the
+old broker PID 508806 held 80 listeners without a systemd FD Store. After
+the installer completed, broker PID 3320416 and its FD Store each held 80
+listeners. FS, wrapper, and snapshotter were active; the installed FS hash
+matched the image. All 35 Pod names, UIDs, Ready states, and restart counts
+matched the saved pre-upgrade JSON byte for byte. Ubuntu and Rocky
+hostUsers:false systemd Pods reported running and read virtual CPU and
+memory files; existing default-runc and crun FS nginx Pods served HTTP.
+
+A disposable hostUsers:false sysrunc-crun Pod received the localhost FS
+seccomp profile. It reached Ready with zero restarts, Seccomp 2, real
+sysruncfs mounts, readable virtual CPU and memory files, and HTTP 200.
+Its UID was 7e7e53ea-39ee-4c55-b291-f20577308c45. Both broker and FD
+Store counts rose from 80 to 82, remained 82 after the 30-second stability
+check, and returned to 80 after the named Pod was deleted.
+
+For the installed-node crash check, the broker had FD Store preservation
+enabled, 80 stored listeners, and 80 live listener descriptors. The FS
+process pointed to that broker socket. Only broker main PID 3320416 was
+sent SIGKILL. Systemd restarted it as PID 3571970 with all 80 listeners
+and 80 stored copies; the dependent FS restarted as PID 3572050. FS
+recovery reported 191 attempts, 143 successes, 47 unsupported, zero
+failures, and an 11,008 ms scan. All 35 FS Pod identities, readiness, and
+restart counts still matched the saved baseline after recovery and again
+after the stability window. The original Ubuntu and Rocky Pods still had
+running systemd, virtual reads worked, and both existing nginx probes
+served HTTP. Listing a virtual proc directory in an original Pod produced
+a new getdents64 seccomp fast-path log entry, proving the retained listener
+was usable. The node, broker, FS, and snapshotter were Ready or active.
+The 633 MB transfer archive was removed; the local test image and installed
+Helm revision remain for review. This is a 218 local-image result, not a
+published-artifact or other-node validation.
+
+### 218 broker request deadline fix (2026-12-17)
+
+Review after revision 66 found that the broker's 5-second socket deadline
+could expire before systemd confirmed an FD Store registration, which can
+take up to 90 seconds. The first fix allowed 95 seconds for add, but code
+review found that sending the notification itself can take another 30
+seconds. The final broker and client deadline is 125 seconds for add, 35
+seconds for remove, and 5 seconds for other requests. A focused test checks
+that add covers both systemd operations.
+
+A second local image, `it-218-broker-fdstore-timeout-20261217`, changed only
+the FS binary from revision 66. Its image ID is
+`sha256:bf5a7317dd7c87f321c5dcd1201d33d74659a58fc924821ca1cbdfde36960acc`;
+the image and installed host FS SHA-256 both equal
+`08782f96b3235d8174892a66dd9b8f943d101043e9b673e0e6dadde2ace35d21`.
+It was imported locally on 218 and installed as Helm revision 67. The new
+installer Pod became Ready, had `/tmp/sysrunc-install-complete`, and ended
+with `Done.` in its log. Broker, FS, wrapper, and snapshotter services were
+active. The broker and systemd FD Store each retained 80 listeners after
+the upgrade. All 35 existing FS Pod names, UIDs, Ready states, and restart
+counts matched the saved pre-upgrade baseline exactly.
+
+A fresh `hostUsers:false` `sysrunc-crun` Pod received the localhost seccomp
+profile. Its CRI sandbox used the `sysrunc-crun` handler, the OCI adapter
+selected upstream crun 1.30.1, and its nonidentity UID map, `Seccomp: 2`,
+14 `sysruncfs` mounts, virtual hostname, and HTTP 200 all passed. Its UID
+`c0d25456-cf5a-44cf-8ea9-559261326f93`, Ready status, and zero restarts
+remained stable beyond 30 seconds. The broker listener and FD Store counts
+settled at 82 while the Pod ran. One immediate sample of systemd's store
+showed 83 while the broker already showed 82; a repeat sample matched 82,
+consistent with transient registration during Pod creation. After deleting
+the named Pod, both counts returned to 80. Existing runc and crun FS Pods
+still read virtual proc files and served HTTP 200; the Ubuntu and Rocky
+systemd Pods reported `running`. FS recovery after the installer restart
+reported 191 attempts, 143 successes, 47 unsupported, and zero failures.
+The local transfer archive was removed from 218. This validates the local
+source image on 218, not a published artifact.
+
+The corrected local image,
+`it-218-broker-fdstore-deadline-20261217`, contains only a rebuilt FS
+binary over revision 67. Its image ID is
+`sha256:d2f7db2828b1f87856158e3b96ca68179dee4b37e12504e4d9ac0431082d11eb`;
+the image and installed host FS SHA-256 both equal
+`17ab816aca77103aabfb245ca88208557a7ae04565c64ebcffcf56fc829d3555`.
+The 316 MB compressed transfer was checked by SHA-256 on 218 before import;
+Helm revision 68 installed it. The installer Pod became Ready, had its
+completion marker, and logged `Done.`. The four host services were active;
+the broker and FD Store each held 80 listeners. FS recovery reported 191
+attempts, 143 successes, 47 unsupported, and zero failures. All 35
+preexisting FS Pod names, UIDs, Ready states, and restart counts matched
+the saved baseline before and after this upgrade.
+
+A new `hostUsers:false` crun FS Pod used the real `sysrunc-crun` CRI handler
+and upstream crun 1.30.1. It received the localhost seccomp profile, had a
+nonidentity UID map, `Seccomp: 2`, 14 `sysruncfs` mounts, readable virtual
+hostname, and HTTP 200. UID
+`56460ba1-9204-4f51-b778-f5f9b52e1883` remained Ready with zero restarts
+after 43 seconds. Broker and FD Store counts rose from 80 to 82, stayed
+equal, and returned to 80 after deletion. Existing runc/crun FS Pod virtual
+reads and nginx responses still worked; Ubuntu/Rocky systemd reported
+`running`. `go test ./...` in `fs`, 34/34 host coexistence Bats tests,
+shell syntax, and `git diff --check` passed. The host transfer tar was
+removed. This is a 218 local-image result, not a published artifact.
