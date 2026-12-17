@@ -4053,3 +4053,27 @@ checks the generated rule's exact service match, and removes it through the
 uninstall path. All 32 Bats tests, shell syntax, and diff checks passed.
 This new absent-directory case was validated in the isolated installer test;
 the 218 host already had the directory and did not exercise that branch.
+
+### 218 host and Oowy systemd CPU recheck (2026-12-17)
+
+Two 10-second samples through the offline-agent Pod measured host PID 1
+systemd at 17.3% and 11.2% of one CPU, below the earlier sustained
+87%–100% symptom. Host PID 1 had 1,484 mountinfo entries, including 223
+rootfs/special entries, and systemd reported zero failed units. The
+Ubuntu and Rocky FS-enabled Oowy Pods with hostUsers false both reported
+systemd running, zero failed units, zero PID 1 CPU ticks over 10 seconds,
+Ready state, and zero container restarts. Ubuntu's systemd-resolved PID
+357 also used zero CPU ticks over 10 seconds while its app cgroup used
+5,428 microseconds. The Pod UIDs remained
+96657c5f-aa2f-40c1-b537-63e075843dbd and
+7b25dd00-f0a8-4dae-a6c9-8985c1ff8467.
+
+The host had 375–377 fuse-overlayfs processes during these samples. One
+read-only scan matched all 376 observed fuse-overlayfs task IDs to active
+containerd tasks out of 378 current tasks; their rootfs task directories
+also existed. This found no orphan among the sampled processes. A later
+10-second sample totaled 56.9% of one CPU across fuse-overlayfs: 36.8%
+belonged to test-postgresql-0, and 18.7% to the running
+metrics-traffic-traffic-workloads-29958093 Job. PostgreSQL was left out
+of further investigation as requested. The sample does not establish a
+Sysrunc systemd CPU regression or an orphaned overlay process.

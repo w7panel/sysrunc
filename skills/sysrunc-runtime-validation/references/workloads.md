@@ -33,6 +33,16 @@ Leave business workloads untouched; report any remaining busy process as an
 open rollout issue. Do not infer that a Ready Pod or a recovered path proves
 already-open descriptors are healthy.
 
+For the 218 host CPU check, enter the host through the offline-agent Pod
+and sample process CPU ticks from procfs over at least 10 seconds. Report
+host PID 1 separately from container PID 1. For fuse-overlayfs, aggregate
+only live processes, then map each busy process's rootfs task ID from its
+command line to the current containerd task and Kubernetes container ID
+before attributing its CPU to a workload. A process count alone does not
+establish an orphan or a Sysrunc CPU regression. If the busy process belongs
+to PostgreSQL, record its identity and leave that workload out of the
+requested first-pass investigation.
+
 ## Docker inside a Sysrunc workload
 
 Use a disposable system container with its **own** `dockerd` and writable data root. For L0 CKM proof, the daemon must run inside the named CKM Server Pod; a sibling Pod is only a comparison. For L1, do not copy the outer CKM's `hostUsers:false` into the inner Docker Pod. Do not mount the L0/L1 host `/var/run/docker.sock`: that would test the host daemon instead. Confirm the daemon process belongs to the workload, `docker version` returns both client and server, and `docker info` reports the expected root directory and storage driver. If using systemd, also confirm `docker.service` is active; otherwise start `dockerd` by the workload's intended process manager.
