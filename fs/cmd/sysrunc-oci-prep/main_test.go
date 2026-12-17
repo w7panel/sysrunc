@@ -238,7 +238,9 @@ func TestPrepareRootfsOnlyBundle(t *testing.T) {
 	}
 	hook := "/opt/bin/sysrunc-oci-hook"
 	spec := specs.Spec{
-		Root: &specs.Root{Path: "rootfs"}, Process: &specs.Process{}, Linux: &specs.Linux{},
+		Root: &specs.Root{Path: "rootfs"}, Process: &specs.Process{}, Linux: &specs.Linux{
+			Devices: []specs.LinuxDevice{{Path: "/dev/fuse", Type: "c", Major: 10, Minor: 229}},
+		},
 		Annotations: map[string]string{
 			"sysrunc.io/rootfs-rw-layer":       `[{"name":"app","volumeName":"rootfs","path":"containers/app","persistentSpecialMounts":true}]`,
 			"io.kubernetes.cri.container-name": "app", "io.kubernetes.cri.sandbox-uid": "pod-uid",
@@ -262,6 +264,7 @@ func TestPrepareRootfsOnlyBundle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	spec = specs.Spec{}
 	if err := json.Unmarshal(data, &spec); err != nil {
 		t.Fatal(err)
 	}
@@ -279,6 +282,11 @@ func TestPrepareRootfsOnlyBundle(t *testing.T) {
 	}
 	if fuseMounts != 1 || kmsgMounts != 1 {
 		t.Fatalf("FUSE/kmsg mounts = %d/%d", fuseMounts, kmsgMounts)
+	}
+	for _, device := range spec.Linux.Devices {
+		if device.Path == "/dev/fuse" {
+			t.Fatalf("bind-mounted /dev/fuse must not also appear in linux.devices: %+v", spec.Linux.Devices)
+		}
 	}
 }
 

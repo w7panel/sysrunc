@@ -1,315 +1,78 @@
 ---
 name: sysrunc-runtime-validation
-description: Validate Sysrunc FS with an unchanged OCI runtime on the host cluster or inside CKM, including systemd and Docker workloads. Use for runtime selection, installation, Pod behavior, and persistence checks on the runtime-agnostic experiment branch.
+description: 在 runtime-agnostic 实验分支验证宿主或 CKM 内不依赖修改版 runc 的 Sysrunc FS，包括运行时选择、安装、Pod、systemd、Docker 和持久化。
 ---
 
-# Sysrunc runtime validation
+# Sysrunc 运行时验收
 
-Validate the runtime that actually handled a workload, its FS behavior, and the workload's own behavior. Treat **L0/L1** as locations and **systemd/Docker** as workload types: run only the combinations relevant to the request, and report each combination separately. For new nested K3s tests on 218, use the [standalone Deployment with a 20Gi disk-default PVC](fixtures/standalone-k3s-disk-218.yaml) and [standalone acceptance](references/standalone-k3s.md). It runs K3s without a `Ckm` or k3k `Cluster` resource, so a controller cannot add unrelated changes or rotate the test Pod. Historical CKM results in this skill remain evidence for their named CKMs, not for the standalone Deployment.
+验证实际处理工作负载的运行时、真实 FS 行为和应用行为。L0/L1 表示测试位置，systemd/Docker 表示工作负载类型；只执行本次任务涉及的组合，并分别报告结果。218 上新建的内层 K3s 测试使用带 20Gi `disk-default` PVC 的[独立 Deployment](fixtures/standalone-k3s-disk-218.yaml)和[验收说明](references/standalone-k3s.md)。它不依赖 `Ckm` 或 k3k `Cluster` 资源，控制器不会附加变更或轮换测试 Pod。本 skill 中历史 CKM 结果只证明对应的具名 CKM，不能作为独立 Deployment 的证据。
 
-This skill covers the FS-owned OCI adapter experiment. `charts/sysrunc/values.yaml` selects an absolute upstream binary with `ociAdapter.upstreamRuntimePath`; an empty value selects an upstream runc built with this image (`/usr/bin/sysrunc`) on the host or K3s' `/bin/runc` when nested. The wrapper, preparation tool, and hook live under `fs/cmd/sysrunc-oci-*`. Do not count a RuntimeClass name, a Ready Pod, or an FS socket alone as proof that an unchanged runc or crun was used.
+本 skill 适用于 FS 管理 OCI adapter 的实验。`charts/sysrunc/values.yaml` 的 `ociAdapter.upstreamRuntimePath` 指定上游运行时的绝对路径。留空时，宿主使用镜像内构建的上游 runc `/usr/bin/sysrunc`，内层 K3s 使用 `/bin/runc`。wrapper、准备工具及 hook 位于 `fs/cmd/sysrunc-oci-*`。RuntimeClass 名称、Ready Pod 或 FS socket 单独存在，都不能证明工作负载使用了未修改的 runc/crun。
 
-## Choose the target and evidence
+## 选择目标与证据
 
-For repeated acceptance, use the [scoped acceptance runner](references/runner.md).
-Choose `smoke` for an existing workload, `fresh` after a runtime or FS change,
-`persistence` for rootfs/PVC or recovery changes, and `full` for the requested
-release matrix. Configure explicit disposable Pod names, node-local CRI
-commands, expected handler and runtime, and existing PVCs. The runner checks
-the current sandbox and, with a node command, installed binary hashes. It also
-checks real FS behavior, workload assertions, and stable Pod identity. Its JSON
-result is evidence for those checks only. Keep the manual target, Docker
-network, recovery, and published artifact checks below when they are relevant.
-A 30-second stability window remains required for fresh and persistence
-acceptance.
+重复验收使用[限定范围的验收 runner](references/runner.md)：已有工作负载选 `smoke`；运行时或 FS 变更后选 `fresh`；rootfs/PVC 或恢复变更选 `persistence`；要求发布矩阵时选 `full`。明确配置一次性 Pod 名称、节点本地 CRI 命令、预期 handler/运行时及已有 PVC。runner 检查当前 sandbox、节点已安装二进制哈希、真实 FS 行为、应用断言和 Pod 身份稳定性。其 JSON 只证明实际执行的检查；需要时还应执行下文的目标、Docker 网络、恢复和已发布制品检查。`fresh` 和 `persistence` 必须观察至少 30 秒。
 
-Read [targets and runtime identity](references/targets.md) for L0 or L1 setup, installation, and handler checks. Read [workload checks](references/workloads.md) for systemd or Docker. For an outer Ubuntu 26.04 systemd test with `hostUsers:false`, use this skill's [fixture](fixtures/systemd-ubuntu-26.yaml) and [checker](scripts/check-systemd.sh), with distinct test names and PVCs.
-On 218, prefer the standalone K3s Deployment for new L0/L1 diagnostics. Do not create a new `Ckm` CR for Sysrunc acceptance. Preserve its dedicated PVC across Pod recreation and check host mount propagation before and after an inner Pod starts. See [standalone K3s acceptance](references/standalone-k3s.md).
+L0/L1 设置、安装及 handler 检查见[目标与运行时身份](references/targets.md)；systemd/Docker 见[工作负载检查](references/workloads.md)。在宿主测试 `hostUsers:false` 的 Ubuntu 26.04 systemd 时，使用[fixture](fixtures/systemd-ubuntu-26.yaml)和[检查脚本](scripts/check-systemd.sh)，并使用独立的测试名称和 PVC。218 新增 L0/L1 诊断优先使用独立 K3s Deployment，不创建新的 `Ckm` CR。重建 Pod 时保留其专用 PVC，比较内层 Pod 启动前后的宿主挂载传播。
 
-For the Oowy Ubuntu 22.04 and Rocky Linux 10 images on the host cluster's default runc handler, use the [two-image default runc acceptance](references/oowy-default-runc.md). It covers both omitted `hostUsers` and `hostUsers: false` without `runtimeClassName`.
-For a fresh, FS-enabled `hostUsers:false` systemd and `/proc` resource check on 218, use the [two-image fixture](fixtures/oowy-proc-systemd-userns-218.yaml) and the CPU and memory assertions in that reference. Use new Pod names for another run; a long-lived probe can retain failed systemd units from its original startup even when later FS reads recover.
-When validating an alternate outer OCI handler such as `sysrunc-crun`, repeat
-both images and both `hostUsers` modes. Check the current CRI sandbox handler
-separately from Docker's child runtime, and run the Docker pull, bridge DNS,
-external HTTP, and published port checks in each requested combination.
-For a focused crun FS/seccomp test with `hostUsers:false` on 218, use
-[this disposable Pod](fixtures/crun-fs-seccomp-userns-218.yaml). Require a
-server-side dry run to inject `Localhost/sysrunc-fs.json`, then check the
-current sandbox handler, selected crun binary, nonidentity UID map,
-`Seccomp: 2`, actual `sysruncfs` mounts, a virtual `/proc/sys` read, HTTP 200,
-and an unchanged UID and restart count over 30 seconds. Delete the named Pod
-afterward; it has no PVC.
-For gVisor acceptance, use a dedicated `runsc` handler and a separate
-`sysrunc-runsc` adapter handler. Follow [gVisor checks](references/gvisor.md).
-Report direct runsc and FS adapter results separately; require the same
-Ubuntu and Rocky workload assertions only where the runsc sandbox starts.
+宿主默认 runc 下的 Oowy Ubuntu 22.04 和 Rocky Linux 10 使用[双镜像验收](references/oowy-default-runc.md)，覆盖未设置 `hostUsers` 和 `hostUsers:false`，且不设置 `runtimeClassName`。218 上新建的 FS、`hostUsers:false` systemd 与 `/proc` 资源测试使用[双镜像 fixture](fixtures/oowy-proc-systemd-userns-218.yaml)及对应 CPU/内存断言。复测用新 Pod 名称；旧的长期探针可能留下首次启动时的 systemd 失败单元，即使 FS 读取后来已恢复。
 
-Before changing a cluster, identify the kubeconfig, cluster, namespace, dedicated CKM if L1, workload name, selected upstream runtime, image or binary digest, Chart release/revision, and PVCs. Use named disposable workloads; keep persistent test data available for review. Do not select a business CKM or delete PVCs by discovery. A locally imported image proves a source build, not a published release.
+验证 `sysrunc-crun` 等其他宿主 OCI handler 时，两种镜像和两种 `hostUsers` 模式都要重复；区分当前 CRI sandbox handler 与 Docker 子容器运行时；每种要求的组合检查 Docker 拉取、bridge DNS、外部 HTTP 和发布端口。218 上针对 crun FS/seccomp 的 `hostUsers:false` 测试使用[一次性 Pod](fixtures/crun-fs-seccomp-userns-218.yaml)。先做服务端 dry-run，确认注入 `Localhost/sysrunc-fs.json`；再查当前 sandbox handler、实际 crun 二进制、非恒等 UID map、`Seccomp: 2`、真实 `sysruncfs` 挂载、虚拟 `/proc/sys` 读取及 HTTP 200；30 秒内 UID 和重启数须不变。测试后删除此无 PVC 的具名 Pod。
 
-On 218, an installer update that changes the OCI runtime or other host
-binaries deletes Pods whose `runtimeClassName` is `sysrunc`; it does not select
-default-runc Pods by this rule. An update changing only `sysrunc-fs` preserves
-those Pods and recovers their existing FUSE mounts, even when the package
-version changes. A version change alone does not require a Pod refresh.
-Record the old Pod UID before upgrading. If a named disposable systemd Pod
-is deleted, recreate it from its saved manifest with the same PVC and run the
-checker on the new UID. Recovery errors for containers stopped by that
-deletion must be correlated with the deletion log before classifying them as
-failures of still-running workloads. The FS-only upgrade result on 218 is in
-`RUNTIME_AGNOSTIC_VALIDATION.md`.
-For a same-version systemd unit-only update, verify the installer detects the
-changed unit but does not delete `sysrunc` RuntimeClass Pods. A broker-enabled
-FS normally has zero listeners in systemd FD Store because the broker holds
-them. Before an installer restart, confirm that the FS process points to the
-live broker **and that the broker retains seccomp listener descriptors** when
-the FS has existing mounts. An active broker unit and socket alone do not
-prove it can recover those mounts. Then compare all FS and `sysrunc` Pod UIDs,
-readiness, and restart counts before and after. The 218 unit-only check and
-the legacy-precheck fix are recorded in `RUNTIME_AGNOSTIC_VALIDATION.md`.
-After an installer start, require `sysrunc.service`,
-`sysrunc-fd-broker.service`, and `sysrunc-fs.service` to be active, plus
-`sysrunc-snapshotter.service` when enabled. The wrapper has a `Wants=`
-dependency, so its active state alone does not establish FS startup. Do not
-refresh Pods or report a successful installation when a component failed.
-For host installs, require the installer Pod's
-`/tmp/sysrunc-install-complete` readiness marker and final `Done.` log before
-accepting a Helm `--wait` result. Earlier chart revisions could mark the Pod
-Ready while the host script was still restarting FS; inspect the actual
-DaemonSet probe and all host components on the target node.
+验证 gVisor 时分别设置直接 `runsc` handler 和 `sysrunc-runsc` adapter handler，按[gVisor 检查](references/gvisor.md)分别报告。只有 runsc sandbox 成功启动的组合才执行对应 Ubuntu/Rocky 工作负载断言。
 
-## Proof sequence
+修改集群前确认 kubeconfig、集群、namespace、L1 专用 CKM、工作负载名称、选定上游运行时、镜像/二进制 digest、Chart release/revision 和 PVC。使用具名一次性工作负载，保留需审查的持久化数据。不能通过搜索结果选业务 CKM 或删除 PVC。本地导入镜像只证明源码构建，不证明已发布版本。
 
-1. For code changes, run relevant tests in `fs/`. To prove actual FUSE and two unchanged runtimes, use the opt-in `TestOCIRealFuseIntegration` instructions in `RUNTIME_AGNOSTIC_VALIDATION.md`; its isolated containerd CRI case and real `/dev/fuse` are distinct from the mock mount RPC test. Record any skipped prerequisites.
-   For isolated recovery on 218, `TestMountRecoveryPrivileged` needs real
-   `/dev/fuse`, `fusermount3`, and mounted tracefs. The offline-agent Pod has
-   `/dev/fuse` but lacks the latter two in its own mount/root view. Build the
-   current `fs/recovery` test binary, copy it to a named host `/tmp` path,
-   and run it through that Pod with `nsenter -t 1 -m -p -r`; the test itself
-   unshares a child mount namespace. Remove the test binary afterward and
-   verify the host FS service and mount count. A pass here proves isolated
-   mount recovery, not full daemon restart or live-container pidfd cleanup.
-   When changing the bundled runtime or replacing its source with upstream runc,
-   start a fresh FS enabled `hostUsers:false` Pod and inspect FS logs for
-   `unexpected nsenter preliminary setup byte`. The old fork prefixed PID JSON
-   with byte 0; upstream runc v1.3.7 starts with `{`. A successful compile or
-   a preexisting Ready Pod does not exercise this protocol boundary.
-2. On each requested L0 or L1 target, inspect the installed CRI handler and binary path, the wrapper's selected upstream runtime, installed binary hash, FS daemon, and snapshotter. Confirm the workload's current CRI sandbox uses the expected handler. An installed wrapper does not prove the specific Pod used it.
-3. When FS is enabled, check its behavior inside the workload before evaluating systemd or Docker: inspect `/proc/self/mountinfo` for `sysruncfs`, read a virtual file such as `/proc/cpuinfo`, and exercise a relevant seccomp-backed operation. A successful socket connection is only a health signal.
-   After an installer upgrade or FS restart, repeat the virtual-file read in Pods that were already running. A Pod can remain Ready while FUSE recovery is still scanning, and a read can temporarily return `Transport endpoint is not connected`. Check the FS recovery journal or counters, then retry the same Pod after the scan; record a persistent failure only if reads still fail after recovery completes. Preserve its UID until that distinction is clear.
-   On a node with many restored containers, record the recovery metrics socket's scan candidate count, scan duration, attempts, successes, failures, and old-FD events. Compare the post-scan virtual reads and app start times of the same Pods. An exited target during the scan is a stale process, not a repaired mount; verify the final counters and workload behavior before judging it.
-   For a controlled host FS restart, snapshot every FS-annotated Pod's UID,
-   Ready state, and restart count before and after. Keep a named, disposable
-   `hostUsers:false` FS Pod with no PVC through the restart; require its
-   virtual read and app response to recover with the same UID. After deleting
-   that Pod, match its app and sandbox IDs to FS unregistration logs and
-   inspect the service's FD Store count. If an older systemd Pod is
-   `degraded`, compare its failed-unit timestamps with the FS restart time
-   before calling it a regression.
-   Before an unclean-exit test, inspect the live FS process for
-   `SYSRUNC_FD_BROKER_SOCKET`. If it is absent, do not kill the shared FS
-   service as a crash probe. For a scoped FD handoff check,
-   run the existing `TestSystemdFDStoreRestart` binary in a separate,
-   bounded transient systemd unit with `Restart=on-failure`,
-   `KillMode=process`, `FileDescriptorStoreMax`, and
-   `FileDescriptorStorePreserve=yes`. Require the first process to exit with
-   the pending request, the restarted process to pass, and the unit's FD
-   Store to end empty. Clean the transient unit and test files. This checks
-   listener retention, not a whole FS crash.
-   For a complete broker-backed crash check, run the opt-in
-   `TestOCIRealFuseBrokerCrash` in **both** private mount and PID namespaces.
-   Set `SYSRUNC_OCI_BROKER_CRASH_INTEGRATION=1`,
-   `SYSRUNC_OCI_PRIVATE_MOUNT_NS=1`, and an absolute `SYSRUNC_OCI_RUNTIME`.
-   On 218, enter the host through the offline-agent Pod, then invoke
-   `unshare -m -p -f --mount-proc --propagation private` before the test.
-   The test isolates `/run/sysrunc` and `/dev/shm`, starts its own broker and
-   FS, and SIGKILLs only that FS. Never run it against the shared host mount
-   namespace or kill the installed host FS service for this check. If Go
-   dependencies are unavailable inside the private namespace, build the
-   seccomp test binary and the four `sysrunc-fs`/`sysrunc-oci-*` tools on a
-   matching Linux architecture, compile the static `ociFuseProbe`, copy them
-   to a host `/tmp` directory, and set `SYSRUNC_OCI_TEST_BIN_DIR` to it.
-   Run once with `/usr/bin/sysrunc` and once with
-   `/usr/local/bin/crun-1.30.1`. Require the same OCI PID, a virtual-file
-   read after restart, a nonzero recovery success count, and zero failures.
-   Remove test binaries and confirm the host FS service and existing Pods
-   after both runs. This is isolated source validation, not proof that the
-   shared host service is broker-enabled.
-   Before enabling broker mode on a host already using systemd FD Store,
-   validate the handoff in a transient unit with
-   `TestSystemdFDStoreRestart` and `SYSBOX_FDSTORE_BROKER_SOCKET` pointing to
-   a separate test broker. Require the pending seccomp request to complete
-   and both FD stores to end empty. Repeat with the broker initially absent:
-   the unit must retain its systemd listener, then complete after the broker
-   starts and the same unit restarts. Also repeat without the broker variable
-   to protect the existing systemd-only path.
-   A complete first-time Helm installer migration needs a disposable node
-   that actually starts with the old systemd FD Store and live FS mounts.
-   The host installer DaemonSet uses `hostPID: true` and mounts the node's
-   `/` at `/host`; another ordinary Pod on the current 218 node is not an
-   isolated host for this test. Do not revert that shared node's live broker
-   merely to manufacture the starting state. Use a separate nested node or
-   disposable VM, then require the real image entrypoint, pending listener,
-   live Pod virtual read, and final broker and systemd FD counts to pass.
-   The 2026-12-17 isolated Ubuntu 26.04 VM on 218 passed a first-time local
-   image Helm migration with two live listeners and an unchanged FS Pod UID;
-   see `RUNTIME_AGNOSTIC_VALIDATION.md`. It did not keep a syscall pending
-   during the upgrade or test a published image. For another K3s v1.37 VM,
-   use overlayfs instead of `native` for large local images and verify that
-   a freshly generated containerd v3 template retains the K3s CNI binary
-   and config directories. Check Node Ready after the installer restart.
-   To exercise the installer `stop_sysrunc` → unit/binary copy →
-   `start_sysrunc` sequence with a real pending listener, use an isolated
-   systemd manager that supports `FileDescriptorStorePreserve=yes` (the
-   CentOS Stream 9 image's systemd 252 rejects it; Ubuntu 26.04's systemd
-   259 works). Keep its mount and cgroup namespaces separate from the host.
-   Start the FD Store test in a unit with `KillMode=process`,
-   `NotifyAccess=main`, and FD Store preservation; confirm one stored listener
-   and no tracee result. Install the broker unit and replacement FS test
-   binary through the real installer functions. Require the pending syscall
-   to return `424242`, both stores to empty, and all installed units to be
-   active. Stub only unrelated sysctl writes and other binary payloads. This
-   checks the installer component sequence, not the full Helm entrypoint or
-   live Kubernetes FUSE recovery. See the isolated result in
-   `RUNTIME_AGNOSTIC_VALIDATION.md`.
-   When upgrading an old broker that already owns listeners, the installer
-   must stop FS, install the new binary and unit, reload the still-running
-   broker to copy every listener into its systemd FD Store, verify the stored
-   count, and only then restart the broker. A failed handoff must leave the
-   old broker running. Compare the broker's listener count before and after,
-   as well as the FS Pod inventory. The 218 local-image Helm revision 66
-   exercised this first-time broker handoff with 80 live listeners.
-   For an installed-host unclean restart, first verify the broker unit is
-   active, its PID and retained-listener count, the FS process environment,
-   a fresh dirty checkpoint, and all FS-annotated Pods' UIDs, Ready states,
-   and restart counts. Send SIGKILL only to the FS service's main process.
-   Require systemd to restart FS while the broker PID and listener count
-   remain stable, recovery failures stay zero, and the same Pods regain
-   virtual-file reads and app responses with unchanged identities. Repeat
-   Pod and service checks after 30 seconds and inspect host mount counts.
-   For a broker crash check, require its unit to have
-   FileDescriptorStoreMax>0 and FileDescriptorStorePreserve=yes, and require
-   NFileDescriptorStore to equal the live broker seccomp-listener FD count.
-   Record all FS Pod UIDs, readiness, and restart counts before sending
-   SIGKILL only to the broker's main PID. Require a new broker PID,
-   automatic restart, the same listener and FD Store counts, zero FS recovery
-   failures, virtual reads, seccomp-backed operations, and app responses in
-   the original Pods. Repeat the Pod comparison after 30 seconds. Do not
-   kill a broker whose FD Store does not hold every live listener. The 218
-   broker migration and installed-node crash results, including the final
-   local-image Helm revision 68 repeat, are in
-   RUNTIME_AGNOSTIC_VALIDATION.md.
-   For broker write-lock changes, run the concurrent `list`/`get` unit test
-   with the race detector, then verify fresh listener registration and
-   unregistration with both default runc and crun, plus an installed-node
-   broker restart. The 218 local-image Helm revision 69 results are in that
-   validation document.
-   For same-name listener replacement, inject a failed new FD Store add in
-   an isolated test and require the old broker FD and stored copy to remain
-   usable; then retry replacement after the store recovers. On a shared
-   host, validate normal registration with fresh runc and crun Pods rather
-   than disrupting systemd FD Store. The 218 revision 70 result and its
-   simulated-failure boundary are in the validation document.
-   To test the uncertain-add rollback against real systemd, run the compiled
-   `TestFDBrokerSystemdReplacementRollback` binary in a separate transient
-   unit with `Type=notify`, `NotifyAccess=all`,
-   `FileDescriptorStoreMax>0`, and `FileDescriptorStorePreserve=yes`.
-   Set `SYSRUNC_BROKER_ROLLBACK_TEST_DIR` to a dedicated host temporary
-   directory. Require the test to pass, the unit to exit successfully with
-   an empty FD Store, and the installed broker listener count and existing
-   Pods to remain unchanged. Remove the transient files afterward. The
-   218 isolated result is recorded in the validation document.
-   For concurrent registration on 218, use named no-PVC Pods with cached
-   images, `hostUsers:false`, FS and seccomp annotations, and both default
-   runc and `sysrunc-crun` handlers. Server-side dry run must inject
-   `Localhost/sysrunc-fs.json`. While creating the Pods together, query the
-   broker's Unix `SOCK_SEQPACKET` socket with `{"op":"list"}` and record
-   success count, failures, p95, and maximum latency. Require all Pods Ready
-   with zero restarts for at least 30 seconds, real FS mounts and HTTP 200,
-   and equal broker listener and systemd FD Store counts after transient exec
-   listeners drain. Delete only the named test Pods, require counts to return
-   to baseline, and compare existing FS Pod UIDs, readiness, and restarts.
-   The 218 local-image 12-Pod result is in the validation document.
-   The earlier 218 installed-node FS-crash result in
-   `RUNTIME_AGNOSTIC_VALIDATION.md` used a directly staged source binary;
-   a later local-image Helm upgrade preserved all 35 existing FS Pods and
-   passed a fresh crun FS Pod check. That upgrade reused the already-staged
-   binary and units, so first-time installer migration and published-image
-   behavior still need separate validation.
-   On Ubuntu hosts with `needrestart`, an unrelated `apt` transaction can
-   automatically restart an old broker without FD Store and lose every
-   retained seccomp listener. Before host package operations, verify
-   `/etc/needrestart/conf.d/sysrunc-fd-broker.conf` is installed and sets
-   `override_rc` for that exact service to `0`. The installer installs this
-   guard even when its binaries and units are unchanged. It creates the
-   configuration directory if absent, so installing needrestart after
-   Sysrunc still loads the guard. A healthy FS mount
-   after an accidental broker restart does not prove seccomp listeners survived;
-   compare the broker's listener FD count before and after.
-   The needrestart batch option skips the override decision and only prints
-   candidate services, so its output cannot prove the broker is excluded from
-   an automatic restart. Evaluate the installed Perl rule against the exact
-   broker service name and an unrelated service. For a full selection and apt
-   hook check, use the [disposable Ubuntu 26.04 systemd Pod](fixtures/needrestart-isolated-218.yaml)
-   with hostUsers false, SYS_PTRACE, AppArmor Unconfined, and no PVC.
-   Install needrestart, copy the
-   host override, and start a dummy service named sysrunc-fd-broker.service
-   from a copied executable. Unlink and replace that executable while the
-   dummy service runs. First list candidates without the override: the
-   service must appear under services to restart. Restore the override,
-   require it under deferred restarts, then run needrestart in automatic mode
-   and a small apt installation with NEEDRESTART_MODE=a. The dummy service
-   PID must stay stable. Delete the Pod afterward and verify the real host
-   broker PID, listener count, and FS Pod readiness. This tests package
-   restart selection, not actual broker FD survival after a process failure.
-   If an accidental broker restart has already lost listeners because no
-   systemd FD Store held them, an FS restart cannot recreate them for
-   existing containers. For disposable 218 test Pods,
-   save the original manifests and PVC names, recreate one Pod at a time,
-   and require a new UID, Ready state, retained rootfs marker where applicable,
-   working virtual files, and new broker listeners. For controller-owned Pods,
-   let the controller replace them. Check the full FS-profile Pod inventory
-   after the repair; do not restart unrelated workloads by discovery.
-4. Run the systemd and/or Docker assertions in the workload reference. For a rootfs layer, verify the persistent marker after recreation with the same PVC and a new Pod UID. A first app `StartError` while its sidecar is starting counts as a pass only if the app retries and the Pod becomes Ready.
-5. Record pass, fail, or not run for each requested target and workload. Save exact failure events and daemon logs before changing implementation; fix the cause and rerun the same assertion. State whether the result covers source integration, an installed node, or a published artifact.
+218 上，如果安装器更新 OCI 运行时或其他宿主二进制，会删除 `runtimeClassName: sysrunc` 的 Pod；该规则不选择默认 runc Pod。只更新 `sysrunc-fs` 时应保留这些 Pod 并恢复既有 FUSE 挂载，版本号改变本身无需刷新 Pod。升级前记录旧 UID；若删除具名 systemd 测试 Pod，按保存的 manifest 和同一 PVC 重建，并检查新 UID。将已删除容器的恢复错误与删除日志关联后，再判断存活工作负载是否失败。218 FS 单独升级结果见 `RUNTIME_AGNOSTIC_VALIDATION.md`。
 
-For `hostNetwork: true` Pods with FS virtual network sysctls, verify the
-write boundary separately. Use a disposable Pod with AppArmor `Unconfined`
-when the default profile blocks the write before it reaches FS. Read the
-host value through the host network namespace, then write **only that same
-value** to a virtual `/proc/sys/net/*` entry. A host-network Pod must get
-`Operation not permitted` at open; a disposable Pod with its own network
-namespace must be able to write and read back the value. Recheck the host
-value afterward. Do not test by raising a live host sysctl. See the 218
-hostNetwork write guard section in `RUNTIME_AGNOSTIC_VALIDATION.md`.
+同版本只更新 systemd unit 时，确认安装器识别 unit 变化但不删除 `sysrunc` Pod。使用 broker 时，FS 自身的 systemd FD Store 通常为零，因为 listener 在 broker 中。安装器重启前，确认 FS 进程指向存活 broker，且有挂载时 broker **确实保留 seccomp listener FD**；unit 和 socket 活跃不足以证明可恢复。比较更新前后所有 FS 和 `sysrunc` Pod 的 UID、Ready 和重启数。218 unit 单独更新与旧版预检修复见验收文档。
 
-For the outer `hostUsers:false` private-network sysctl path on 218, use the
-[disposable fixture](fixtures/private-net-userns-sysctl-218.yaml). Verify its
-network namespace differs from the host's and `/proc/sys` is `sysruncfs`.
-With AppArmor `Unconfined`, read each current value, write only that same value,
-then read it back for `net.core.somaxconn`,
-`net.ipv4.ip_unprivileged_port_start`, and `net.ipv4.ping_group_range`.
-Recheck the host values afterward and require the Pod UID, Ready state,
-start time, and restart count to remain stable for 30 seconds. A default
-AppArmor profile can reject the open before FS handles it; record that as an
-AppArmor result, not a virtual-sysctl failure.
-To verify a changed virtual value without modifying a live host setting,
-use `net.ipv4.neigh.default.gc_thresh1` in this disposable Pod. Save its
-original value, change it by one, and restore it with a shell exit trap.
-While the changed value is still in effect, read the host's value from the
-host network and mount namespaces and read the same key in another Pod.
-Require only the test Pod to see the changed value, then verify restoration.
+安装后要求 `sysrunc.service`、`sysrunc-fd-broker.service`、`sysrunc-fs.service` 活跃，启用 snapshotter 时还须检查 `sysrunc-snapshotter.service`。wrapper 使用 `Wants=`，自身活跃不代表 FS 已启动。组件失败时不能刷新 Pod 或报告安装成功。宿主安装必须等待 installer Pod 的 `/tmp/sysrunc-install-complete` readiness 标记和最终 `Done.` 日志；仅 Helm `--wait` 成功不足以证明安装结束。检查目标节点的实际 DaemonSet probe 与宿主组件。
 
-Do not infer L1 success from L0, systemd success from Docker, or ordinary container success from an FS enabled workload. Use `RUNTIME_AGNOSTIC_VALIDATION.md` for this branch's recorded evidence and open validation gaps.
+## 验证顺序
 
-For a runc/crun/youki performance comparison, report Kubernetes Pod
-create-to-Ready separately from direct OCI `run` time. Use the same cached
-image, OCI spec, node, and trivial command for each runtime; warm up first,
-rotate execution order, and collect repeated wall time, user/system CPU,
-and peak RSS. A Python `wait4` child can inherit the Python parent's memory
-peak before `exec`, so measure runtime peak RSS with GNU `/usr/bin/time -f %M`
-in a separate identical sequence. Keep steady Pod memory and containerd shim
-RSS separate from the short-lived OCI runtime process. Unmount the temporary
-containerd image snapshot and remove runtime state after testing. The 218
-direct OCI results and their limits are in `RUNTIME_AGNOSTIC_VALIDATION.md`.
-The [218 raw benchmark rows](data/oci-direct-218-20261217.csv) keep the
-high-resolution timing and GNU `time` RSS sequences separate.
+1. 改代码后执行 `fs/` 内相关测试。真实 FUSE 与两个未修改运行时的验证按 `RUNTIME_AGNOSTIC_VALIDATION.md` 中 `TestOCIRealFuseIntegration` 的 opt-in 步骤；隔离 containerd CRI 与真实 `/dev/fuse` 不等同于模拟 mount RPC。记录缺失的前置条件。宿主无法下载 Go 依赖时，可在同架构机器预编译该测试二进制与四个 `sysrunc-fs`/`sysrunc-oci-*` 工具，将工具放在宿主专用目录并设置 `SYSRUNC_OCI_TEST_BIN_DIR`；测试仍须在私有 mount/PID namespace 中执行，且宿主需有 `cc` 编译静态探针。218 隔离恢复测试 `TestMountRecoveryPrivileged` 需要真实 `/dev/fuse`、`fusermount3` 和已挂载 tracefs。offline-agent Pod 的自身 mount/root 视图缺少后两项；编译当前 `fs/recovery` 测试二进制，复制到宿主具名 `/tmp` 路径，经该 Pod 执行 `nsenter -t 1 -m -p -r`。测试会自行创建子 mount namespace。结束后删除测试二进制，检查宿主 FS 服务和挂载数。通过只证明隔离挂载恢复，不证明完整 daemon 重启或运行中容器的 pidfd 清理。替换捆绑运行时或改用上游 runc 时，新建 FS、`hostUsers:false` Pod 并查看 FS 日志是否出现 `unexpected nsenter preliminary setup byte`。旧 fork 在 PID JSON 前加字节 0，上游 runc v1.3.7 以 `{` 开头；编译成功或已有 Ready Pod 无法覆盖该边界。
+2. 对要求的每个 L0/L1 目标，核对已加载 CRI handler/二进制路径、wrapper 选定的上游运行时、已安装二进制哈希、FS daemon 和 snapshotter。确认当前工作负载 sandbox 使用预期 handler；仅安装 wrapper 不能证明某个 Pod 使用了它。
+3. 启用 FS 时，先在容器内确认 `/proc/self/mountinfo` 的 `sysruncfs`、读取 `/proc/cpuinfo` 等虚拟文件，并执行相关 seccomp 操作，再判断 systemd/Docker。socket 能连通仅表示健康信号。升级安装器或重启 FS 后，在原有 Pod 内重复读取。扫描恢复期间 Ready Pod 可能短暂报 `Transport endpoint is not connected`；先看恢复日志/计数，扫描结束后对同一 Pod 重试，之后仍失败才记为持久故障；明确前保留 UID。大量容器恢复时记录 metrics socket 的候选数、扫描耗时、尝试、成功、失败和旧 FD 事件；比较相同 Pod 的虚拟读取和应用启动时间。扫描时目标已退出属于过期进程，须按最终计数和工作负载行为判断。
+
+   可控宿主 FS 重启前后，保存全部 FS 注解 Pod 的 UID、Ready、重启数。保持一个具名、无 PVC 的 `hostUsers:false` FS Pod 跨重启，要求相同 UID 恢复虚拟读取和应用响应。删除后用 app/sandbox ID 对照 FS 注销日志，并查看服务的 FD Store 数。旧 systemd Pod 若为 `degraded`，先比较失败单元时间与 FS 重启时间。
+
+   非正常退出测试前检查 FS 进程的 `SYSRUNC_FD_BROKER_SOCKET`。缺失时不能为 crash 探针杀死共享 FS 服务。限定范围的 FD 移交测试用独立、有限时长的临时 systemd unit 运行既有 `TestSystemdFDStoreRestart` 二进制，设置 `Restart=on-failure`、`KillMode=process`、`FileDescriptorStoreMax`、`FileDescriptorStorePreserve=yes`。首次进程应带着待处理请求退出，重启进程应通过，结束时 unit FD Store 为空。清理临时 unit/文件。此项只检查 listener 保留，并非完整 FS crash。
+
+   完整 broker crash 的隔离测试在私有 mount **和** PID namespace 内运行 opt-in `TestOCIRealFuseBrokerCrash`，设置 `SYSRUNC_OCI_BROKER_CRASH_INTEGRATION=1`、`SYSRUNC_OCI_PRIVATE_MOUNT_NS=1` 和绝对路径 `SYSRUNC_OCI_RUNTIME`。218 上经 offline-agent 进入宿主，再执行 `unshare -m -p -f --mount-proc --propagation private`。测试隔离 `/run/sysrunc`、`/dev/shm`，启动自己的 broker/FS，只 SIGKILL 此 FS。不能在共享宿主 mount namespace 中运行，也不能为此杀死已安装 FS。私有环境缺 Go 依赖时，在同架构 Linux 构建 seccomp 测试二进制和四个 `sysrunc-fs`/`sysrunc-oci-*` 工具，编译静态 `ociFuseProbe`，复制到宿主 `/tmp`，设置 `SYSRUNC_OCI_TEST_BIN_DIR`。分别用 `/usr/bin/sysrunc` 和 `/usr/local/bin/crun-1.30.1` 执行；要求 OCI PID 不变、重启后虚拟读取成功、恢复成功数大于零且失败数为零。清理二进制，再确认宿主 FS 与原有 Pod。隔离源码测试不能证明共享宿主启用了 broker。
+
+   启用 broker 前，若宿主已有 systemd FD Store，先在临时 unit 中运行 `TestSystemdFDStoreRestart`，让 `SYSBOX_FDSTORE_BROKER_SOCKET` 指向独立测试 broker；要求待处理 seccomp 请求完成且两处 FD Store 最终为空。还要测试 broker 起初缺失、随后启动并重启同一 unit 的恢复路径；不设置 broker 变量再测一次，保护原 systemd-only 路径。
+
+   完整首次 Helm 迁移需要真正从旧 systemd FD Store 和存活 FS 挂载开始的一次性节点。宿主 installer DaemonSet 使用 `hostPID: true` 并将节点 `/` 挂载到 `/host`；218 共享节点上的普通 Pod 不是隔离宿主，不能为了制造初始状态回退其存活 broker。使用独立内层节点或一次性 VM，要求真实镜像入口、待处理 listener、存活 Pod 的虚拟读取，以及最终 broker/systemd FD 数通过。2026-12-17 的 218 隔离 Ubuntu 26.04 VM 已通过本地镜像首次 Helm 迁移，保留两个 listener 和原 FS Pod UID；详见验收文档。那次未在升级期间保持待处理 syscall，也未验证已发布镜像。其他 K3s v1.37 VM 对大本地镜像应使用 overlayfs 而非 `native`，并确认新生成的 containerd v3 模板保留 K3s CNI 二进制及配置目录；安装器重启后检查 Node Ready。
+
+   用真实待处理 listener 覆盖安装器 `stop_sysrunc` → unit/二进制复制 → `start_sysrunc` 顺序时，使用支持 `FileDescriptorStorePreserve=yes` 的隔离 systemd manager：CentOS Stream 9 的 systemd 252 会拒绝，Ubuntu 26.04 的 systemd 259 可用。mount/cgroup namespace 与宿主隔离。以 `KillMode=process`、`NotifyAccess=main` 和 FD Store 保留启动测试 unit，确认一个已保存 listener 且 tracee 尚无结果；通过真实安装函数安装 broker unit 和替换 FS 测试二进制。要求待处理 syscall 返回 `424242`、两处 store 清空、所有安装 unit 活跃。只 stub 无关 sysctl 写入及其他二进制载荷。此项验证组件顺序，不等于完整 Helm 入口或运行中 Kubernetes FUSE 恢复。
+
+   旧 broker 已持有 listener 时，安装器须先停 FS、安装新二进制和 unit、reload 仍在运行的 broker 将所有 listener 复制到 systemd FD Store、核对数量，最后才重启 broker。移交失败须保留旧 broker。前后比较 broker listener 数和 FS Pod 清单。218 本地镜像 Helm revision 66 已用 80 个 listener 验证首次 broker 移交。
+
+   已安装宿主的 FS 非正常重启前，核对 broker unit、PID、保留 listener 数、FS 环境变量、新鲜 dirty checkpoint，以及所有 FS 注解 Pod 的 UID、Ready、重启数。只对 FS service 的 MainPID 发 SIGKILL。要求 systemd 重启 FS、broker PID/listener 数不变、恢复失败数为零，原 Pod 以同一身份恢复虚拟读取和应用响应；30 秒后重复 Pod/service 检查并核对宿主挂载数。
+
+   broker crash 测试前要求 unit 配置 `FileDescriptorStoreMax>0`、`FileDescriptorStorePreserve=yes`，且 `NFileDescriptorStore` 等于 broker 当前 seccomp listener FD 数。记录所有 FS Pod 身份与状态后，只 SIGKILL broker MainPID。要求新 PID 自动重启、listener/FD Store 数相等、FS 恢复失败数为零，原 Pod 的虚拟读取、seccomp 操作和应用响应都正常；30 秒后再比较 Pod。FD Store 未保存全部 listener 时不能杀 broker。218 迁移及已安装节点 crash（含本地镜像 revision 68）结果见验收文档。
+
+   修改 broker 写锁后，运行并发 `list`/`get` race 测试，再用默认 runc/crun 验证新 listener 注册与注销，并在已安装节点重启 broker；218 revision 69 结果见验收文档。同名 listener 替换时，在隔离测试中注入新 FD Store add 失败，要求旧 broker FD 和保存副本继续可用，恢复后替换能成功；共享宿主只用新 runc/crun Pod 验证正常注册，避免扰动 systemd FD Store。218 revision 70 的边界见验收文档。
+
+   对真实 systemd 验证不确定 add 的回滚时，将编译好的 `TestFDBrokerSystemdReplacementRollback` 放在独立临时 unit，配置 `Type=notify`、`NotifyAccess=all`、`FileDescriptorStoreMax>0`、`FileDescriptorStorePreserve=yes`，并把 `SYSRUNC_BROKER_ROLLBACK_TEST_DIR` 设为专用宿主临时目录。要求测试通过、unit 以空 FD Store 成功退出、已安装 broker listener 和原 Pod 不变；清理文件。218 隔离结果见验收文档。
+
+   218 并发注册使用缓存镜像创建具名无 PVC Pod，设置 `hostUsers:false`、FS/seccomp 注解，分别选默认 runc 和 `sysrunc-crun`。服务端 dry-run 须注入 `Localhost/sysrunc-fs.json`。集中创建时经 Unix `SOCK_SEQPACKET` socket 查询 broker `{"op":"list"}`，记录成功、失败、p95、最大延迟。所有 Pod 至少 30 秒 Ready、零重启，FS 挂载与 HTTP 200 正常；临时 `exec` listener 退出后 broker listener 与 systemd FD Store 数须相等。只删除具名测试 Pod，要求两项计数回基线，原 FS Pod UID、Ready、重启数不变。218 本地镜像 12 Pod 结果见验收文档。
+
+   早期 218 已安装节点的 FS crash 测试直接暂存源码二进制；后续本地镜像 Helm 升级保留 35 个原 FS Pod，并通过新 crun FS Pod，但复用了已暂存的二进制/unit，不能证明首次安装迁移或已发布镜像。
+
+   Ubuntu 宿主的 `needrestart` 可能因无关 `apt` 操作自动重启没有 FD Store 的旧 broker，从而丢失 listener。宿主包操作前检查 `/etc/needrestart/conf.d/sysrunc-fd-broker.conf` 为此服务设置 `override_rc=0`。安装器即使二进制/unit 未变也要安装该规则，必要时创建配置目录；这样后安装 needrestart 仍能加载。意外重启后 FUSE 挂载健康不能证明 seccomp listener 保留，须比较前后 FD 数。needrestart 的 batch 模式跳过 override 决策，只列候选服务，不能证明自动重启会排除 broker。针对准确服务名和无关服务评估已安装 Perl 规则。完整选择和 apt hook 测试使用[一次性 Ubuntu 26.04 systemd Pod](fixtures/needrestart-isolated-218.yaml)，设置 `hostUsers:false`、`SYS_PTRACE`、AppArmor `Unconfined`，不带 PVC。安装 needrestart、复制宿主 override，启动由复制可执行文件构成的同名假 `sysrunc-fd-broker.service`；运行中 unlink 并替换该文件。无 override 时它应进入待重启服务列表；恢复 override 后应进入延后重启列表。再执行自动模式 needrestart 和小型 `apt` 安装（`NEEDRESTART_MODE=a`），假服务 PID 必须稳定。删除 Pod，核对真实宿主 broker PID/listener 和 FS Pod Ready。这证明包重启选择，不证明真实 broker 崩溃后的 FD 保留。
+
+   若意外 broker 重启时没有 systemd FD Store 保存 listener，FS 重启无法为原容器重建它们。修复 218 一次性测试 Pod 时，保存原 manifest/PVC 名称，逐个重建，要求新 UID、Ready、适用时保留 rootfs 标记、虚拟文件正常及 broker 新 listener。控制器管理的 Pod 由控制器替换。修复后检查全部 FS profile Pod，不能按搜索结果重启无关工作负载。
+4. 执行[工作负载检查](references/workloads.md)中的 systemd/Docker 断言。rootfs 层使用同一 PVC 重建后验证持久标记和新 UID。sidecar 启动时 app 首次出现 `StartError`，只有应用重试且 Pod 最终 Ready 才算通过。
+5. 对每个目标和工作负载记录通过、失败或未运行。改实现前保存准确事件和 daemon 日志，修复后重跑相同断言。说明证据覆盖源码集成、已安装节点还是已发布制品。
+
+`hostNetwork:true` Pod 的 FS 虚拟网络 sysctl 需单独验证写入边界。默认 AppArmor 若在进入 FS 前阻止写入，使用具名一次性 Pod 的 `Unconfined` profile。通过宿主 network namespace 读取真实值，再向虚拟 `/proc/sys/net/*` **只写回同一个值**。hostNetwork Pod 应在 open 时得到 `Operation not permitted`；独立 network namespace 的 Pod 应可写回并读出；最后核对宿主值。不能提高宿主真实 sysctl。218 结果见验收文档的 hostNetwork write guard。
+
+218 宿主 `hostUsers:false` 的私有网络 sysctl 使用[fixture](fixtures/private-net-userns-sysctl-218.yaml)。确认 Pod network namespace 与宿主不同，且 `/proc/sys` 是 `sysruncfs`。设置 AppArmor `Unconfined`，分别读取并写回 `net.core.somaxconn`、`net.ipv4.ip_unprivileged_port_start`、`net.ipv4.ping_group_range` 的当前值，再读回；核对宿主值不变，Pod UID、Ready、启动时间和重启数 30 秒稳定。默认 AppArmor 若拦截 open，应记为 AppArmor 结果。若要验证虚拟值确实变化而不动宿主，用 `net.ipv4.neigh.default.gc_thresh1`：保存原值、加一、用 shell exit trap 恢复；改变期间读取宿主 network/mount namespace 和另一个 Pod 的同一键，要求只有测试 Pod 看到新值，最后验证恢复。
+
+不能由 L0 推断 L1、由 systemd 推断 Docker，或由普通容器推断启用 FS 的工作负载。分支证据及剩余缺口见 `RUNTIME_AGNOSTIC_VALIDATION.md`。
+
+比较 runc/crun/youki 性能时，分别报告 Kubernetes Pod 创建到 Ready 和直接 OCI `run` 耗时。每个运行时使用相同的缓存镜像、OCI spec、节点和简单命令，先预热，再轮换顺序，重复记录 wall time、user/system CPU 和峰值 RSS。Python `wait4` 的子进程可能继承 Python 父进程在 `exec` 前的内存峰值；峰值 RSS 应用 GNU `/usr/bin/time -f %M` 在另一组相同序列中测量。稳定 Pod 内存和 containerd shim RSS 与短时 OCI runtime 进程 RSS 分开。结束后卸载临时 containerd 镜像 snapshot 并删除运行时状态。218 直接 OCI 结果和局限见验收文档；[原始数据](data/oci-direct-218-20261217.csv)将高精度时间/CPU 序列与 GNU `time` RSS 序列分列保存。
+
+验证 youki 0.8.0 与 OCI adapter 时，区分普通 FS 用例、rootfs/PVC 用例和 `hostUsers:false` Kubernetes 用例。218 上无 userns 的 22 个标准与 nested-system FS 用例通过；rootfs-only 的重复 `/dev/fuse` device 声明已修复，但当前版本 youki 删除含嵌套 `init.scope` 的容器时失败，不能报告 rootfs 持久化通过。官方 youki 0.8.0 未实现 ID 映射挂载，因此不能将普通 OCI 成功推断为 `hostUsers:false` 成功。记录原始报错、测试路径及运行时版本；只清理本次测试产生且已确认无进程的 cgroup。

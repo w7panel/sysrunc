@@ -22,6 +22,11 @@
   `skills/sysrunc-runtime-validation/SKILL.md` for runtime, FS, systemd, and
   Docker validation.
 
+## 文档语言
+
+- 后续新增或修改的验证记录、排障结论、验收说明及项目 skill 正文使用中文；命令、文件名、配置字段、日志原文和产品专有名词保留原样。
+- 修改已有英文记录时，将本次实际修改的段落改写为中文；无需为了单次变更翻译整份历史文档。
+
 ## L2 rootfs startup
 
 For a Pod using `sysrunc.io/rootfs-rw-layer`, the first app container start can

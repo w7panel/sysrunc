@@ -8,11 +8,7 @@ import (
 	"github.com/opencontainers/runtime-spec/specs-go"
 )
 
-const (
-	fuseDevicePath  = "/dev/fuse"
-	fuseDeviceMajor = int64(10)
-	fuseDeviceMinor = int64(229)
-)
+const fuseDevicePath = "/dev/fuse"
 
 // ensureFuseDevice keeps the rootfs-only container path working when FS is
 // disabled. FS-enabled containers receive the device at FS's pre-mount stage.
@@ -42,20 +38,15 @@ func ensureFuseDevice(spec *specs.Spec, source string) error {
 			Options:     []string{"rbind", "rprivate"},
 		})
 	}
-	hasDevice := false
+	// A bind mount supplies the device node. Declaring the same path in
+	// linux.devices makes youki attempt mknod over that mount and fail EEXIST.
+	devices := spec.Linux.Devices[:0]
 	for _, device := range spec.Linux.Devices {
-		if filepath.Clean(device.Path) == fuseDevicePath {
-			hasDevice = true
-			break
+		if filepath.Clean(device.Path) != fuseDevicePath {
+			devices = append(devices, device)
 		}
 	}
-	if !hasDevice {
-		mode := os.FileMode(0o666)
-		spec.Linux.Devices = append(spec.Linux.Devices, specs.LinuxDevice{
-			Path: fuseDevicePath, Type: "c", Major: fuseDeviceMajor, Minor: fuseDeviceMinor,
-			FileMode: &mode,
-		})
-	}
+	spec.Linux.Devices = devices
 	AllowFuseDevice(spec)
 	return nil
 }

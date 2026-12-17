@@ -4372,23 +4372,50 @@ rollback sequence with a deliberately lost acknowledgement, using pipe FDs
 in an isolated unit. It does not inject an actual systemd communication
 failure into the shared broker or verify a published image.
 
-### 218 concurrent registration and broker query latency (2026-12-17)
+### 218 并发注册与 broker 查询延迟（2026-12-17）
 
-With local-image Helm revision 70, 12 no-PVC Pods were created together on
-`server1`: six used the default runc handler and six used `sysrunc-crun`.
-All set `hostUsers:false`, enabled FS and the seccomp profile, and received
-`Localhost/sysrunc-fs.json` in a server-side dry run. All 12 became Ready with
-zero restarts. Representative Pods in both groups had 14 `sysruncfs` mounts,
-`Seccomp: 2`, a readable virtual `/proc/cpuinfo`, and HTTP 200. All 12
-remained Ready with zero restarts after more than 30 seconds.
+使用本地导入镜像的 Helm revision 70，在 `server1` 上集中创建 12 个无 PVC 的
+Pod：6 个使用默认 runc handler，6 个使用 `sysrunc-crun`。全部设置
+`hostUsers:false` 并启用 FS 和 seccomp profile；服务端 dry-run 均注入
+`Localhost/sysrunc-fs.json`。12 个 Pod 全部 Ready、零重启。两组抽样 Pod
+各有 14 个 `sysruncfs` 挂载，`Seccomp: 2`，能读取虚拟 `/proc/cpuinfo`，
+HTTP 返回 200。超过 30 秒后，12 个 Pod 仍全部 Ready、零重启。
 
-During the burst, a host-local `SOCK_SEQPACKET` client issued 2,371 broker
-`list` queries over 120 seconds. All succeeded; p95 latency was 0.90 ms and
-maximum was 2.79 ms. After transient `exec` listeners drained, broker live
-listeners and systemd FD Store both stabilized at 104, up from 80. The broker
-PID remained 2496698. After deleting the 12 named Pods, both counts returned
-to 80. All 35 preexisting FS Pod names, UIDs, Ready states, and restart
-counts matched the saved baseline; `server1` remained Ready. The offline-agent
-Pod rotated during cleanup, so the final host checks used its new Pod name.
-This measures one 12-Pod burst on the installed local image, not a published
-artifact or a saturation limit.
+集中启动期间，宿主上的 `SOCK_SEQPACKET` 客户端在 120 秒内向 broker 发送
+2,371 次 `list` 查询，全部成功；p95 延迟 0.90 ms，最大 2.79 ms。临时
+`exec` listener 退出后，broker 实际 listener 数和 systemd FD Store 数
+均从 80 稳定增长到 104，broker PID 保持 2496698。删除这 12 个具名测试
+Pod 后，两项计数均回到 80。原有 35 个 FS Pod 的名称、UID、Ready 状态和
+重启数与测试前基线完全一致，`server1` 仍为 Ready。清理期间 offline-agent
+Pod 发生轮换，最终宿主检查使用了新 Pod 名称。本结果只覆盖已安装的本地
+镜像及这一次 12 Pod 集中启动，不代表已发布制品或容量上限。
+
+### 218 youki 0.8.0 与 OCI adapter 的隔离验证（2026-12-17）
+
+在 `server1` 的私有 mount/PID namespace 中，用当前源码编译的 FS、
+OCI adapter、prep、hook 和测试二进制运行真实 `/dev/fuse` 集成测试。
+上游运行时使用镜像内 runc `/usr/bin/sysrunc`、crun 1.30.1 及官方
+youki 0.8.0 musl 二进制；youki SHA-256 为
+`e101875d5181e7ea439ec2d416e7b5d5c909c146bef4788f2e0dc7203ed562f9`。
+宿主无法解析 Go 模块代理，因此本机编译二进制后通过
+`SYSRUNC_OCI_TEST_BIN_DIR` 在宿主复用；测试入口仍隔离了
+`/run/sysrunc`，未替换共享服务。
+
+youki 的 `standard` 和 `nested-system` 两组各 11 个真实 FS 用例全部通过，
+覆盖 create、前后台 run、信号、FD、TTY、sysctl、nonblock 和 journald。
+首次 rootfs-only 用例在创建 `/dev/fuse` 时得到 `EEXIST`：OCI spec 同时
+声明了 `/dev/fuse` 的 bind mount 和 `linux.devices` 条目。prep 现保留
+bind mount 和设备 cgroup 允许规则，并删除重复的 `linux.devices` 条目；
+对应单元测试和 `fs` 全量 `go test ./...` 通过。更新 prep 后，youki 的
+rootfs-only 已成功创建并启动，且写出了持久化数据；随后
+`youki delete --force` 未能删除空的 `init.scope` 子 cgroup，返回
+`could not delete`。FS+rootfs 初测也在同一删除步骤失败。单独运行
+youki 的普通运行中容器 `delete --force` 则通过，说明失败与此模式
+创建的嵌套 cgroup 有关；具体删除责任仍需进一步确认。此次失败留下的
+两个空测试 cgroup 已按精确路径清理。
+
+同一更新后的 prep 下，runc 与 crun 的 rootfs-only 和 FS+rootfs
+持久化用例全部通过。原有 35 个 FS Pod 的 UID、Ready 状态和重启数与
+测试前基线一致；共享 FS、broker 活跃，broker FD Store 仍有 80 个
+listener，`server1` Ready。youki 的 `hostUsers:false` 仍受其官方
+0.8.0 不支持 ID 映射挂载的限制；本节的无 userns OCI 测试不改变该结论。

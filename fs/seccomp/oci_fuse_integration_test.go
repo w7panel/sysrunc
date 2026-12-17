@@ -234,9 +234,26 @@ func TestOCIRealFuseIntegration(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = unix.Unmount("/run/sysrunc", 0) })
 
-	binDir := t.TempDir()
+	prebuiltDir := os.Getenv("SYSRUNC_OCI_TEST_BIN_DIR")
+	binDir := prebuiltDir
+	if prebuiltDir == "" {
+		binDir = t.TempDir()
+	} else if !filepath.IsAbs(prebuiltDir) {
+		t.Fatal("SYSRUNC_OCI_TEST_BIN_DIR must be an absolute path")
+	}
 	for _, name := range []string{"sysrunc-fs", "sysrunc-oci-runtime", "sysrunc-oci-prep", "sysrunc-oci-hook"} {
-		cmd := exec.Command("go", "build", "-o", filepath.Join(binDir, name), "../cmd/"+name)
+		path := filepath.Join(binDir, name)
+		if prebuiltDir != "" {
+			info, err := os.Stat(path)
+			if err != nil {
+				t.Fatalf("inspect prebuilt %s: %v", path, err)
+			}
+			if !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
+				t.Fatalf("prebuilt %s must be an executable file", path)
+			}
+			continue
+		}
+		cmd := exec.Command("go", "build", "-o", path, "../cmd/"+name)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("build %s: %v: %s", name, err, out)
 		}
