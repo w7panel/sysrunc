@@ -100,11 +100,11 @@
   L1 仅有 `local-path` StorageClass，真实 CSI 用例不适用。本次为 CCR 测试
   镜像和源码 Chart 集成验收，尚不是正式发布制品验收。专用 PVC 保留供审查。
 
-## 2026-12-07 `/dev/fuse` 工单复测与技能验收项
+## 2026-12-07 `/dev/fuse` 工单复测
 
 - TAPD 需求 `1162789787001016401` 要求 FS 负责恢复 `/dev/fuse` 的独立挂载，
-  不能仅靠 10:229 设备节点，也不能把挂载重新加到 runc。已在
-  `skills/sysrunc-in-sysrunc-test` 增加双 Pod fixture、检查脚本与验收矩阵行。
+  不能仅靠 10:229 设备节点，也不能把挂载重新加到 runc。当时增加了双 Pod
+  用例、检查脚本与验收矩阵行；相关旧版测试技能已从当前分支移除。
 - 218 当前外层 revision 30 测试镜像上，新建 `default/sysrunc-fuse-device-userns`
   （UID `568acdbb-de5b-4089-b621-a4d7659ca629`）与
   `default/sysrunc-fuse-device-default`（UID
@@ -116,10 +116,10 @@
 - 工作区 FS 修复仍未部署到 218；`go test ./fs/recovery` 通过仅证明本地
   单元测试，不能将工单标为通过。两个新对照 Pod 暂留现场供复核。
 
-## 2026-12-07 技能新增 OpenCloudOS 9 用例与嵌套复测
+## 2026-12-07 OpenCloudOS 9 用例与嵌套复测
 
-- `skills/sysrunc-in-sysrunc-test` 新增 OpenCloudOS 9 fixture、检查脚本和验收矩阵行。
-  在 L0 218 应用新 fixture 后，`default/sysrunc-systemd-opencloudos-9`
+- 当时新增 OpenCloudOS 9 用例、检查脚本和验收矩阵行。在 L0 218 应用该用例后，
+  `default/sysrunc-systemd-opencloudos-9`
   2/2 Ready；应用容器首次等待 rootfs sidecar 后重试 1 次。检查脚本验证 PID 1
   为 systemd、systemd `running`、无失败单元、两个 target active、三个原版
   mount unit 的 `ConditionResult=no`，且三种文件系统未挂载。PID 1 和 exec
@@ -418,9 +418,8 @@
 和成功的 `sysrunc-it-lite` Pod，供复核；本轮持久化 Deployment 已缩容
 至零，保留两个 Bound PVC 和标记；未触及其他 CKM。
 
-仓库内 `skills/sysrunc-in-sysrunc-test/scripts/check-status.sh` 已在该 CKM
-实跑通过；它覆盖旧 L0 基线、新 L1 handler 和普通 L2 sandbox，不代替
-FS 或 L0 新运行时验收。
+当时的状态检查已在该 CKM 实跑通过；它覆盖旧 L0 基线、新 L1 handler 和
+普通 L2 sandbox，不代替 FS 或 L0 新运行时验收。旧版检查脚本已从当前分支移除。
 
 ## 2026-11-23 L0 debug Pod 续测
 
@@ -747,8 +746,7 @@ FS 或 L0 新运行时验收。
   restartCount 仍为 1。L0 installer Pod UID 仍为
   `e82d13ec-8560-47cd-add3-9e33983d79f4`，restartCount 仍为 0；
   `server1` Ready。
-- `skills/sysrunc-in-sysrunc-test/scripts/check-status.sh` 对当前 L0 Server
-  与 L2 普通、FS、双 PVC 三个 Pod 分别实跑通过：L0
+- 当时的状态检查对 L0 Server 与 L2 普通、FS、双 PVC 三个 Pod 分别实跑通过：L0
   `runtimeClass=sysrunc`、`hostUsers:false`，
   L1 `sysrunc` handler 的 `BinaryName` 在当前 release 下且 snapshotter
   为 `sysrunc`，三个 L2 sandbox 均为 `SANDBOX_READY`、handler 为
@@ -937,8 +935,7 @@ FS 或 L0 新运行时验收。
 - 相同 Chart 和镜像重复升级至 Helm revision 28 后，L0 CKM Pod UID
   与 K3s restartCount（11）、L1 agent UID/restartCount（1）、L2 FS Pod
   UID/restartCount（0）均未变化。
-- 按 `skills/sysrunc-in-sysrunc-test/fixtures/legacy-rootfs-k0s-218.yaml`
-  另建旧 `sysbox/rootfs-rw-layer` 注解测试 Pod 和独立 PVC。Pod 使用
+- 当时另建旧 `sysbox/rootfs-rw-layer` 注解测试 Pod 和独立 PVC。Pod 使用
   `sysrunc` 并注入 rootfs sidecar，Ready、PVC Bound、HTTP 200；
   `/dev/fuse`、`/dev/kmsg` 存在，`/var/lib/k0s` 为可写 idmapped 挂载。
   写入 `/var/lib/k0s/marker-1124` 后只重建该 Pod，标记
