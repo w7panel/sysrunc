@@ -190,3 +190,126 @@ func runFDBrokerSystemdTest(t *testing.T, dir string, legacyHandoff bool) {
 		t.Fatal(err)
 	}
 }
+
+type uncertainSystemdBrokerStore struct {
+	*fdStore
+	adds int
+}
+
+func (s *uncertainSystemdBrokerStore) add(fd int, name string) error {
+	if err := s.fdStore.add(fd, name); err != nil {
+		return err
+	}
+	s.adds++
+	if s.adds == 2 {
+		return fmt.Errorf("simulated lost systemd add acknowledgement")
+	}
+	return nil
+}
+
+// Run only in a dedicated transient systemd unit. The second add succeeds
+// in the real FD Store but reports an uncertain result to the broker, forcing
+// removal of that new copy and restoration of the old one.
+func TestFDBrokerSystemdReplacementRollback(t *testing.T) {
+	dir := os.Getenv("SYSRUNC_BROKER_ROLLBACK_TEST_DIR")
+	if dir == "" {
+		t.Skip("requires an isolated systemd service")
+	}
+	t.Setenv("SYSRUNC_FD_BROKER_FDSTORE", "1")
+	broker, err := NewFDBroker(filepath.Join(dir, "broker.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &uncertainSystemdBrokerStore{fdStore: broker.store.(*fdStore)}
+	broker.store = store
+	done := make(chan error, 1)
+	go func() { done <- broker.Serve() }()
+	defer func() {
+		broker.Close()
+		if err := <-done; err != nil && !errors.Is(err, net.ErrClosed) {
+			t.Errorf("broker serve: %v", err)
+		}
+	}()
+	if _, err := systemd.SdNotify(false, systemd.SdNotifyReady); err != nil {
+		t.Fatal(err)
+	}
+	name, err := (listenerIdentity{"rollback-probe", uint32(os.Getpid()), 1, 0, 0}).name()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var oldPipe, newPipe [2]int
+	if err := unix.Pipe2(oldPipe[:], unix.O_CLOEXEC); err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(oldPipe[0])
+	defer unix.Close(oldPipe[1])
+	if err := unix.Pipe2(newPipe[:], unix.O_CLOEXEC); err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(newPipe[0])
+	defer unix.Close(newPipe[1])
+	client := NewBrokerClient(filepath.Join(dir, "broker.sock"))
+	if err := client.Add(oldPipe[0], name); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Add(newPipe[0], name); err == nil {
+		t.Fatal("uncertain replacement unexpectedly succeeded")
+	}
+	checkStored := func(want int) {
+		t.Helper()
+		var stat unix.Stat_t
+		if err := unix.Fstat(want, &stat); err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			entries, err := store.entries()
+			if err == nil && len(entries) == 1 && entries[0].Name == name && entries[0].Inode == stat.Ino {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("systemd FD Store did not settle on expected listener: %v %v", entries, err)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	checkStored(oldPipe[0])
+	checkBrokerFD := func(writer int, content string) {
+		t.Helper()
+		fd, err := client.Get(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer unix.Close(fd)
+		if _, err := unix.Write(writer, []byte(content)); err != nil {
+			t.Fatal(err)
+		}
+		buf := make([]byte, len(content))
+		if n, err := unix.Read(fd, buf); err != nil || n != len(content) || string(buf) != content {
+			t.Fatalf("broker listener content %q (%d): %v", buf, n, err)
+		}
+	}
+	checkBrokerFD(oldPipe[1], "old")
+	if err := client.Add(newPipe[0], name); err != nil {
+		t.Fatalf("replacement after recovery: %v", err)
+	}
+	checkStored(newPipe[0])
+	checkBrokerFD(newPipe[1], "new")
+	if err := client.Remove(name); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		entries, err := store.entries()
+		if err == nil && len(entries) == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("systemd FD Store not empty after removal: %v %v", entries, err)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "passed"), []byte("real systemd FD Store rollback and replacement passed\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+}

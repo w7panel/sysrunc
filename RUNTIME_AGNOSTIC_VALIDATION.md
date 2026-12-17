@@ -4345,3 +4345,29 @@ virtual reads and HTTP probes worked, Ubuntu and Rocky systemd reported
 218. The forced store failure was tested in process with a rejecting store;
 it was not injected into the shared host systemd manager. This remains a
 local-image result, not a published-artifact validation.
+
+### 218 isolated real-systemd replacement rollback (2026-12-17)
+
+The uncertain-add rollback from the preceding section was also exercised
+against a real systemd FD Store in a separate transient host unit,
+`sysrunc-broker-rollback-test-218.service`. The unit used `Type=notify`,
+`NotifyAccess=all`, `FileDescriptorStoreMax=32`, and
+`FileDescriptorStorePreserve=yes`; it did not share the installed broker
+unit. A compiled `fs/seccomp` test binary ran
+`TestFDBrokerSystemdReplacementRollback` inside that unit. It stored an old
+FD, let systemd accept a same-name replacement FD, then deliberately
+reported an uncertain add result to the broker. The broker removed the new
+stored copy, restored the old copy, and still served data through the old
+FD. A subsequent replacement after the injected error cleared succeeded;
+the test then removed the listener and observed an empty systemd FD Store.
+
+The test logged `PASS` in 0.08 seconds. Systemd recorded `Result=success`,
+`ExecMainStatus=0`, and zero stored descriptors after exit. The transient
+unit unloaded automatically, and its test binary and directory were
+removed. The shared broker stayed at PID 2496698 with 80 live listeners
+and 80 FD Store copies; FS remained active. All 35 original FS Pod names,
+UIDs, phases, Ready states, and restart counts matched the saved baseline,
+and the node stayed Ready. This is real systemd FD Store validation of the
+rollback sequence with a deliberately lost acknowledgement, using pipe FDs
+in an isolated unit. It does not inject an actual systemd communication
+failure into the shared broker or verify a published image.

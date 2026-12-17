@@ -209,6 +209,15 @@ DaemonSet probe and all host components on the target node.
    host, validate normal registration with fresh runc and crun Pods rather
    than disrupting systemd FD Store. The 218 revision 70 result and its
    simulated-failure boundary are in the validation document.
+   To test the uncertain-add rollback against real systemd, run the compiled
+   `TestFDBrokerSystemdReplacementRollback` binary in a separate transient
+   unit with `Type=notify`, `NotifyAccess=all`,
+   `FileDescriptorStoreMax>0`, and `FileDescriptorStorePreserve=yes`.
+   Set `SYSRUNC_BROKER_ROLLBACK_TEST_DIR` to a dedicated host temporary
+   directory. Require the test to pass, the unit to exit successfully with
+   an empty FD Store, and the installed broker listener count and existing
+   Pods to remain unchanged. Remove the transient files afterward. The
+   218 isolated result is recorded in the validation document.
    The earlier 218 installed-node FS-crash result in
    `RUNTIME_AGNOSTIC_VALIDATION.md` used a directly staged source binary;
    a later local-image Helm upgrade preserved all 35 existing FS Pods and
