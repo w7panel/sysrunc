@@ -4002,7 +4002,7 @@ the broker service with value 0 and did not match the FS service. The host
 coexistence test now evaluates the generated rule against the broker and
 unrelated service names; all 32 tests pass. A private mount namespace bind
 probe did not make the running broker an outdated-service candidate, so an
-end-to-end needrestart restart-selection test remains open. The probe changed
+end-to-end needrestart restart-selection test was still needed. The probe changed
 no host binary or service. Afterward, all 35 FS Pods remained Ready, the
 broker PID was unchanged at 508806, and it still held 80 seccomp listener
 descriptors.
@@ -4016,3 +4016,31 @@ A fresh `hostUsers:false` `sysrunc-crun` nginx Pod received
 Broker listeners rose from 80 to 82 and returned to 80 after deleting the
 Pod. This validates the local image installer path and fresh registration;
 it does not test a real apt transaction restarting outdated services.
+
+### Needrestart apt hook with an outdated service in an isolated Pod (2026-12-17)
+
+A disposable Ubuntu 26.04 systemd Pod on 218 used the default runc handler,
+hostUsers false, no PVC, SYS_PTRACE, and AppArmor Unconfined. Its UID was
+f43adc9c-36a4-41f0-a10f-2acef319199b. The extra permissions let the
+needrestart process read another process's proc executable link; the default
+AppArmor profile denied that read during the first two isolated attempts.
+The Pod installed Ubuntu needrestart 3.11. The exact broker override file
+was copied from the 218 host. A dummy systemd service with the exact
+sysrunc-fd-broker.service name ran a copied Python executable. Replacing
+that copy left the live service executable marked deleted, making it a real
+outdated-service candidate.
+
+Without the override file, needrestart -r l listed
+systemctl restart sysrunc-fd-broker.service under services to be restarted.
+With the override, it listed that same command under deferred restarts.
+needrestart -r a also deferred the restart and kept the dummy service PID
+at 414. Finally, apt-get installed the disposable sl package with
+NEEDRESTART_MODE=a; the real apt post-invoke hook again deferred the service.
+The dummy service remained active with PID 414, zero restarts, and the Pod
+had zero container restarts. This validates needrestart's selection and apt
+hook against the installed guard, without putting the live host broker at
+risk. It does not simulate retaining real seccomp listener FDs through a
+broker process failure.
+
+The test Pod was deleted. The host broker remained PID 508806 with 80
+seccomp listener descriptors, and all 35 FS-profile Pods remained Ready.

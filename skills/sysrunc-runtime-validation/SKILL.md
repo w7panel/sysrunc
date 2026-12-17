@@ -197,8 +197,19 @@ DaemonSet probe and all host components on the target node.
    The needrestart batch option skips the override decision and only prints
    candidate services, so its output cannot prove the broker is excluded from
    an automatic restart. Evaluate the installed Perl rule against the exact
-   broker service name and an unrelated service. A full end-to-end test also
-   needs the broker to be an outdated-service candidate in an isolated host.
+   broker service name and an unrelated service. For a full selection and apt
+   hook check, use the [disposable Ubuntu 26.04 systemd Pod](fixtures/needrestart-isolated-218.yaml)
+   with hostUsers false, SYS_PTRACE, AppArmor Unconfined, and no PVC.
+   Install needrestart, copy the
+   host override, and start a dummy service named sysrunc-fd-broker.service
+   from a copied executable. Unlink and replace that executable while the
+   dummy service runs. First list candidates without the override: the
+   service must appear under services to restart. Restore the override,
+   require it under deferred restarts, then run needrestart in automatic mode
+   and a small apt installation with NEEDRESTART_MODE=a. The dummy service
+   PID must stay stable. Delete the Pod afterward and verify the real host
+   broker PID, listener count, and FS Pod readiness. This tests package
+   restart selection, not actual broker FD survival after a process failure.
    If an accidental broker restart has already lost listeners, an FS restart
    cannot recreate them for existing containers. For disposable 218 test Pods,
    save the original manifests and PVC names, recreate one Pod at a time,
