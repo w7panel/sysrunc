@@ -4715,3 +4715,46 @@ snapshot，删除临时 OCI 状态、运行时二进制、Pod、RuntimeClass 和
 containerd drop-in；重启 K3s 后确认临时 handler 不在加载配置中。
 `server1` Ready，FS/broker 活跃，FD Store 为 80；原有 35 个 FS Pod 的
 UID、Ready 和重启数与测试前相同。
+
+### 218 高频短命 FS 容器回收修复与 CCR 镜像验收（2026-12-17）
+
+上述第 12 轮卡住由 FS 领养的容器 PID namespace 僵尸进程引起：容器 init
+停在 `zap_pid_ns_processes`，等待该进程被回收。仅在 `SendRequest` 等待响应前
+释放 reaper 读锁仍不足够；领养的子进程可以在请求结束后才退出。全局每
+100 ms 执行 `wait4(-1)` 又会抢走 `fusermount3` 的子进程，实际出现
+`fusermount: waitid: no child processes` 和 youki 注册失败。最终版本在
+`SIGCHLD` 到来时检查 FS 各线程的直接子进程，并每秒兜底检查一次；定时路径
+只回收处于其他 PID namespace 的领养子进程，保留同 namespace 的挂载辅助
+进程给原调用方等待。`go test ./nsenter` 通过。
+
+最终测试镜像
+`ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:it-218-reaper-sigchld-20261217`
+已推送；CCR manifest digest 为
+`sha256:0e065ef8db3dc483188a59c73af196402108cffb4a50775d9b72553c461fb75f`。
+218 Helm revision 83 installer 的 `imageID` 与此 digest 一致，宿主
+`/usr/bin/sysrunc-fs` 与镜像内二进制 SHA-256 均为
+`8e12bdec915d33e81f3876277dc8d106cb0d81719a7a786d265d197c71744067`。
+宿主私有 mount namespace 中，使用已安装 FS 和 OCI adapter、同一 BusyBox
+rootfs 与 `/bin/true`，runc、crun、youki 各完成 3 轮预热、30 轮计时和
+30 轮 RSS 测量，合计 180 条有效记录，无卡住或 `fusermount3` 回收错误。
+
+| 运行时 | FS 模式 OCI `run` 墙钟中位数 | 启动 CPU 中位数 | 峰值 RSS 中位数 |
+| --- | ---: | ---: | ---: |
+| runc | 334.46 ms | 193.35 ms | 12,964 KiB |
+| crun | 153.37 ms | 108.54 ms | 12,252 KiB |
+| youki | 226.92 ms | 167.56 ms | 12,252 KiB |
+
+逐轮数据见
+`skills/sysrunc-runtime-validation/data/oci-sysrunc-fs-reaper-sigchld-218-20261217.csv`。
+最初只暂装源码二进制时的 180 条记录另存
+`oci-sysrunc-fs-reaper-218-20261217.csv`，它不是 Helm 安装后的证据。
+revision 82 的 100 ms 定时版本也完成了同样的 180 条记录，原始数据另存
+`oci-sysrunc-fs-reaper-installed-218-20261217.csv`；该版本已由 revision 83
+替换，不能把它当作当前安装版本。最终检查中原有 35 个 FS Pod 均 Running、
+重启数为 0，FS 和 broker 活跃，broker FD Store 为 80，installer 日志为
+`Done.`，FS 在本轮压测后的 error 级别日志为空。空闲时相邻 10 秒窗口中，
+revision 82 与 83 的 FS cgroup CPU 用量分别为 1773 和 447 ms；共享节点的
+其他工作负载未隔离，该对照仅用于检查明显的轮询开销，不能视为精确的
+常驻 CPU 回归结论。此处的启动指标
+只覆盖直接 OCI 路径；与上节的直连和 adapter 空载结果比较时，应保留测试
+条件与轮数差异。

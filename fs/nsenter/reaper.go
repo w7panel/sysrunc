@@ -17,7 +17,11 @@
 package nsenter
 
 import (
+	"fmt"
 	"os"
+	signalpkg "os/signal"
+	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -81,9 +85,21 @@ func (zr *zombieReaper) reapProcessAsync(p *os.Process) {
 // Go-routine that performs reaping
 func reaper(signal chan bool, mu *sync.RWMutex) {
 	var wstatus syscall.WaitStatus
+	childExit := make(chan os.Signal, 1)
+	signalpkg.Notify(childExit, syscall.SIGCHLD)
+	defer signalpkg.Stop(childExit)
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
 
 	for {
-		<-signal
+		periodic := false
+		select {
+		case <-signal:
+		case <-childExit:
+			periodic = true
+		case <-ticker.C:
+			periodic = true
+		}
 
 		// Use TryLock instead of Lock to avoid blocking subsequent RLock
 		// callers. Go's sync.RWMutex implements writer-preference: a pending
@@ -94,6 +110,11 @@ func reaper(signal chan bool, mu *sync.RWMutex) {
 		// the reap cycle when nsenters are active
 		for !mu.TryLock() {
 			time.Sleep(time.Millisecond * 100)
+		}
+		if periodic {
+			reapAdoptedContainerChildren()
+			mu.Unlock()
+			continue
 		}
 		for {
 			// WNOHANG: if there is no child to reap, don't block
@@ -112,5 +133,38 @@ func reaper(signal chan bool, mu *sync.RWMutex) {
 			logrus.Infof("reaper: reaped pid %d", wpid)
 		}
 		mu.Unlock()
+	}
+}
+
+// Reap only adopted children in another PID namespace. FS starts helpers such
+// as fusermount in its own namespace and their callers must wait for them.
+func reapAdoptedContainerChildren() {
+	selfNS, err := os.Readlink("/proc/self/ns/pid")
+	if err != nil {
+		return
+	}
+	tasks, err := os.ReadDir("/proc/self/task")
+	if err != nil {
+		return
+	}
+	for _, task := range tasks {
+		children, err := os.ReadFile(fmt.Sprintf("/proc/self/task/%s/children", task.Name()))
+		if err != nil {
+			continue
+		}
+		for _, field := range strings.Fields(string(children)) {
+			pid, err := strconv.Atoi(field)
+			if err != nil {
+				continue
+			}
+			childNS, err := os.Readlink(fmt.Sprintf("/proc/%d/ns/pid", pid))
+			if err != nil || childNS == selfNS {
+				continue
+			}
+			var status syscall.WaitStatus
+			if reaped, err := syscall.Wait4(pid, &status, syscall.WNOHANG, nil); err == nil && reaped > 0 {
+				logrus.Infof("reaper: reaped adopted container pid %d", reaped)
+			}
+		}
 	}
 }

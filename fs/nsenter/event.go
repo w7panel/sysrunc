@@ -649,11 +649,12 @@ func (e *NSenterEvent) SendRequest() error {
 	// Alert the zombie reaper that nsenter is about to start. Notice that we
 	// skip reaper's services for async requests as, in those cases, the caller
 	// is expected to sigkill its generated nsenter processes.
-	if !e.Async {
+	reaperLocked := !e.Async
+	if reaperLocked {
 		e.reaper.nsenterStarted()
 	}
 	defer func() {
-		if !e.Async {
+		if reaperLocked {
 			e.reaper.nsenterEnded()
 		}
 	}()
@@ -804,6 +805,13 @@ func (e *NSenterEvent) SendRequest() error {
 	if e.Async {
 		return nil
 	}
+
+	// The agent may need the init process to exit before it can respond. The
+	// init cannot finish exiting until its adopted children are reaped. Let the
+	// reaper run while we wait for the response to avoid a circular wait.
+	e.reaper.nsenterEnded()
+	reaperLocked = false
+	e.reaper.nsenterReapReq()
 
 	// Wait for sysrunc-fs' grand-child response and process it accordingly.
 	ierr := e.processResponse(e.parentPipe)

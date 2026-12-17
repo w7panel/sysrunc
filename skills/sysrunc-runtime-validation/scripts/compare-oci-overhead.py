@@ -32,6 +32,7 @@ def main():
     ap.add_argument("--warmup", type=int, default=3)
     ap.add_argument("--youki", required=True)
     ap.add_argument("--modes", default="direct,adapter-plain")
+    ap.add_argument("--runtimes", default="runc,crun,youki")
     args = ap.parse_args()
     work = Path(args.workdir)
     work.mkdir(parents=True, exist_ok=False)
@@ -51,7 +52,10 @@ def main():
     modes = args.modes.split(",")
     if any(mode not in ("direct", "adapter-plain", "adapter-fs") for mode in modes):
         raise ValueError("invalid --modes")
-    variants = [(name, mode) for name in runtimes for mode in modes]
+    selected = args.runtimes.split(",")
+    if any(name not in runtimes for name in selected):
+        raise ValueError("invalid --runtimes")
+    variants = [(name, mode) for name in selected for mode in modes]
     rows = []
     try:
         for pass_name, rounds in (("warmup", args.warmup), ("measure", args.rounds), ("rss", args.rounds)):

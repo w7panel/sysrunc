@@ -27,6 +27,8 @@ L0/L1 设置、安装及 handler 检查见[目标与运行时身份](references/
 
 修改集群前确认 kubeconfig、集群、namespace、L1 专用 CKM、工作负载名称、选定上游运行时、镜像/二进制 digest、Chart release/revision 和 PVC。使用具名一次性工作负载，保留需审查的持久化数据。不能通过搜索结果选业务 CKM 或删除 PVC。本地导入镜像只证明源码构建，不证明已发布版本。
 
+218 的最终测试镜像也必须推送到 CCR。推送后核对远端 manifest digest，让测试 Helm release 的 `installer.image.repository/tag` 指向该镜像并使用 `Always` 拉取策略；检查 installer Pod 的 `imageID` 与远端 digest、安装日志 `Done.`、宿主二进制与镜像内哈希。高频短命 FS 容器回归使用 `scripts/compare-oci-overhead.py` 的 `--modes adapter-fs --runtimes runc,crun,youki --warmup 3 --rounds 30`，在宿主私有 **mount** namespace 中使用已安装的 FS、wrapper 和相同 rootfs；不要给共享 FS 的测试进程另建 PID namespace，否则 FS 无法用宿主 PID 校验容器。每种运行时的计时和 RSS 阶段均须完成 30 轮，记录卡住位置和 `fusermount3` 错误。FS reaper 修复后还要检查原 FS Pod 的 UID/Ready/重启数、FS/broker 服务及 FD Store。218 revision 83 的最终已发布镜像和 180 条通过记录见验收文档；该数据只证明直接 OCI 路径，不能代替 Kubernetes 启动指标。
+
 218 上，如果安装器更新 OCI 运行时或其他宿主二进制，会删除 `runtimeClassName: sysrunc` 的 Pod；该规则不选择默认 runc Pod。只更新 `sysrunc-fs` 时应保留这些 Pod 并恢复既有 FUSE 挂载，版本号改变本身无需刷新 Pod。升级前记录旧 UID；若删除具名 systemd 测试 Pod，按保存的 manifest 和同一 PVC 重建，并检查新 UID。将已删除容器的恢复错误与删除日志关联后，再判断存活工作负载是否失败。218 FS 单独升级结果见 `RUNTIME_AGNOSTIC_VALIDATION.md`。
 
 同版本只更新 systemd unit 时，确认安装器识别 unit 变化但不删除 `sysrunc` Pod。使用 broker 时，FS 自身的 systemd FD Store 通常为零，因为 listener 在 broker 中。安装器重启前，确认 FS 进程指向存活 broker，且有挂载时 broker **确实保留 seccomp listener FD**；unit 和 socket 活跃不足以证明可恢复。比较更新前后所有 FS 和 `sysrunc` Pod 的 UID、Ready 和重启数。218 unit 单独更新与旧版预检修复见验收文档。
