@@ -3891,3 +3891,11 @@ was staged on 218 without restarting services. `perl -c` accepted it and
 was run to trigger an automatic restart. Existing Pods with lost listeners
 still require a deliberate Pod refresh if seccomp interception is required;
 their readable FUSE mounts alone do not prove that path is intact.
+
+The two named, no-PVC Oowy FS test Pods were recreated from
+`skills/sysrunc-runtime-validation/fixtures/oowy-proc-systemd-userns-218.yaml`.
+Their new UIDs were `96657c5f-aa2f-40c1-b537-63e075843dbd` (Ubuntu) and
+`7b25dd00-f0a8-4dae-a6c9-8985c1ff8467` (Rocky). Both reached Ready with
+zero restarts, reported systemd `running`, and read virtual `/proc/cpuinfo`
+and `/proc/meminfo`. The broker held four listener FDs, two per Pod. No
+other existing FS workload was restarted for this repair.
