@@ -3915,3 +3915,35 @@ restart, 35/35 Ready, zero container restarts, and 80 Sysrunc broker listener
 FDs after registrations settled (81 immediately after the last Pod started).
 This is a 218 test-cluster repair; no claim is made that a broker restart
 can preserve existing listeners without recreating the affected containers.
+
+### Needrestart guard through the 218 Helm installer (2026-12-17)
+
+A local script-only image, `docker.io/library/sysrunc-runtime-agnostic:it-218-needrestart-4cbe1c0`
+(image ID `sha256:e14be327e41cdb2da2b41de5ff7a17ba5049a2757d5b6f6de7fc928e05cbee94`),
+was built from the previous installed image. Its installer script SHA-256 was
+`760f5e69f776a5ce7cce46585cbec5bafffebdbf2167c85018eb68a61a4330aa`,
+matching the repository, and its FS binary SHA-256 was the unchanged installed
+`08627dc00893a0da62d17b4c89a3206560029ec71bdbd0e758fe8b890c092635`.
+The image was imported locally on 218, not published to a registry.
+
+Before Helm revision 65, all 35 FS-profile Pods were Ready with zero restarts;
+the broker held 80 listeners at PID `508806` and FS ran at PID `508879`.
+A harmless probe comment was appended to the host needrestart drop-in while
+its effective `override_rc` rule remained intact. Helm upgraded the existing
+`w7panel-sysrunc` release with the local image and `--wait`. The new installer
+Pod was Ready, had `/tmp/sysrunc-install-complete`, and logged `Done.`. The
+probe comment was gone and the drop-in had the exact packaged content,
+showing that `install_precheck` wrote it even though no runtime binary or
+systemd unit changed. Both service PIDs stayed the same, the broker retained
+80 listeners, and all 35 old FS Pods kept their UIDs, Ready states, and zero
+restarts.
+
+A fresh `hostUsers:false` `sysrunc-crun` nginx Pod received
+`Localhost/sysrunc-fs.json`, used a CRI sandbox whose UID matched Pod UID
+`7252739e-5496-4b4b-8ff0-42cbbf540c21`, and selected the
+`sysrunc-oci-runtime-crun` adapter with upstream crun 1.30.1. It had
+`Seccomp: 2`, a real `sysruncfs` mount, readable virtual `/proc/cpuinfo` and
+`/proc/meminfo`, HTTP 200, and zero restarts after more than 30 seconds.
+Broker listeners rose from 80 to 82 and returned to 80 after deleting the
+Pod. This validates the local image installer path and fresh registration;
+it does not test a real apt transaction restarting outdated services.
