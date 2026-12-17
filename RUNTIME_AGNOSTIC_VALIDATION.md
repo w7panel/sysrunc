@@ -3824,3 +3824,48 @@ paths, leaving the node NotReady after the installer restarted K3s. Adding
 Ready. The current branch now includes those paths in its generated default
 template, covered by the host coexistence Bats suite (31/31 pass) and
 `bash -n`. The new installer preserved the repaired CNI settings on upgrade.
+
+### Direct OCI runtime comparison on 218 (2026-12-17)
+
+TAPD story `1162789787001016487` requested startup time and resource use for
+runc, crun, and youki. On host node `server1`, containerd handlers used
+upstream runc 1.3.7 (`/usr/bin/sysrunc`, not the Sysrunc FS adapter), crun
+1.30.1 (`/usr/local/bin/crun-1.30.1`), and official youki 0.8.0
+(`/usr/local/bin/youki-0.8.0`). Each used the cached BusyBox 1.36 image,
+`sleep 3600`, no `hostUsers` field, and the same node. Three sequential
+rounds rotated runtime order. All nine Pods reached Ready with zero restarts.
+
+| Handler | Create request to Ready, seconds (3 runs) | Idle app memory, Ki (3 Pods) | Idle app CPU | Sandbox shim RSS, Ki (3 Pods) |
+| --- | --- | --- | --- | --- |
+| runc-direct | 1.336, 1.560, 1.519 (mean 1.472) | 592, 592, 592 | 0 | 17064, 16876, 17016 |
+| crun | 1.284, 1.262, 1.296 (mean 1.281) | 692, 704, 700 | 0 | 17080, 17104, 16960 |
+| youki | 1.473, 1.279, 1.493 (mean 1.415) | 668, 716, 712 | 0 | 17012, 17180, 16964 |
+
+The start measurement includes Kubernetes API, kubelet, containerd, and Pod
+readiness polling (100 ms); it is not isolated OCI binary execution time.
+The Kubernetes `startedAt` field has one-second resolution, reporting 1 s
+for all nine Pods. Idle CPU came from metrics-server's container usage after
+startup; shim RSS came from host `ps` for the matching CRI sandbox ID. The
+shim process and its roughly 17 MiB RSS are shared containerd overhead, not
+the short-lived OCI runtime binary's peak RSS. These three runs do not
+establish a statistically significant runtime ranking under load.
+
+With `hostUsers: false`, direct runc and crun BusyBox smoke Pods reached
+Running. Direct youki failed before sandbox creation: `RuntimeClass handler
+"youki" does not support user namespaces`. Its `crictl info` feature set was
+empty. This is a tested incompatibility on this 218 K3s/containerd setup,
+not a conclusion about all youki versions or Sysrunc FS support. All named
+benchmark and smoke Pods, the two temporary RuntimeClasses, the temporary
+containerd drop-in, and the youki test binary were removed after testing.
+The live containerd process will discard the removed handler configuration
+on its next normal K3s restart; no extra restart was done for cleanup.
+
+During test preparation, installing GNU `time` through apt unexpectedly
+restarted `sysrunc-fd-broker.service` through needrestart. The service and
+`sysrunc-fs.service` returned active; FS recovery logged 153 successes, 44
+unsupported, and zero failures. Existing Ubuntu and Rocky FS Pods retained
+readable `sysruncfs` `/proc` files. However, the restarted broker held zero
+seccomp-notify listener FDs, and the FS systemd FD store was also zero. Thus
+this check does not establish preservation of seccomp interception in those
+preexisting Pods. Avoid restarting the shared broker independently while it
+holds live listener FDs; investigate this unexpected listener loss separately.
