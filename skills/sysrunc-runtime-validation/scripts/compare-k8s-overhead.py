@@ -16,15 +16,32 @@ def main():
     parser.add_argument("--node", required=True)
     parser.add_argument("--rounds", type=int, default=5)
     parser.add_argument("--output", required=True)
+    parser.add_argument("--runtimes", default="runc,crun", help="逗号分隔：runc,crun,youki")
+    parser.add_argument("--modes", default="direct,adapter-plain,adapter-fs", help="逗号分隔：direct,adapter-plain,adapter-fs")
+    parser.add_argument("--direct-crun-class", default="crun")
+    parser.add_argument("--direct-youki-class", default="youki-direct-perf-218")
+    parser.add_argument("--adapter-youki-class", default="sysrunc-youki-perf-218")
     args = parser.parse_args()
-    variants = [
-        ("runc", "direct", "runc-direct-perf-218", False),
-        ("crun", "direct", "crun", False),
-        ("runc", "adapter-plain", "sysrunc", False),
-        ("crun", "adapter-plain", "sysrunc-crun", False),
-        ("runc", "adapter-fs", "sysrunc", True),
-        ("crun", "adapter-fs", "sysrunc-crun", True),
-    ]
+    selected = [value.strip() for value in args.runtimes.split(",")]
+    if not selected or len(selected) != len(set(selected)) or any(
+        value not in {"runc", "crun", "youki"} for value in selected
+    ):
+        parser.error("--runtimes 只能包含不重复的 runc、crun、youki")
+    selected_modes = [value.strip() for value in args.modes.split(",")]
+    if not selected_modes or len(selected_modes) != len(set(selected_modes)) or any(
+        value not in {"direct", "adapter-plain", "adapter-fs"} for value in selected_modes
+    ):
+        parser.error("--modes 只能包含不重复的 direct、adapter-plain、adapter-fs")
+    classes = {
+        "runc": ("runc-direct-perf-218", "sysrunc"),
+        "crun": (args.direct_crun_class, "sysrunc-crun"),
+        "youki": (args.direct_youki_class, args.adapter_youki_class),
+    }
+    variants = []
+    for mode in selected_modes:
+        for runtime in selected:
+            direct, adapter = classes[runtime]
+            variants.append((runtime, mode, direct if mode == "direct" else adapter, mode == "adapter-fs"))
     rows = []
     try:
         for round_index in range(args.rounds):
@@ -50,7 +67,9 @@ def main():
                         ready = any(x.get("type") == "Ready" and x.get("status") == "True" for x in status.get("conditions", []))
                         if ready:
                             elapsed = (time.perf_counter_ns() - start) / 1e9
-                            rows.append([round_index, runtime, mode, elapsed, info["metadata"]["uid"], status.get("phase")])
+                            if fs:
+                                kubectl("exec", name, "--", "sh", "-ec", "grep /proc/cpuinfo /proc/self/mountinfo | grep -q sysruncfs; cat /proc/cpuinfo >/dev/null")
+                            rows.append([round_index, runtime, mode, runtime_class, elapsed, info["metadata"]["uid"], status.get("phase"), fs])
                             break
                         time.sleep(.1)
                     else:
@@ -61,7 +80,7 @@ def main():
     finally:
         with open(args.output, "w", newline="") as output:
             writer = csv.writer(output)
-            writer.writerow(["round", "runtime", "mode", "create_to_ready_s", "uid", "phase"])
+            writer.writerow(["round", "runtime", "mode", "runtime_class", "create_to_ready_s", "uid", "phase", "fs_verified"])
             writer.writerows(rows)
 
 

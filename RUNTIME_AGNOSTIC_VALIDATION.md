@@ -4803,3 +4803,37 @@ FS 模式墙钟中位数分别多 252.04 ms（runc）、134.62 ms（crun）和
 `server1` Ready，FS/broker 活跃，broker FD Store 为 80。revision 84 安装
 后至压测完成，FS 的 error 级别日志为空。此处只证明直接 OCI 路径和现存 Pod
 未受影响，不能推断所有 Kubernetes 工作负载的启动时延。
+
+### 218 三运行时同 snapshotter Kubernetes 启动对照（2026-12-17）
+
+为补齐上节 youki Kubernetes 性能缺口，并排除旧 crun 直连对照的
+snapshotter 差异，给 runc 1.3.7、crun 1.30.1、官方 youki 0.8.0 musl
+分别建立直连 handler，均使用 `sysrunc` snapshotter；adapter 空载和 FS
+模式也使用相同 snapshotter。`k3s crictl info` 已核对每个 handler 的
+`BinaryName` 和 snapshotter。218 Helm revision 85 临时允许
+`sysrunc-youki-perf-218` 使用 FS 注解，未加入额外 seccomp 允许名单。
+
+所有组合使用 `server1`、已缓存 BusyBox 1.36、`/bin/sleep 3600`，不设置
+`hostUsers`，按轮次交替执行。每种组合 5 个 Pod，从 API 创建请求开始计时
+到 Pod Ready；FS 模式在计时结束后执行 `kubectl exec`，要求
+`/proc/cpuinfo` 在 mountinfo 中为 `sysruncfs` 且实际可读。45 个 Pod 全部
+Ready，15 个 FS 轮次全部通过真实挂载与读取检查，所有具名测试 Pod 已删除。
+
+| 上游运行时 | 直连 Ready 中位 | adapter 空载 Ready 中位 | adapter + FS Ready 中位 | adapter 空载增量 | FS 模式较直连增量 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| runc | 1.526 s | 1.615 s | 1.840 s | 0.089 s | 0.314 s |
+| crun | 1.467 s | 1.489 s | 1.678 s | 0.022 s | 0.211 s |
+| youki | 1.642 s | 1.688 s | 1.866 s | 0.046 s | 0.224 s |
+
+逐 Pod 原始记录见
+`skills/sysrunc-runtime-validation/data/k8s-sysrunc-matched-218-20261217.csv`。
+这些值包含 API、kubelet、containerd、CNI 和 100 ms Ready 轮询；每组仅
+5 次，不能据此给微小差值做稳定排序。FS 增量包含实际 FUSE 准备及挂载，
+不能全部归因于 adapter。youki 0.8.0 不支持 ID 映射挂载，本轮不涵盖
+`hostUsers:false`；常驻 FS daemon、shim 与业务 Pod 的隔离负载对照仍未做。
+
+测试后 Helm revision 86 恢复 `admission.additionalRuntimeClasses=[]`，删除
+四个临时 RuntimeClass、containerd drop-in、官方 youki 测试二进制及 adapter
+副本，重启 K3s 并确认临时 handler 已从加载配置中消失。`server1` Ready，
+`sysrunc`、FS 与 broker 服务 active，broker FD Store 为 80；原有 35 个 FS
+Pod 相比测试前名称、UID、Ready 和重启数均未变化。
