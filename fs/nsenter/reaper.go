@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/sirupsen/logrus"
+	"golang.org/x/sys/unix"
 )
 
 type zombieReaper struct {
@@ -115,6 +116,9 @@ func reaper(signal chan bool, mu *sync.RWMutex) {
 // Reap only adopted children in another PID namespace. FS starts helpers such
 // as fusermount in its own namespace and their callers must wait for them.
 func reapAdoptedContainerChildren() {
+	if !hasExitedChild() {
+		return
+	}
 	selfNS, err := os.Readlink("/proc/self/ns/pid")
 	if err != nil {
 		return
@@ -143,4 +147,16 @@ func reapAdoptedContainerChildren() {
 			}
 		}
 	}
+}
+
+// waitid observes an exited child without claiming it. Most sweeps have no
+// exited child, so avoid opening every Go thread's children file in that case.
+// An unexpected waitid error falls back to the full scan.
+func hasExitedChild() bool {
+	var info unix.Siginfo
+	err := unix.Waitid(unix.P_ALL, 0, &info, unix.WEXITED|unix.WNOHANG|unix.WNOWAIT, nil)
+	if err == unix.ECHILD {
+		return false
+	}
+	return err != nil || info.Signo != 0
 }

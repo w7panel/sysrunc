@@ -5334,3 +5334,13 @@ Pod 父 cgroup 的 0 ms 经过正向校验：一只 runc 直连 Pod 执行 1000 
 在 revision 118、35 个原有 FS Pod 持续运行的 218 宿主上，对当前 `sysrunc-fs.service` 主进程 PID 278098 做 20 秒 `perf record -g`：记录 9391 个样本、丢失 0。调用栈中每秒崩溃恢复 checkpoint 约占 39%，其中 `SaveRestart` 约 35%、`WriteRestart` 约 26%，JSON 编码约 25%；reaper 约占 10%，GC 也占显著部分。另取相邻 10 秒的服务 cgroup 计数，`CPUUsageNSec` 从 62280298000 增至 63260784000，增加约 0.98 CPU 秒，相当于该窗口约 0.10 核。perf 相对占比不能单独解释成绝对 CPU 使用率；本次没有观察到 FS 接近单核 100% 的空闲占用，也没有足够证据安全降低每秒 checkpoint 频率。
 
 当前分支在 `fs/` 运行 `go test -race ./... -count=1`，全部有测试的包通过；需显式启用的真实 FUSE 集成仍由前节 218 用例覆盖。采样后 `server1` Ready，broker FD Store 仍为 80，Ubuntu/Rocky systemd Pod 均为 Running、零重启。本次仅采样，没有改动共享服务配置或测试 Pod。
+
+### reaper 空闲扫描优化与 218 复测（2026-12-18）
+
+旧 reaper 每秒在没有退出子进程时仍遍历 `/proc/self/task/*/children`；218 FS 进程有数百个线程，revision 118 的 20 秒 perf 中该路径约占 9.6%。现在先用 `waitid(P_ALL, WEXITED|WNOHANG|WNOWAIT)` 无副作用地探测可等待的退出子进程；没有时跳过线程遍历，有时继续原扫描，探测出错也回退原扫描。保留 SIGCHLD 和每秒兜底扫描的触发机制，不改变已退出子进程的回收条件。新增测试确认探测不会提前领取子进程。当前本地空闲基准三轮从约 56.3–56.6 µs/次、83 次分配降至约 0.47 µs/次、零分配；`cd fs && go test ./... -count=1`、`go test -race ./nsenter ./recovery -count=1` 均通过。
+
+按项目 `make build-image` 推送 `ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:it-218-reaper-waitid-20261218`，远端 digest 为 `sha256:29cba3c15c8388dfe128615119be64e1116a38518a16b5e6d34524f767c63d29`。218 Helm 服务端 dry-run 通过，测试 release 从 revision 118 升到 119；installer `imageID` 与远端 digest 一致、readiness 标记出现、日志以 `Done.` 结束。宿主及本地构建的 FS SHA-256 均为 `aefe47672b6f689cde8457a81246c216ce0bbae50c811b273e0ec5bf9133ecf0`，Sysrunc、broker、FS、snapshotter 服务均 active。安装器重建的 Ubuntu 与两个独立 K3s Deployment 都恢复为 1/1 Ready。
+
+新建默认 handler、`hostUsers:false`、FS/seccomp 注解的 `default/sysrunc-reaper-fresh-218`，服务端 dry-run 注入 `Localhost/sysrunc-fs.json`。实际 Pod 使用有效 `sysruncfs` 挂载，PID 1 和 exec 均为 `Seccomp: 2`，虚拟 `/proc/cpuinfo` 可读、HTTP 200；稳定超过 30 秒后 UID 与容器 ID 不变、零重启。删除该具名 Pod 后，在宿主私有 mount/PID namespace 中使用已安装的 FS/adapter 和上游 runc 1.3.7、crun 1.30.1 跑真实 FUSE：每种运行时通过 12 个 standard、12 个 nested-system、rootfs-only、FS+rootfs，共 52 个用例。首次运行因宿主没有名为 `runc` 的命令，OCI spec 生成失败；在专用测试目录链接 `/usr/bin/sysrunc` 为 `runc` 后全数通过。这是测试前置条件，不是运行时故障；此次过滤了 containerd-shim/CRI 子测试。
+
+原有 35 个 FS Pod 的名称、UID、Ready 和重启数与升级前逐项相同；broker FD Store 为 80，`server1` Ready，已有 Ubuntu/Rocky systemd 均为 `running`，虚拟 `/proc/cpuinfo` 可读。测试后、保持 35 个 FS Pod 的 20 秒 perf 有 8662 个样本、丢失 0，reaper 整条路径约占 0.08%；相邻 10 秒 FS 服务 CPU 为约 1.12 秒，而升级前另一个 10 秒窗口约为 0.98 秒。两个窗口的共享负载不同，不能据此断言服务总 CPU 降低；可以确认空闲线程遍历热点已基本消失。

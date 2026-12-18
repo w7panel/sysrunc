@@ -7,6 +7,30 @@ import (
 	"time"
 )
 
+func BenchmarkReapAdoptedContainerChildrenIdle(b *testing.B) {
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		reapAdoptedContainerChildren()
+	}
+}
+
+func TestHasExitedChildDoesNotClaimIt(t *testing.T) {
+	cmd := exec.Command("true")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(time.Second)
+	for !hasExitedChild() && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if !hasExitedChild() {
+		t.Fatal("exited child was not observable")
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("waitid claimed the child: %v", err)
+	}
+}
+
 // TestReaperDoesNotBlockNewNsenter verifies that signaling the zombie reaper
 // while an nsenter is active does not prevent a new nsenter from starting.
 //
