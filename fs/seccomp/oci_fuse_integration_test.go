@@ -74,6 +74,16 @@ int main(int argc, char **argv) {
         char marker[16] = {0};
         if (read(3, marker, sizeof(marker)) != 15 || strcmp(marker, "inherited-fd-ok")) return 16;
     }
+    if (argc > 1 && strcmp(argv[1], "foreground-offset") == 0) {
+        int fd = open("/proc/sys/kernel/hostname", O_RDONLY | O_CLOEXEC);
+        if (fd < 0) return 26;
+        char full[128] = {0};
+        ssize_t count = pread(fd, full, sizeof(full), 0);
+        char partial[1] = {0};
+        ssize_t got = pread(fd, partial, sizeof(partial), 1);
+        close(fd);
+        if (count < 2 || got != 1 || partial[0] != full[1]) return 27;
+    }
     if (argc > 1 && strcmp(argv[1], "foreground-sysctl") == 0) {
         FILE *sysctl = fopen("/proc/sys/net/core/somaxconn", "r");
         int value = 0;
@@ -130,7 +140,8 @@ int main(int argc, char **argv) {
                      strcmp(argv[1], "foreground-tty") == 0 ||
                      strcmp(argv[1], "foreground-nonblock") == 0 ||
                      strcmp(argv[1], "foreground-journald") == 0 ||
-                     strcmp(argv[1], "foreground-sysctl") == 0)) return 0;
+                     strcmp(argv[1], "foreground-sysctl") == 0 ||
+                     strcmp(argv[1], "foreground-offset") == 0)) return 0;
     if (argc > 1 && strcmp(argv[1], "foreground-exit") == 0) return 42;
     if (argc > 1 && strcmp(argv[1], "foreground-signal") == 0) {
         for (;;) pause();
@@ -335,7 +346,7 @@ func TestOCIRealFuseIntegration(t *testing.T) {
 			}
 			for _, security := range []string{"standard", "nested-system"} {
 				t.Run(security, func(t *testing.T) {
-					for _, mode := range []string{"create", "run-detached", "run-foreground", "run-foreground-exit", "run-foreground-cleanup", "run-foreground-signal", "run-foreground-fd", "run-foreground-tty", "run-foreground-sysctl", "run-foreground-nonblock", "run-foreground-journald"} {
+					for _, mode := range []string{"create", "run-detached", "run-foreground", "run-foreground-exit", "run-foreground-cleanup", "run-foreground-signal", "run-foreground-fd", "run-foreground-tty", "run-foreground-sysctl", "run-foreground-offset", "run-foreground-nonblock", "run-foreground-journald"} {
 						t.Run(mode, func(t *testing.T) {
 							testOCIRealFuseRuntime(t, binDir, probe, runtimeEnv, security, mode)
 						})
@@ -828,6 +839,8 @@ func testOCIRealFuseRuntimeWithIdle(t *testing.T, binDir, probe, runtimeEnv, sec
 			spec.Process.Args[1] = "foreground-tty"
 		} else if mode == "run-foreground-sysctl" {
 			spec.Process.Args[1] = "foreground-sysctl"
+		} else if mode == "run-foreground-offset" {
+			spec.Process.Args[1] = "foreground-offset"
 		} else if mode == "run-foreground-nonblock" {
 			spec.Process.Args[1] = "foreground-nonblock"
 		} else if mode == "run-foreground-journald" {

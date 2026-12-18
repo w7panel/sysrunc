@@ -22,9 +22,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/w7panel/sysrunc/fs/domain"
 	"github.com/w7panel/sysrunc/fs/mocks"
-	"github.com/stretchr/testify/assert"
 )
 
 func Test_container_ID(t *testing.T) {
@@ -188,6 +188,53 @@ func Test_container_SetData(t *testing.T) {
 
 			assert.Equal(t, tt.args.data, buf, "data fields are not matching")
 		})
+	}
+}
+
+func Test_container_DataOffsetAndIsolation(t *testing.T) {
+	c := &container{}
+	if err := c.SetData("/proc/test", 0, []byte("abcdefghijklmnopqrstuvwxyz")); err != nil {
+		t.Fatal(err)
+	}
+	buffer := make([]byte, 4)
+	n, err := c.Data("/proc/test", 10, &buffer)
+	if err != nil || n != 4 || string(buffer) != "klmn" {
+		t.Fatalf("read at offset 10: n=%d data=%q err=%v", n, buffer, err)
+	}
+	buffer[0] = 'X'
+	buffer = make([]byte, 4)
+	n, err = c.Data("/proc/test", 10, &buffer)
+	if err != nil || n != 4 || string(buffer) != "klmn" {
+		t.Fatalf("caller changed stored data: n=%d data=%q err=%v", n, buffer, err)
+	}
+	buffer = make([]byte, 4)
+	n, err = c.Data("/proc/test", 24, &buffer)
+	if err != io.EOF || n != 2 || string(buffer) != "yz" {
+		t.Fatalf("read at end: n=%d data=%q err=%v", n, buffer, err)
+	}
+	buffer = make([]byte, 4)
+	n, err = c.Data("/proc/test", 26, &buffer)
+	if err != io.EOF || n != 0 {
+		t.Fatalf("read past end: n=%d data=%q err=%v", n, buffer, err)
+	}
+}
+
+func Test_container_DataMissingDoesNotWriteUnderReadLock(t *testing.T) {
+	c := &container{}
+	const readers = 16
+	done := make(chan struct{}, readers)
+	for i := 0; i < readers; i++ {
+		go func() {
+			buffer := make([]byte, 1)
+			_, _ = c.Data("/proc/missing", 0, &buffer)
+			done <- struct{}{}
+		}()
+	}
+	for i := 0; i < readers; i++ {
+		<-done
+	}
+	if c.dataStore != nil {
+		t.Fatal("missing-data read initialized the map under a read lock")
 	}
 }
 

@@ -5,12 +5,33 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/mock"
 	"github.com/w7panel/sysrunc/fs/domain"
 	"github.com/w7panel/sysrunc/fs/handler/implementations"
 	"github.com/w7panel/sysrunc/fs/nsenter"
-	"github.com/stretchr/testify/mock"
 	"golang.org/x/sys/unix"
 )
+
+func TestPassThrough_ReadWithNS_cacheHitAtNonzeroOffset(t *testing.T) {
+	setupHandlerServiceMock()
+	h := &implementations.PassThrough{HandlerBase: domain.HandlerBase{
+		Name: "PassThrough", Path: "PassThrough", Service: hds,
+	}}
+	n := ios.NewIOnode("node_1", "/proc/sys/net/node_1", 0)
+	cntr := css.ContainerCreate("c-offset", 2003, time.Time{}, 231072, 65535, 231072, 65535, nil, nil, css)
+	if err := cntr.SetInitProc(cntr.InitPid(), cntr.UID(), cntr.GID()); err != nil {
+		t.Fatal(err)
+	}
+	cntr.InitProc().CreateNsInodes(123456)
+	if err := cntr.SetData(n.Path(), 0, []byte("abcdef")); err != nil {
+		t.Fatal(err)
+	}
+	req := &domain.HandlerRequest{Pid: 2003, Offset: 2, Data: make([]byte, 1), Container: cntr}
+	got, err := h.ReadWithNS(n, req, domain.AllNSs)
+	if err != nil || got != 1 || string(req.Data) != "c" {
+		t.Fatalf("cached offset read: n=%d data=%q err=%v", got, req.Data, err)
+	}
+}
 
 func TestPassThrough_ReadWithNS_does_not_hold_container_lock_during_cache_miss_fetch(t *testing.T) {
 	// Given

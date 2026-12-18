@@ -400,32 +400,23 @@ func (c *container) Data(name string, offset int64, data *[]byte) (int, error) {
 		return 0, fmt.Errorf("invalid offset: %d", offset)
 	}
 
-	if c.dataStore == nil {
-		c.dataStore = make(map[string][]byte)
-	}
-
 	currData, ok := c.dataStore[name]
 	if !ok {
 		return 0, io.EOF
 	}
 
-	readLen := int64(len(*data))
-
 	// Out-of-bounds offset
-	if offset >= readLen {
+	if offset >= int64(len(currData)) {
 		return 0, io.EOF
 	}
 
-	if offset+readLen >= int64(len(currData)) {
-		// Out-of-bound length (read until end)
-		*data = currData[offset:]
+	n := copy(*data, currData[offset:])
+	*data = (*data)[:n]
+	if offset+int64(n) >= int64(len(currData)) {
 		err = io.EOF
-	} else {
-		// In-bound length
-		*data = currData[offset:(offset + readLen)]
 	}
 
-	return len(*data), err
+	return n, err
 }
 
 func (c *container) SetData(name string, offset int64, data []byte) error {
