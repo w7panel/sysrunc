@@ -661,44 +661,55 @@ func effectiveCPUCount(req *domain.HandlerRequest) int {
 }
 
 func cpuQuotaLimit(cg cgroupView) int {
-	if quota, ok := minCPUQuota(cg); ok {
-		n := int(math.Ceil(quota))
-		if n > 0 {
-			if n == 1 {
-				return 1
-			}
-			if hostCount := hostCPUCount(); n > hostCount {
-				return hostCount
-			}
-			return n
+	if n, ok := minCPUQuotaCount(cg); ok {
+		if n == 1 {
+			return 1
 		}
+		if hostCount := hostCPUCount(); n > hostCount {
+			return hostCount
+		}
+		return n
 	}
 	return 0
 }
 
-func minCPUQuota(cg cgroupView) (float64, bool) {
-	minQuota := 0.0
-	found := false
+func minCPUQuotaCount(cg cgroupView) (int, bool) {
 	if cg.v2Path != "" {
-		for _, path := range cgroupPathAncestors(cg.v2Path) {
-			if data, ok := readFirstExisting(filepath.Join("/sys/fs/cgroup", path, "cpu.max")); ok {
-				if quota, ok := parseCPUQuota(data); ok && (!found || quota < minQuota) {
-					minQuota = quota
-					found = true
+		return minV2CPUQuotaCount("/sys/fs/cgroup", cg.v2Path)
+	}
+	minCount := 0
+	if path := cg.v1["cpu"]; path != "" {
+		for _, ancestor := range cgroupPathAncestors(path) {
+			if quota, ok := readCPUQuotaV1At(ancestor); ok {
+				count := int(math.Ceil(quota))
+				if minCount == 0 || count < minCount {
+					minCount = count
+				}
+				if minCount == 1 {
+					break
 				}
 			}
 		}
-		return minQuota, found
 	}
-	if path := cg.v1["cpu"]; path != "" {
-		for _, ancestor := range cgroupPathAncestors(path) {
-			if quota, ok := readCPUQuotaV1At(ancestor); ok && (!found || quota < minQuota) {
-				minQuota = quota
-				found = true
+	return minCount, minCount > 0
+}
+
+func minV2CPUQuotaCount(base, path string) (int, bool) {
+	minCount := 0
+	for _, ancestor := range cgroupPathAncestors(path) {
+		if data, ok := readFirstExisting(filepath.Join(base, ancestor, "cpu.max")); ok {
+			if quota, ok := parseCPUQuota(data); ok {
+				count := int(math.Ceil(quota))
+				if minCount == 0 || count < minCount {
+					minCount = count
+				}
+				if minCount == 1 {
+					break
+				}
 			}
 		}
 	}
-	return minQuota, found
+	return minCount, minCount > 0
 }
 
 func parseCPUQuota(data string) (float64, bool) {
@@ -708,7 +719,7 @@ func parseCPUQuota(data string) (float64, bool) {
 	}
 	quota, qerr := strconv.ParseFloat(fields[0], 64)
 	period, perr := strconv.ParseFloat(fields[1], 64)
-	if qerr != nil || perr != nil || quota < 0 || period <= 0 {
+	if qerr != nil || perr != nil || quota <= 0 || period <= 0 {
 		return 0, false
 	}
 	return quota / period, true
@@ -731,7 +742,7 @@ func readCPUQuotaV1At(path string) (float64, bool) {
 	}
 	quota, qerr := strconv.ParseFloat(strings.TrimSpace(quotaStr), 64)
 	period, perr := strconv.ParseFloat(strings.TrimSpace(periodStr), 64)
-	if qerr != nil || perr != nil || quota < 0 || period <= 0 {
+	if qerr != nil || perr != nil || quota <= 0 || period <= 0 {
 		return 0, false
 	}
 	return quota / period, true

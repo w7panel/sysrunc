@@ -78,3 +78,20 @@
 升级后的首个空闲窗口有 FS 恢复扫描带来的 15–17 秒 CPU 增量，表中 rev 103/104 使用等待恢复结束后重复采样的稳定窗口。`ostype` 对照均值为 0.075–0.105 ms，也存在小幅波动；共享 daemon 的 CPU 增量受其他 Pod 影响，不能声称固定收益百分比。往返对照与采样热点共同支持单核快捷路径降低了读取开销；动态 uptime 和 CPU 使用量没有缓存。
 
 镜像 `ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:it-218-uptime-singlecpu-20261218` 已推送，远端 digest 为 `sha256:9bf6361fc9f4e8fd02877b4406eee9e91c80855cf84a033aa9fca22bfb5b9d9f`。最终 Helm revision 104 的 installer `imageID` 相同、日志以 `Done.` 结束，宿主与本地 FS SHA-256 均为 `aa420d8ed1738fb6f26c118be63bb9b8c6fd0fd9ca097cd52588860bb7a7ae6f`。删除测试 Pod 后，原有 35 个 FS Pod 的 UID、Ready、重启数与升级前逐项一致，broker FD Store 回到 80；宿主 `perf` 文件和本地临时探针已清理。
+
+## CPU 配额父级遍历早停（2026-12-18）
+
+上一轮优化后，在同配置 1 CPU 的 218 Pod 内继续执行 10000 次 `/proc/uptime` 读取；宿主 FS 主进程与三个 worker 的 `perf` 记录 1475 个样本、无丢样。包含 `minCPUQuota` 的调用栈约占 13.81%。原逻辑每次都读取叶子到根的 `cpu.max`；当前可见 CPU 数使用配额向上取整后的整数，读到有效的 1 CPU 配额后，后续父级不可能把该整数降到 1 以下。实现改为逐级计算整数最小值并在 1 时停止。无效的零配额不再参与计算；cgroup 控制器的有效配额为正数。新增临时 cgroup 层级测试，覆盖叶子与父级不同限额；`go test ./fs/handler/implementations -count=1` 通过。
+
+测试 Pod `default/sysrunc-fs-profile-218` 无 PVC，`hostUsers:false`、1 CPU/256 MiB，`/proc/uptime` 为真实 `sysruncfs` 挂载。稳定窗口内每段顺序读取 3000 次，`ostype` 作为独立对照；同一具名 Pod 在 Helm revision 104（旧）→105（新）→106（旧）→107（新）间保持 Running、零重启。下表的两数分别为前后两段：
+
+| 阶段 | uptime 均值 | uptime p50 | FS cgroup CPU 增量 |
+| --- | ---: | ---: | ---: |
+| 旧版 rev 104 | 0.432 / 0.433 ms | 0.399 / 0.397 ms | 2032 / 2129 ms |
+| 新版 rev 105 | 0.389 / 0.436 ms | 0.363 / 0.417 ms | 2032 / 2226 ms |
+| 旧版 rev 106 | 0.479 / 0.479 ms | 0.443 / 0.436 ms | 2426 / 2246 ms |
+| 新版 rev 107 | 0.451 / 0.447 ms | 0.430 / 0.434 ms | 2334 / 1803 ms |
+
+rev 106/107 升级后的首个空闲窗口包含 FS 恢复扫描，CPU 增量达到约 14.5/10.2 秒，表中使用随后重复采样的稳定窗口。新版 `perf` 在同类 10000 次负载下记录 1327 个样本、无丢样，包含 `minCPUQuotaCount` 的栈约占 5.75%；由于采样总量和共享负载不同，该占比只能说明热点减轻，不能直接换算 CPU 节省量。端到端延迟变化较小，FS cgroup CPU 增量仍有波动，暂不报告固定收益百分比。
+
+现有 2 CPU 的 Ubuntu systemd Pod 在新版仍读到 2 个虚拟 processor、`cpu.max=200000 100000`、可读的 `/proc/uptime`，systemd 为 `running`。镜像 `ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:it-218-uptime-quota-earlystop-20261218` 已推送，远端 digest 为 `sha256:8dd6fef572c2cb44e5fca6d5bcfd4fc6a2e42ef3882b2970c228c9b7b34f3621`。最终 revision 107 的 installer `imageID` 相同、日志以 `Done.` 结束，宿主与本地 FS SHA-256 均为 `350ad4188d64811cd9a9448fe01363af0468b1eb5ef7902c9615ea37bbe6baf7`。删除临时 Pod 后，原有 35 个 FS Pod 的 UID、Ready、重启数逐项与基线一致，broker FD Store 回到 80；宿主 perf 文件已清理。

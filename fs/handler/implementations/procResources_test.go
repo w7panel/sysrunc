@@ -390,6 +390,29 @@ func TestParseCPUQuota(t *testing.T) {
 	if _, ok := parseCPUQuota("max 100000"); ok {
 		t.Fatal("parseCPUQuota(max) ok = true, want false")
 	}
+	if _, ok := parseCPUQuota("0 100000"); ok {
+		t.Fatal("parseCPUQuota(0) ok = true, want false")
+	}
+}
+
+func TestMinV2CPUQuotaCountUsesStrictestAncestor(t *testing.T) {
+	base := t.TempDir()
+	parent := "kubepods/pod123"
+	leaf := filepath.Join(parent, "container456")
+	writeCgroupFile(t, base, parent, "cpu.max", "50000 100000\n")
+	writeCgroupFile(t, base, leaf, "cpu.max", "200000 100000\n")
+
+	if got, ok := minV2CPUQuotaCount(base, leaf); !ok || got != 1 {
+		t.Fatalf("minV2CPUQuotaCount() = %d, %v; want 1, true", got, ok)
+	}
+	writeCgroupFile(t, base, parent, "cpu.max", "300000 100000\n")
+	if got, ok := minV2CPUQuotaCount(base, leaf); !ok || got != 2 {
+		t.Fatalf("minV2CPUQuotaCount() = %d, %v; want 2, true", got, ok)
+	}
+	writeCgroupFile(t, base, leaf, "cpu.max", "100000 100000\n")
+	if got, ok := minV2CPUQuotaCount(base, leaf); !ok || got != 1 {
+		t.Fatalf("minV2CPUQuotaCount() = %d, %v; want 1, true for leaf quota", got, ok)
+	}
 }
 
 func TestDiskstatsFromIOStat(t *testing.T) {
