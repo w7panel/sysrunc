@@ -5156,3 +5156,27 @@ Store 回到 80，FS/broker active，节点 Ready。
 Meminfo 读取正常。36 个 FS Pod 的 UID、Ready、重启数在升级前后
 一致。删除单核测试 Pod 后原有 35 个 FS Pod 仍一致，broker FD Store
 为 80，节点 Ready。
+
+### 218 hostname open 延迟复核（2026-12-18）
+
+在 revision 92 新建无 PVC 的 `sysrunc-fuse-open-218` Pod，确认
+`/proc/sys` 的有效挂载为 `fuse sysruncfs`，执行进程 `Seccomp: 2`。
+使用静态 `skills/sysrunc-runtime-validation/scripts/fuse-open-read.c` 探针，每个路径连续 100 次操作：
+
+| 路径与操作 | 均值 | p50 | p95 |
+| --- | ---: | ---: | ---: |
+| `/proc/sys/kernel/hostname` open/close | 19.271 ms | 16.947 ms | 29.187 ms |
+| `/proc/sys/kernel/hostname` open/read/close | 17.990 ms | 17.204 ms | 23.176 ms |
+| `/proc/sys/kernel/ostype` open/close | 0.068 ms | 0.065 ms | 0.083 ms |
+| `/proc/meminfo` open/read/close | 1.195 ms | 0.991 ms | 1.970 ms |
+| `/etc/hostname` open/close | 0.061 ms | 0.057 ms | 0.084 ms |
+
+此结果复现了 2026-12-15 的 hostname open 约 20 ms 问题。
+`ProcSysKernel.Open` 的 hostname 分支直接返回；只读打开时
+`tryProcVirtualOpen` 会通过 `readVirtualProc` 读取快照，而 hostname
+的 `ProcSysKernel.Read` 进入 `PassThrough.ReadWithNS`。后者为容器
+命名空间读取启动 nsenter agent，是下一步应单独计时的候选开销。
+仅凭上述端到端时间不能证明 nsenter 占了全部延迟；优化仍须保留
+hostname/domainname 的实时 UTS 视图、嵌套命名空间和 bind mount
+覆盖语义。测试 Pod 和探针已清理，原有 35 个 FS Pod 全部 Ready，
+broker FD Store 为 80。

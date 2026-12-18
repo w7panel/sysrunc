@@ -108,3 +108,5 @@ rootfs 持久化用例须覆盖两种删除时机：第一个容器写出持久�
 修改 CPUinfo 内容组装后，用 72 CPU 块的基准记录 `ns/op`、`B/op` 和 `allocs/op`，再用 218 同一具名 FS Pod 对比升级前后每段 1000 次读取的墙钟、FS 服务 cgroup CPU 和内存。检查 CPUinfo 字节数与 processor 条目，并核对真实挂载、镜像 digest、installer `imageID`/`Done.`、宿主 FS 哈希、原 Pod 身份和 broker FD Store。218 revision 91 的内容组装优化及逐段数据见 [`fs-cpuinfo-stream-218-20261218.csv`](data/fs-cpuinfo-stream-218-20261218.csv)；现场分批测量不能代替隔离因果验证。
 
 还要测单核配额视图：宿主 CPUinfo 很大时，结果缓冲区不应按宿主完整长度分配。218 revision 92 的最终版在 72 CPU 合成输入下，单核基准为 1792 B/op、1 alloc/op；真实 1 CPU Pod 升级前后均输出 1550 字节和 1 个 processor，原有 FS Pod 与 broker listener 未变化。最终镜像及 SHA-256 见验收文档。
+
+排查 `/proc/sys/kernel/hostname` open 延迟时，用具名、无 PVC 的 FS Pod 确认 `/proc/sys` 是有效 `sysruncfs` 挂载及进程 seccomp 状态；将 [`fuse-open-read.c`](scripts/fuse-open-read.c) 编译为静态探针，对 hostname、只读 `ostype` 和普通文件分别测 open/close 与 open/read/close。218 revision 92 的 hostname open 均值仍约 19 ms，详见验收文档。修改 `tryProcVirtualOpen` 或 `PassThrough.ReadWithNS` 前，须单独计时快照读取与 nsenter 阶段，并验证 UTS 变更、嵌套命名空间、bind mount 覆盖及 systemd 持有 FD 的行为。测试后删除 Pod，核对原 FS Pod 与 broker FD Store。
