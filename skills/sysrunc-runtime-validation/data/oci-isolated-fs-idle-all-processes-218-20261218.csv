@@ -1,0 +1,10 @@
+runtime,window,seconds,baseline_cpu_ms,loaded_cpu_ms,baseline_pss_kib,loaded_pss_kib
+runc,1,10,20,10,20129,26365
+runc,2,10,0,20,20309,26381
+runc,3,10,10,0,20437,26417
+crun,1,10,10,10,20041,27951
+crun,2,10,0,10,20181,27983
+crun,3,10,10,10,20325,27987
+youki,1,10,10,10,20073,28447
+youki,2,10,10,10,20205,28459
+youki,3,10,0,10,20421,28499

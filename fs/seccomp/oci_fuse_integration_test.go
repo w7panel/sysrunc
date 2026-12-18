@@ -319,10 +319,17 @@ func TestOCIRealFuseIntegration(t *testing.T) {
 		t.Run(filepath.Base(runtimePath), func(t *testing.T) {
 			if os.Getenv("SYSRUNC_OCI_IDLE_LOAD") == "1" {
 				t.Run("idle-load", func(t *testing.T) {
-					baseline := measureIsolatedFSIdle(t, fs.Process.Pid, 15*time.Second)
+					const windows = 3
+					const interval = 10 * time.Second
+					var baseline [windows]isolatedFSIdleSample
+					for window := range baseline {
+						baseline[window] = measureIsolatedFSIdle(t, fs.Process.Pid, interval)
+					}
 					testOCIRealFuseRuntimeWithIdle(t, binDir, probe, runtimeEnv, "standard", "run-detached", func(t *testing.T) {
-						loaded := measureIsolatedFSIdle(t, fs.Process.Pid, 15*time.Second)
-						t.Logf("isolated FS idle: runtime=%s baseline_cpu_ms=%.1f loaded_cpu_ms=%.1f baseline_pss_kib=%d loaded_pss_kib=%d", runtimePath, baseline.cpuMS, loaded.cpuMS, baseline.pssKiB, loaded.pssKiB)
+						for window := range baseline {
+							loaded := measureIsolatedFSIdle(t, fs.Process.Pid, interval)
+							t.Logf("isolated FS idle: runtime=%s window=%d seconds=%d baseline_cpu_ms=%.1f loaded_cpu_ms=%.1f baseline_pss_kib=%d loaded_pss_kib=%d", runtimePath, window+1, int(interval.Seconds()), baseline[window].cpuMS, loaded.cpuMS, baseline[window].pssKiB, loaded.pssKiB)
+						}
 					})
 				})
 			}
@@ -385,18 +392,22 @@ func measureIsolatedFSIdle(t *testing.T, pid int, duration time.Duration) isolat
 	if err != nil || ticksPerSecond == 0 {
 		t.Fatalf("invalid CLK_TCK %q: %v", tickOutput, err)
 	}
-	readCPU := func() uint64 {
-		data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	type processStat struct {
+		cpuTicks uint64
+		pssKiB   uint64
+	}
+	readProcess := func(processPID int) processStat {
+		stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", processPID))
 		if err != nil {
 			t.Fatal(err)
 		}
-		end := bytes.LastIndexByte(data, ')')
+		end := bytes.LastIndexByte(stat, ')')
 		if end < 0 {
-			t.Fatalf("invalid FS process stat: %q", data)
+			t.Fatalf("invalid FS process stat: %q", stat)
 		}
-		fields := strings.Fields(string(data[end+1:]))
+		fields := strings.Fields(string(stat[end+1:]))
 		if len(fields) <= 12 {
-			t.Fatalf("short FS process stat: %q", data)
+			t.Fatalf("short FS process stat: %q", stat)
 		}
 		user, err := strconv.ParseUint(fields[11], 10, 64)
 		if err != nil {
@@ -406,27 +417,83 @@ func measureIsolatedFSIdle(t *testing.T, pid int, duration time.Duration) isolat
 		if err != nil {
 			t.Fatal(err)
 		}
-		return user + system
+		rollup, err := os.ReadFile(fmt.Sprintf("/proc/%d/smaps_rollup", processPID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range strings.Split(string(rollup), "\n") {
+			if strings.HasPrefix(line, "Pss:") {
+				parts := strings.Fields(line)
+				value, err := strconv.ParseUint(parts[1], 10, 64)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return processStat{cpuTicks: user + system, pssKiB: value}
+			}
+		}
+		t.Fatalf("FS process %d smaps_rollup has no Pss", processPID)
+		return processStat{}
 	}
-	before := readCPU()
-	time.Sleep(duration)
-	after := readCPU()
-	rollup, err := os.ReadFile(fmt.Sprintf("/proc/%d/smaps_rollup", pid))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, line := range strings.Split(string(rollup), "\n") {
-		if strings.HasPrefix(line, "Pss:") {
-			parts := strings.Fields(line)
-			value, err := strconv.ParseUint(parts[1], 10, 64)
+	readGroup := func() (map[int]processStat, uint64, uint64) {
+		processes := map[int]processStat{pid: readProcess(pid)}
+		tasks, err := os.ReadDir(fmt.Sprintf("/proc/%d/task", pid))
+		if err != nil {
+			t.Fatal(err)
+		}
+		roles := make(map[string]bool)
+		for _, task := range tasks {
+			children, err := os.ReadFile(fmt.Sprintf("/proc/%d/task/%s/children", pid, task.Name()))
+			if os.IsNotExist(err) {
+				continue // A Go thread can exit while task entries are scanned.
+			}
 			if err != nil {
 				t.Fatal(err)
 			}
-			return isolatedFSIdleSample{cpuMS: float64(after-before) * 1000 / float64(ticksPerSecond), pssKiB: value}
+			for _, value := range strings.Fields(string(children)) {
+				childPID, err := strconv.Atoi(value)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, known := processes[childPID]; known {
+					continue
+				}
+				cmdline, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", childPID))
+				if err != nil {
+					t.Fatal(err)
+				}
+				args := strings.Split(strings.TrimRight(string(cmdline), "\x00"), "\x00")
+				if len(args) != 3 || args[1] != "--worker" || (args[2] != "proc" && args[2] != "fuse" && args[2] != "ticker") {
+					t.Fatalf("unexpected FS child %d: %q", childPID, args)
+				}
+				if roles[args[2]] {
+					t.Fatalf("duplicate FS worker role %s", args[2])
+				}
+				roles[args[2]] = true
+				processes[childPID] = readProcess(childPID)
+			}
+		}
+		if len(roles) != 3 {
+			t.Fatalf("want proc/fuse/ticker FS workers, got %v", roles)
+		}
+		var cpuTicks, pssKiB uint64
+		for _, process := range processes {
+			cpuTicks += process.cpuTicks
+			pssKiB += process.pssKiB
+		}
+		return processes, cpuTicks, pssKiB
+	}
+	first, before, _ := readGroup()
+	time.Sleep(duration)
+	last, after, pssKiB := readGroup()
+	if len(first) != len(last) {
+		t.Fatalf("FS worker set changed during idle window: before=%v after=%v", first, last)
+	}
+	for processPID := range first {
+		if _, found := last[processPID]; !found {
+			t.Fatalf("FS worker %d changed during idle window", processPID)
 		}
 	}
-	t.Fatal("FS process smaps_rollup has no Pss")
-	return isolatedFSIdleSample{}
+	return isolatedFSIdleSample{cpuMS: float64(after-before) * 1000 / float64(ticksPerSecond), pssKiB: pssKiB}
 }
 
 func testOCIRealFuseContainerd(t *testing.T, binDir string) {
