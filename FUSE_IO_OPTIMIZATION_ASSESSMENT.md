@@ -32,4 +32,15 @@
 | 内核页缓存 | `fs/fuse/file.go` 对文件 open 设置 `OpenDirectIO`。hostname、meminfo、uptime 的值会变化，不能无条件持久缓存；静态 `ostype` 的读取已接近普通文件对照。 | 当前基线不支持改动默认缓存策略。若发现某个静态文件有可观的读取成本，应做路径级试验，并检查重复读取、`pread`、部分读取、写保护、namespace 隔离和 daemon 恢复。 |
 | 批量 I/O / `io_uring` | 当前 Bazil `/dev/fuse` 请求循环没有 FUSE `io_uring` 传输；`AsyncRead`、readahead 与 `MaxBackground` 不是该传输。只看节点内核版本，也不能证明内核和用户态 ABI 已协商该能力。 | 先采集具体负载的 FUSE 请求数、排队延迟及 daemon CPU，再检查双方 ABI，并在隔离原型中对照；没有足够证据直接改写共享传输。 |
 
-按旧的 meminfo、uptime 样本和新的 hostname 结果，后续优先级需要重新测量。若评估 meminfo 或 uptime，应在真实挂载、相同 cgroup 与相同安全路径下分别记录 open/read 延迟、FS CPU 和应用行为，再选择缓存或传输原型。
+## 当前镜像复测（2026-12-18）
+
+在 Helm revision 98 上新建无 PVC、`hostUsers:false`、1 CPU/256 MiB 的 `default/sysrunc-fuse-io-current-218`（UID `66c9dd80-b02b-4d3b-9c8a-42375d42020a`）。`/proc/meminfo`、`/proc/uptime` 均为真实 `sysruncfs` 挂载，PID 1 为 `Seccomp: 2`，容器读到 `cpu.max=100000 100000`、`memory.max=268435456`，虚拟 `MemTotal=262144 kB`。同一静态探针在这只 Pod 中顺序测得：
+
+| 路径 | 仅 open 均值 / p95 | open 加 read 均值 / p95 |
+| --- | ---: | ---: |
+| `/proc/meminfo` | 1.225 / 1.894 ms | 1.425 / 1.864 ms |
+| `/proc/uptime` | 0.961 / 1.898 ms | 1.079 / 2.055 ms |
+| `/proc/sys/kernel/hostname` | 0.610 / 0.778 ms | 未测 |
+| `/etc/hostname` | 0.053 / 0.067 ms | 未测 |
+
+每项为独立的 100 次顺序样本；不能跨行相减来估算 FUSE `read` 成本，也不能把应用延迟直接归因于 daemon CPU。测试 Pod 已删除，原有 35 个 FS Pod 的 UID、Ready、重启数与之前逐项一致，broker FD Store 为 80。当前 meminfo 和 uptime 的应用端延迟仍高于 hostname；下一步应在相同负载下测 FS daemon CPU、请求数和 worker 阶段耗时，再决定是否存在值得优化的具体路径。
