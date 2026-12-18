@@ -5328,3 +5328,9 @@ Pod 父 cgroup 的 0 ms 经过正向校验：一只 runc 直连 Pod 执行 1000 
 新建无 PVC 的 `default/sysrunc-offset-fresh-218`，使用默认 handler、`hostUsers:false`、FS/seccomp 注解及 nginx 镜像。服务端 dry-run 注入 `Localhost/sysrunc-fs.json`；实际 Pod Ready、零重启，PID 1 与 exec 均为 `Seccomp: 2`。`/proc/cpuinfo` 的有效挂载为 `fuse sysruncfs`，偏移 512 读取返回请求的 64 字节，Pod IP 的 HTTP 返回 200。稳定超过 30 秒后 UID、容器 ID 和重启数未变。已有 Ubuntu/Rocky systemd Pod 均为 `running`、虚拟 `/proc/cpuinfo` 可读；另两只专用 Ubuntu/Rocky Docker Pod 的 `docker.service` 为 active、驱动为 `vfs`。本轮没有重新拉取 Docker 镜像或重测子容器网络，相关完整行为见前节记录。
 
 删除具名 nginx Pod 后，broker FD Store 从测试期间的 82 回到基线 80。原有 35 个 FS 注解 Pod 的名称、UID、Ready 和各容器重启数与升级前保存的基线逐项相同；`server1` 为 Ready。
+
+### revision 118 共享 FS checkpoint CPU 复核（2026-12-18）
+
+在 revision 118、35 个原有 FS Pod 持续运行的 218 宿主上，对当前 `sysrunc-fs.service` 主进程 PID 278098 做 20 秒 `perf record -g`：记录 9391 个样本、丢失 0。调用栈中每秒崩溃恢复 checkpoint 约占 39%，其中 `SaveRestart` 约 35%、`WriteRestart` 约 26%，JSON 编码约 25%；reaper 约占 10%，GC 也占显著部分。另取相邻 10 秒的服务 cgroup 计数，`CPUUsageNSec` 从 62280298000 增至 63260784000，增加约 0.98 CPU 秒，相当于该窗口约 0.10 核。perf 相对占比不能单独解释成绝对 CPU 使用率；本次没有观察到 FS 接近单核 100% 的空闲占用，也没有足够证据安全降低每秒 checkpoint 频率。
+
+当前分支在 `fs/` 运行 `go test -race ./... -count=1`，全部有测试的包通过；需显式启用的真实 FUSE 集成仍由前节 218 用例覆盖。采样后 `server1` Ready，broker FD Store 仍为 80，Ubuntu/Rocky systemd Pod 均为 Running、零重启。本次仅采样，没有改动共享服务配置或测试 Pod。
