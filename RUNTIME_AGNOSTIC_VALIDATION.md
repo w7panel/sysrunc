@@ -5202,3 +5202,15 @@ revision 95 暴露回归：在测试 Pod 的 mount namespace 中把专用 `/tmp/
 修复镜像 `ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:it-218-uts-hostname-mountfix-20261218` 已推送，远端 digest 为 `sha256:d7e84be6cbe4c436e90ff28420dc6e6fa36ebc4e0f4aaa172d9e22ecf8f10c8f`。218 Helm revision 96 的 installer `imageID` 与之相同、日志以 `Done.` 结束，宿主与本地 FS SHA-256 均为 `baf6faeacdb4a71b7188f42545f773909a9ee68d463e0d991e1d219d9e4302cb`。新建同配置 Pod 的 hostname open/close 100 次均值 0.623 ms、p50 0.596 ms、p95 0.810 ms；bind 覆盖后 `cat` 返回 `bind-override-218`，而 `hostname` 命令仍返回该 Pod 的 UTS 名称。测试 Pod 已删除。升级与清理后原有 35 个 FS Pod 的 UID、Ready、重启数完全一致，broker FD Store 为 80，FS/broker 服务活跃。现有 crun FS Pod 的 `/proc/sys` 仍为 `sysruncfs`，hostname 可读。已有 Ubuntu systemd Pod `oowy-ubuntu-proc-systemd-fresh-218` 为 `running`，`systemd-resolved` 活跃；10 秒采样 PID 1 和该服务进程的 CPU ticks 均未增加，hostname 可读。
 
 installer 升级时会删除 `runtimeClassName: sysrunc` 的一次性测试 Pod，因此上述升级前后测量使用同配置、不同 UID 的 Pod；结果表明现场延迟大幅下降，但不能单独构成同一进程的严格因果测量。bind mount 的尝试在宿主进入目标 mount namespace 后执行，覆盖随具名测试 Pod 删除而清理。
+
+### 218 hostname 同一 Pod A/B/A 延迟对照（2026-12-18）
+
+为排除上述 UID 变化，创建无 PVC、`hostUsers:false`、不指定 `runtimeClassName` 的 `default/sysrunc-uts-samepod-218`。默认 handler 实际启用了 FS：`/proc/sys` 为 `fuse sysruncfs`，PID 1 为 `Seccomp: 2`，hostname 可读。整个三阶段 Pod UID 均为 `1450fd3e-8429-42e3-ac61-0edecb653287`，Ready 且容器重启数为 0。静态探针在相同容器中逐段执行 100 次 open/close：
+
+| Helm revision / FS 镜像 | hostname 均值，两段 | `ostype` 均值 |
+| --- | ---: | ---: |
+| 96，修复版 | 0.598 / 0.700 ms | 0.085 ms |
+| 97，旧版 `it-218-podcgroup-retired-20261218` | 18.551 / 18.702 ms | 0.070 ms |
+| 98，恢复修复版 `it-218-uts-hostname-mountfix-20261218` | 0.613 / 0.703 ms | 0.075 ms |
+
+每次 Helm 升级均等待 installer 完成 `Done.`、原 Pod 的虚拟 hostname 读取及真实 FUSE 挂载恢复后测量。revision 98 的 installer `imageID` 为已验证 digest `sha256:d7e84be6cbe4c436e90ff28420dc6e6fa36ebc4e0f4aaa172d9e22ecf8f10c8f`，宿主 FS SHA-256 恢复为 `baf6faeacdb4a71b7188f42545f773909a9ee68d463e0d991e1d219d9e4302cb`。测试 Pod 已删除；原有 35 个 FS Pod 的 UID、Ready、重启数与测试前逐项一致，broker FD Store 为 80，节点 Ready，FS/broker 服务活跃。A/B/A 在同一 Pod 内复现了约 27–31 倍的延迟差；该现场测量仍受节点负载和 daemon 重启影响，不能单独量化 CPU 收益。
