@@ -5344,3 +5344,19 @@ Pod 父 cgroup 的 0 ms 经过正向校验：一只 runc 直连 Pod 执行 1000 
 新建默认 handler、`hostUsers:false`、FS/seccomp 注解的 `default/sysrunc-reaper-fresh-218`，服务端 dry-run 注入 `Localhost/sysrunc-fs.json`。实际 Pod 使用有效 `sysruncfs` 挂载，PID 1 和 exec 均为 `Seccomp: 2`，虚拟 `/proc/cpuinfo` 可读、HTTP 200；稳定超过 30 秒后 UID 与容器 ID 不变、零重启。删除该具名 Pod 后，在宿主私有 mount/PID namespace 中使用已安装的 FS/adapter 和上游 runc 1.3.7、crun 1.30.1 跑真实 FUSE：每种运行时通过 12 个 standard、12 个 nested-system、rootfs-only、FS+rootfs，共 52 个用例。首次运行因宿主没有名为 `runc` 的命令，OCI spec 生成失败；在专用测试目录链接 `/usr/bin/sysrunc` 为 `runc` 后全数通过。这是测试前置条件，不是运行时故障；此次过滤了 containerd-shim/CRI 子测试。
 
 原有 35 个 FS Pod 的名称、UID、Ready 和重启数与升级前逐项相同；broker FD Store 为 80，`server1` Ready，已有 Ubuntu/Rocky systemd 均为 `running`，虚拟 `/proc/cpuinfo` 可读。测试后、保持 35 个 FS Pod 的 20 秒 perf 有 8662 个样本、丢失 0，reaper 整条路径约占 0.08%；相邻 10 秒 FS 服务 CPU 为约 1.12 秒，而升级前另一个 10 秒窗口约为 0.98 秒。两个窗口的共享负载不同，不能据此断言服务总 CPU 降低；可以确认空闲线程遍历热点已基本消失。
+
+### revision 119 三运行时短命 FS 容器高频回归（2026-12-18）
+
+依验收 skill 使用 218 已安装的 FS/adapter、上游 runc 1.3.7、crun 1.30.1 与官方 youki 0.8.0 musl，对 BusyBox 1.36 运行 `compare-oci-overhead.py --modes adapter-fs --runtimes runc,crun,youki --warmup 3 --rounds 30`。youki 从官方 release 代理下载，SHA-256 为 `e101875d5181e7ea439ec2d416e7b5d5c909c146bef4788f2e0dc7203ed562f9`，与既有验收记录一致。宿主 FS 哈希仍为 `aefe47672b6f689cde8457a81246c216ce0bbae50c811b273e0ec5bf9133ecf0`。
+
+首次把 `ctr images mount --rw` 放在私有 mount namespace 内执行，`ctr` 返回了挂载路径，但该命名空间中 rootfs 仍是空目录，第一轮报 `/bin/true: no such file or directory`。在宿主 mount namespace 先挂载可写 rootfs 并确认 `/bin/true` 存在，然后创建私有 mount namespace 运行脚本，问题消失。这是测试挂载可见性错误；该失败不计入运行时回归。
+
+重跑后，每种运行时的 3 轮预热、30 轮计时和 30 轮 RSS 阶段全部完成，共 180 条测量记录。原始数据见 [`oci-reaper-waitid-218-20261218.csv`](skills/sysrunc-runtime-validation/data/oci-reaper-waitid-218-20261218.csv)。
+
+| 上游运行时 | OCI `run` 墙钟中位数 | 启动 CPU 中位数 | 峰值 RSS 中位数 |
+| --- | ---: | ---: | ---: |
+| runc | 326.17 ms | 186.69 ms | 12,518 KiB |
+| crun | 146.05 ms | 105.59 ms | 12,508 KiB |
+| youki | 221.99 ms | 164.18 ms | 12,508 KiB |
+
+这些数值来自共享 218 节点的本次阶段，不能直接与旧 revision 的分批中位数解释为 reaper 改动的启动收益。脚本退出后工作目录和具名 OCI 进程均不存在；测试 rootfs 已卸载，宿主具名临时目录已删除。原有 35 个 FS Pod 的名称、UID、Ready 和重启数与测试前逐项一致，broker FD Store 为 80，FS/broker 服务 active、`server1` Ready，测试窗口的 FS error 级日志为空。
