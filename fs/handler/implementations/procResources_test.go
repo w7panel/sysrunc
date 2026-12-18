@@ -395,6 +395,18 @@ func TestParseCPUQuota(t *testing.T) {
 	}
 }
 
+func TestParseV2CPUStat(t *testing.T) {
+	data := "usage_usec 1000000\nuser_usec\t250000\nsystem_usec 750000\n" +
+		"nr_periods 17\nusage_usec invalid\nuser_usec 350000\nextra field value ignored\n"
+	usage, ok := parseV2CPUStat(data)
+	if !ok || usage.UsageSeconds != 1 || usage.UserSeconds != 0.35 || usage.SystemSeconds != 0.75 {
+		t.Fatalf("parseV2CPUStat() = %+v, %v; want usage=1, user=0.35, system=0.75", usage, ok)
+	}
+	if _, ok := parseV2CPUStat("user_usec 1\nsystem_usec 2\n"); ok {
+		t.Fatal("parseV2CPUStat() accepted a cpu.stat without usage_usec")
+	}
+}
+
 func TestMinV2CPUQuotaCountUsesStrictestAncestor(t *testing.T) {
 	base := t.TempDir()
 	parent := "kubepods/pod123"

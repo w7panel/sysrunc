@@ -436,28 +436,56 @@ func cpuUsageFromCgroupV2(cg cgroupView) (containerCPUUsage, bool) {
 	if !ok {
 		return containerCPUUsage{}, false
 	}
+	return parseV2CPUStat(data)
+}
 
-	values := map[string]uint64{}
-	for _, line := range strings.Split(data, "\n") {
-		fields := strings.Fields(line)
-		if len(fields) != 2 {
+func parseV2CPUStat(data string) (containerCPUUsage, bool) {
+	var usageUsec, userUsec, systemUsec uint64
+	foundUsage := false
+	for line := range strings.SplitSeq(data, "\n") {
+		var key, raw string
+		fieldCount := 0
+		for field := range strings.FieldsSeq(line) {
+			fieldCount++
+			if fieldCount > 2 {
+				break
+			}
+			switch fieldCount {
+			case 1:
+				key = field
+			case 2:
+				raw = field
+			}
+		}
+		if fieldCount != 2 {
 			continue
 		}
-		v, err := strconv.ParseUint(fields[1], 10, 64)
-		if err == nil {
-			values[fields[0]] = v
+		if key != "usage_usec" && key != "user_usec" && key != "system_usec" {
+			continue
+		}
+		v, err := strconv.ParseUint(raw, 10, 64)
+		if err != nil {
+			continue
+		}
+		switch key {
+		case "usage_usec":
+			usageUsec = v
+			foundUsage = true
+		case "user_usec":
+			userUsec = v
+		case "system_usec":
+			systemUsec = v
 		}
 	}
 
-	usageUsec, ok := values["usage_usec"]
-	if !ok {
+	if !foundUsage {
 		return containerCPUUsage{}, false
 	}
 
 	return containerCPUUsage{
 		UsageSeconds:  float64(usageUsec) / 1_000_000,
-		UserSeconds:   float64(values["user_usec"]) / 1_000_000,
-		SystemSeconds: float64(values["system_usec"]) / 1_000_000,
+		UserSeconds:   float64(userUsec) / 1_000_000,
+		SystemSeconds: float64(systemUsec) / 1_000_000,
 	}, true
 }
 

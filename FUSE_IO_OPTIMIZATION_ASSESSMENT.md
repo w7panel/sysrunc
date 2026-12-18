@@ -95,3 +95,20 @@
 rev 106/107 升级后的首个空闲窗口包含 FS 恢复扫描，CPU 增量达到约 14.5/10.2 秒，表中使用随后重复采样的稳定窗口。新版 `perf` 在同类 10000 次负载下记录 1327 个样本、无丢样，包含 `minCPUQuotaCount` 的栈约占 5.75%；由于采样总量和共享负载不同，该占比只能说明热点减轻，不能直接换算 CPU 节省量。端到端延迟变化较小，FS cgroup CPU 增量仍有波动，暂不报告固定收益百分比。
 
 现有 2 CPU 的 Ubuntu systemd Pod 在新版仍读到 2 个虚拟 processor、`cpu.max=200000 100000`、可读的 `/proc/uptime`，systemd 为 `running`。镜像 `ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:it-218-uptime-quota-earlystop-20261218` 已推送，远端 digest 为 `sha256:8dd6fef572c2cb44e5fca6d5bcfd4fc6a2e42ef3882b2970c228c9b7b34f3621`。最终 revision 107 的 installer `imageID` 相同、日志以 `Done.` 结束，宿主与本地 FS SHA-256 均为 `350ad4188d64811cd9a9448fe01363af0468b1eb5ef7902c9615ea37bbe6baf7`。删除临时 Pod 后，原有 35 个 FS Pod 的 UID、Ready、重启数逐项与基线一致，broker FD Store 回到 80；宿主 perf 文件已清理。
+
+## cpu.stat 解析分配与 218 复测（2026-12-18）
+
+`cpuUsageFromCgroupV2` 原先对 `cpu.stat` 每行使用 `strings.Split`、`strings.Fields`，并把全部字段写入 map；虚拟 `/proc/uptime` 和 `/proc/stat` 只需要 `usage_usec`、`user_usec`、`system_usec`。现在逐行扫描这三个字段，仍保留“最后一个有效同名值覆盖前值”、无效值跳过及缺失 `usage_usec` 时失败的行为。新增相应单元测试，`go test ./fs/handler/implementations -count=1` 通过。
+
+同进程临时基准各重复 3 轮：旧解析为 426.8–432.4 ns/op、400 B/op、9 allocs/op；新解析为 253.3–253.9 ns/op、0 B/op、0 allocs/op。该基准只衡量纯字符串解析，不包括 cgroup 文件读取、FUSE、worker RPC 或共享节点负载；临时基准文件已删除。
+
+218 新建无 PVC、`hostUsers:false`、1 CPU/256 MiB 的 `default/sysrunc-cpustat-profile-218`。旧版 revision 107 与新版 revision 108 各顺序采集两段 3000 次 `/proc/uptime` 读取，`/proc/sys/kernel/ostype` 作对照：
+
+| 阶段 | uptime 均值 | uptime p50 | FS cgroup CPU 增量 |
+| --- | ---: | ---: | ---: |
+| 旧版 rev 107 | 0.439 / 0.424 ms | 0.394 / 0.397 ms | 1749 / 1713 ms |
+| 新版 rev 108，恢复结束后 | 0.459 / 0.408 ms | 0.437 / 0.385 ms | 1821 / 1638 ms |
+
+rev 108 安装后的首次空闲窗口包含 FS 恢复扫描，CPU 增量约 10.2 秒，因此使用随后重复采样的稳定窗口。共享 FS CPU 与端到端延迟没有显示稳定的整体收益；本次能证明的是解析本身减少了分配。新版 1 CPU 测试 Pod 的 `cpu.stat` 读到 `usage_usec=769179`、`user_usec=154208`、`system_usec=614970`；虚拟 `/proc/stat`、`/proc/uptime` 可读，`cpu.max=100000 100000`。现有 2 CPU Ubuntu systemd Pod 仍读到 2 条虚拟 CPU 行、`cpu.max=200000 100000`，systemd 为 `running`。
+
+镜像 `ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:it-218-cpustat-parse-20261218` 已推送，远端 digest 为 `sha256:24e0ad1b63807499eaafb287dd3dc6cd08f8b8ccce512a7bbd717dcaa5d2b636`。revision 108 的 installer `imageID` 相同、日志以 `Done.` 结束，宿主与本地 FS SHA-256 均为 `adb71f886a863f7f6b4659a050d9bca86f521f690b80b56698c692a088fa6aa2`。删除测试 Pod 后 broker FD Store 回到 80。原有 35 个 FS Pod 的 UID、Ready 均与基线一致；其中 4 个命令为 `sleep 86400` 的 sysctl 测试 Pod 恰好在各自启动满 24 小时后以退出码 0、`Completed` 结束，并按 `restartPolicy: Always` 各增加一次重启。其余 31 个 Pod 的重启数不变；没有额外变化。临时 Pod 和本地探针已清理。
