@@ -523,43 +523,52 @@ func RunMountHelper() error {
 	helperMountID := func(fd int) (int, error) {
 		return mountIDAt(fdinfo, strconv.Itoa(fd))
 	}
-	hostNS, err := unix.Open("/proc/self/ns/mnt", unix.O_RDONLY|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return err
-	}
-	defer unix.Close(hostNS)
 	if err := unix.Unshare(unix.CLONE_FS); err != nil {
 		return err
 	}
-	if err := unix.Setns(3, unix.CLONE_NEWNS); err != nil {
-		return fmt.Errorf("enter child source namespace: %w", err)
-	}
-	// open_tree requires its source mount to belong to the calling namespace.
+	needsStaging := false
 	for i := range plan {
-		for j := range plan[i].Children {
-			child := &plan[i].Children[j]
-			fd, err := unix.OpenTree(child.SourceFD, "", unix.OPEN_TREE_CLONE|unix.OPEN_TREE_CLOEXEC|unix.AT_EMPTY_PATH|unix.AT_RECURSIVE)
-			if err != nil {
-				return fmt.Errorf("clone child %s: %w", child.Target, err)
-			}
-			child.SourceFD = fd
+		if len(plan[i].Children) > 0 {
+			needsStaging = true
+			break
 		}
 	}
-	if err := unix.Setns(hostNS, unix.CLONE_NEWNS); err != nil {
-		return fmt.Errorf("return to host namespace: %w", err)
-	}
-	if err := unix.Unshare(unix.CLONE_NEWNS); err != nil {
-		return fmt.Errorf("create staging namespace: %w", err)
-	}
-	if err := unix.Mount("", "/", "", unix.MS_REC|unix.MS_PRIVATE, ""); err != nil {
-		return fmt.Errorf("make staging mounts private: %w", err)
-	}
-	for i := range plan {
-		if len(plan[i].Children) == 0 {
-			continue
-		}
-		if err := stageMountTree(&plan[i]); err != nil {
+	if needsStaging {
+		hostNS, err := unix.Open("/proc/self/ns/mnt", unix.O_RDONLY|unix.O_CLOEXEC, 0)
+		if err != nil {
 			return err
+		}
+		defer unix.Close(hostNS)
+		if err := unix.Setns(3, unix.CLONE_NEWNS); err != nil {
+			return fmt.Errorf("enter child source namespace: %w", err)
+		}
+		// open_tree requires its source mount to belong to the calling namespace.
+		for i := range plan {
+			for j := range plan[i].Children {
+				child := &plan[i].Children[j]
+				fd, err := unix.OpenTree(child.SourceFD, "", unix.OPEN_TREE_CLONE|unix.OPEN_TREE_CLOEXEC|unix.AT_EMPTY_PATH|unix.AT_RECURSIVE)
+				if err != nil {
+					return fmt.Errorf("clone child %s: %w", child.Target, err)
+				}
+				child.SourceFD = fd
+			}
+		}
+		if err := unix.Setns(hostNS, unix.CLONE_NEWNS); err != nil {
+			return fmt.Errorf("return to host namespace: %w", err)
+		}
+		if err := unix.Unshare(unix.CLONE_NEWNS); err != nil {
+			return fmt.Errorf("create staging namespace: %w", err)
+		}
+		if err := unix.Mount("", "/", "", unix.MS_REC|unix.MS_PRIVATE, ""); err != nil {
+			return fmt.Errorf("make staging mounts private: %w", err)
+		}
+		for i := range plan {
+			if len(plan[i].Children) == 0 {
+				continue
+			}
+			if err := stageMountTree(&plan[i]); err != nil {
+				return err
+			}
 		}
 	}
 	if err := unix.Setns(3, unix.CLONE_NEWNS); err != nil {

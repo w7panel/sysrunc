@@ -5235,3 +5235,19 @@ installer 升级时会删除 `runtimeClassName: sysrunc` 的一次性测试 Pod�
 排除 perf 干扰的旧版窗口为 11.1/12.5 秒，候选版三次为 5.3–5.6 秒。它们是共享节点上的现场时间，不构成固定比例的 CPU 降幅；调用栈提供了具体热点证据。候选镜像 `ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:it-218-recovery-device-snapshot-20261218` 已推送，远端 digest 为 `sha256:7f85fb059a651b240d4fcdf8fe82ef61a16c9ed43f3cd66bfdc75319d9a97e11`。最终 revision 111 的 installer `imageID` 一致、日志以 `Done.` 结束，宿主与本地 FS SHA-256 均为 `324156c8ef3fafa5dbc2ee320b54ac13b63fc970ccbf354e00bab599898f74ff`。
 
 最终 35 个原有 FS Pod 的 UID、Ready、容器重启数逐项与首次重启前基线一致；broker FD Store 回到 80。无 PVC、`hostUsers:false` 的 Ubuntu systemd Pod 保留原 UID、零重启，`systemctl is-system-running` 为 `running` 且虚拟 `/proc/uptime` 可读；现有 crun Pod 的 `/proc/uptime` 仍挂载为 `sysruncfs` 并可读。宿主临时 perf 文件和本地基线文件已删除。
+
+### 218 FS 恢复跳过无子挂载的 staging namespace（2026-12-18）
+
+对 revision 111 重启后的新 FS 进程采样，`recovery.RunMountHelper` 调用栈约占 34%，其中 `unix.Unshare(CLONE_NEWNS)` 及内核 `copy_mnt_ns` 约占 18%。采样期间扫描耗时 13494 ms，受到 perf 干扰，不作为无采样耗时对照。原 helper 即使计划中没有子挂载，也会先进入目标 mount namespace、返回宿主并创建 staging namespace。现在仅在至少一个待修复挂载含子挂载时执行这段准备；有子挂载的整批计划仍按原顺序克隆、暂存和替换，所有路径进入目标 namespace 后仍核对 mount ID。
+
+本地 `go test ./... -count=1` 在 `fs/` 通过。当前源码编译的 `TestMountRecoveryPrivileged` 经 218 offline-agent 进入宿主 `nsenter -t 1 -m -p -r` 后通过，覆盖真实 FUSE 的普通文件、共享 `/proc`、静默断连和嵌套子挂载；测试二进制已从 Pod 与宿主清理。
+
+镜像 `ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:it-218-recovery-staging-fast-20261218` 已推送，远端 digest 为 `sha256:c69a383d500daefedf374f5e8355c6901aa666fd644bd657ed7de0cc8ff95272`。218 Helm revision 112 的 installer `imageID` 与其一致、日志以 `Done.` 结束；宿主与本地 `sysrunc-fs` SHA-256 均为 `c792a500502e64a6784369c174fd14cb5100347aded18f5dc91898e6017d5b4b`。该次安装器更新了其他二进制，按既有规则重建了 `runtimeClassName: sysrunc` 的 Pod；以下稳定性断言仅针对升级前保存的 35 个 FS 注解 Pod。
+
+| 条件 | 候选 | 扫描耗时 | 尝试 / 成功 / 不支持 / 失败 |
+| --- | ---: | ---: | ---: |
+| revision 111，无 perf 的既有三次恢复 | 约 80 | 5253–5563 ms | 约 190 / 约 140 / 约 50 / 0 |
+| revision 112，Helm 升级 | 80 | 3343 ms | 190 / 136 / 53 / 0 |
+| revision 112，受控 FS 重启 | 80 | 3215 ms | 190 / 136 / 53 / 0 |
+
+revision 112 的两次恢复后，35 个原有 FS Pod 的名称、UID、Ready 与重启数逐项和升级前一致，broker FD Store 均为 80，FS 与 broker 服务活跃。原有 `hostUsers:false` Ubuntu systemd Pod 的 `systemctl is-system-running` 为 `running`，Ubuntu 与 crun Pod 的 `/proc/uptime` 均可从真实 FUSE 挂载读取。现场耗时下降与采样热点一致，但共享节点负载变化仍会影响绝对时间；本次没有独立量化内核 CPU 降幅。
