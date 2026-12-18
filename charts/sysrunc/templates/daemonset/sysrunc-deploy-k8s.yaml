@@ -95,7 +95,12 @@ spec:
               fieldPath: spec.nodeName
         {{- end }}
         securityContext:
+        {{- if $nested }}
+          capabilities:
+            add: [SYS_ADMIN, SYS_PTRACE]
+        {{- else }}
           privileged: true
+        {{- end }}
         {{- if $nested }}
         readinessProbe:
           exec:

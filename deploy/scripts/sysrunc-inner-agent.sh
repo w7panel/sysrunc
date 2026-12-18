@@ -24,8 +24,9 @@ target_pid=
 die() { echo "sysrunc-inner-agent: $*" >&2; exit 1; }
 log() { echo "sysrunc-inner-agent: $*" >&2; }
 
-# hostPID makes the CKM K3s server visible, but the agent still has its own
-# mount and network namespaces. Enter all three before touching L1 /run.
+# hostPID makes the K3s server visible, but the agent still has its own
+# mount, network, PID, and cgroup namespaces. Enter the K3s namespaces before
+# launching FS daemons so they can inspect inner workload processes.
 find_target() {
   if [ -n "${SYSRUNC_INNER_TARGET_PID:-}" ]; then
     target_pid=$SYSRUNC_INNER_TARGET_PID
@@ -47,7 +48,7 @@ find_target() {
     first=$(printf '%s\n' "$command" | sed -n '1p')
     second=$(printf '%s\n' "$command" | sed -n '2p')
     case "$first:$second" in
-      */k3s\ server*:*|*/k3s:server) ;;
+      *k3s\ server*:*|*/k3s:server) ;;
       *) continue ;;
     esac
     target_pid=${proc##*/}
@@ -60,7 +61,7 @@ find_target() {
 }
 
 in_node() {
-  nsenter -m -n -p -r -t "$target_pid" -- "$@"
+  nsenter -m -n -p -C -r -t "$target_pid" -- "$@"
 }
 
 active_has_lite() {

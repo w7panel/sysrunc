@@ -33,7 +33,8 @@ spec:
               kubectl -n {{ include "sysrunc.namespace" . }} delete daemonset {{ include "sysrunc.daemonSetName" . }} {{ include "sysrunc.fullname" . }}-inner-agent --ignore-not-found --wait=true
               exec /opt/sysrunc/scripts/sysrunc-installer.sh uninstall
           securityContext:
-            privileged: true
+            capabilities:
+              add: [SYS_ADMIN, SYS_PTRACE]
           volumeMounts:
             - name: host
               mountPath: /host

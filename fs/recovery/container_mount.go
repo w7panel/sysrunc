@@ -341,6 +341,12 @@ func applyContainerSysctls(plan containerMountPlan) error {
 		if key == "" || strings.ContainsRune(key, 0) || filepath.Clean(path) != path || filepath.IsAbs(path) || path == "." {
 			return fmt.Errorf("invalid sysctl key %q", key)
 		}
+		// The OCI runtime has already applied the sysctl before the FS mount.
+		// Inside a user namespace, opening an unchanged sysctl for writing can
+		// still be denied; a matching kernel value needs no second write.
+		if kernelSysctlMatches(plan.KernelSysctlFD, path, value) {
+			continue
+		}
 		// The parent opened procfs before this helper joined the container's
 		// mount namespace. Resolve through that fd to bypass its FUSE view,
 		// while the current net, IPC, and UTS namespaces select the values.
@@ -364,6 +370,20 @@ func applyContainerSysctls(plan containerMountPlan) error {
 		}
 	}
 	return nil
+}
+
+func kernelSysctlMatches(rootfd int, path, expected string) bool {
+	fd, err := unix.Openat2(rootfd, path, &unix.OpenHow{
+		Flags:   unix.O_RDONLY | unix.O_CLOEXEC,
+		Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_MAGICLINKS,
+	})
+	if err != nil {
+		return false
+	}
+	defer unix.Close(fd)
+	var data [4096]byte
+	n, err := unix.Read(fd, data[:])
+	return err == nil && n < len(data) && strings.TrimSpace(string(data[:n])) == strings.TrimSpace(expected)
 }
 
 // prepareContainerFuseDevice is the pre-mount stage. It creates only the
