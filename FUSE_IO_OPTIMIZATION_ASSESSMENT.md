@@ -44,3 +44,18 @@
 | `/etc/hostname` | 0.053 / 0.067 ms | 未测 |
 
 每项为独立的 100 次顺序样本；不能跨行相减来估算 FUSE `read` 成本，也不能把应用延迟直接归因于 daemon CPU。测试 Pod 已删除，原有 35 个 FS Pod 的 UID、Ready、重启数与之前逐项一致，broker FD Store 为 80。当前 meminfo 和 uptime 的应用端延迟仍高于 hostname；下一步应在相同负载下测 FS daemon CPU、请求数和 worker 阶段耗时，再决定是否存在值得优化的具体路径。
+
+## meminfo 重复读取修复与 218 对照（2026-12-18）
+
+218 上另建无 PVC、`hostUsers:false`、1 CPU/256 MiB 的 `default/sysrunc-fuse-cpu-probe-218`，确认 `/proc/meminfo` 与 `/proc/uptime` 是真实 `sysruncfs` 挂载、PID 1 `Seccomp: 2`，虚拟 `MemTotal=262144 kB`。旧版 Helm revision 98 的 `perf` 采样约有 1311 个样本、无丢样；约 41.46% 的样本栈包含 `ReadMemInfoForPID`，其中 `memoryStatValues` 和寻找有效 memory cgroup 的路径占有明显份额。这是共享 daemon 的采样，不能把比例当作此 Pod 的独占 CPU。
+
+`readV2MemoryStatFrom` 和 `readV2MemoryUsageFrom` 原先先读取叶子文件作回退，找到最近的有界 memory cgroup 后又读取目标文件确认存在，返回路径后由调用者再次读取。现改为返回已读取的文件内容；有界叶子复用回退内容，有界父级只读一次目标文件，保持“最近有界 cgroup 优先，否则回退叶子”的选择规则。`go test ./fs/handler/implementations -count=1` 通过。
+
+每段顺序执行 3000 次 open/read/close；记录同一宿主 `sysrunc-fs.service` cgroup 的 `cpu.stat` 增量，单位为 ms。旧版 revision 98 的两段 `meminfo` 为 6241/4975，`uptime` 为 7590/7711；新版 revision 99 的两段 `meminfo` 为 3429/3712，`uptime` 为 4943/5169。为缩小时间负载影响，重建同配置测试 Pod 后在同一 UID、零重启的 Pod 上先运行旧版 revision 100，再运行新版 revision 101：
+
+| 路径 | 旧版 rev 100，FS CPU 增量 | 新版 rev 101，FS CPU 增量 | 旧版/新版探针均值 |
+| --- | ---: | ---: | ---: |
+| `/proc/meminfo` | 4277 / 5626 | 3823 / 4125 | 0.917 / 1.264 ms；0.784 / 0.815 ms |
+| `/proc/uptime` | 5313 / 5316 | 4989 / 4419 | 0.852 / 0.936 ms；0.716 / 0.745 ms |
+
+每段前后的 4 秒空闲窗口 CPU 增量也有变化；`uptime` 未改代码却同向下降。因此结果支持 `meminfo` 路径改善，不能精确归因或宣称固定百分比的 CPU 收益。当前改动没有缓存动态数据，`MemTotal` 仍为 262144 kB。测试镜像 `ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:it-218-meminfo-read-once-20261218` 的远端 digest 为 `sha256:85bab0b7a44c6d00ab34ceea90f9038ac8e1846cfe1229cee524395abec1bbae`；revision 101 的 installer `imageID` 一致、日志以 `Done.` 结束，宿主 FS 与本地构建 SHA-256 均为 `09b443d2f7f4102888a7682ad7253acb2028a2200debf41856cbdd9ce444b8c3`。测试 Pod 及临时采样文件已删除；最终 35 个 FS 注解 Pod 均 Ready，FS/broker 活跃，broker FD Store 回到 80。首次升级和测试 Pod 删除后，保存的 35 个原有 Pod UID、Ready、重启数逐项一致；往返升级后只复核了数量和 Ready，未再次逐项比对身份。

@@ -1705,11 +1705,7 @@ func (c cgroupView) readV2MemoryStat() (string, bool) {
 }
 
 func readV2MemoryStatFrom(base, v2Path string) (string, bool) {
-	path, ok := effectiveV2MemoryCgroupPath(base, v2Path, "memory.stat")
-	if !ok {
-		return "", false
-	}
-	return readFirstExisting(filepath.Join(base, path, "memory.stat"))
+	return readEffectiveV2MemoryFile(base, v2Path, "memory.stat")
 }
 
 func (c cgroupView) readV2MemoryUsage() (string, bool) {
@@ -1717,26 +1713,25 @@ func (c cgroupView) readV2MemoryUsage() (string, bool) {
 }
 
 func readV2MemoryUsageFrom(base, v2Path string) (string, bool) {
-	path, ok := effectiveV2MemoryCgroupPath(base, v2Path, "memory.current")
-	if !ok {
-		return "", false
-	}
-	return readFirstExisting(filepath.Join(base, path, "memory.current"))
+	return readEffectiveV2MemoryFile(base, v2Path, "memory.current")
 }
 
-func effectiveV2MemoryCgroupPath(base, v2Path, requiredFile string) (string, bool) {
+func readEffectiveV2MemoryFile(base, v2Path, requiredFile string) (string, bool) {
 	if v2Path == "" {
 		return "", false
 	}
 
 	cleanPath := filepath.Clean(v2Path)
-	_, fallbackOk := readFirstExisting(filepath.Join(base, cleanPath, requiredFile))
-	cgPath := filepath.Clean(v2Path)
+	fallback, fallbackOk := readFirstExisting(filepath.Join(base, cleanPath, requiredFile))
+	cgPath := cleanPath
 	for {
 		max, ok := readFirstExisting(filepath.Join(base, cgPath, "memory.max"))
 		if ok && max != "" && max != "max" {
-			if _, fileOk := readFirstExisting(filepath.Join(base, cgPath, requiredFile)); fileOk {
-				return cgPath, true
+			if cgPath == cleanPath && fallbackOk {
+				return fallback, true
+			}
+			if value, fileOk := readFirstExisting(filepath.Join(base, cgPath, requiredFile)); fileOk {
+				return value, true
 			}
 		}
 		if cgPath == "." || cgPath == "/" {
@@ -1746,7 +1741,7 @@ func effectiveV2MemoryCgroupPath(base, v2Path, requiredFile string) (string, boo
 	}
 
 	if fallbackOk {
-		return cleanPath, true
+		return fallback, true
 	}
 	return "", false
 }
