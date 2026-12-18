@@ -18,6 +18,8 @@
 
 新版 `hostUsers:false` BusyBox Pod 通过 kubelet 的 handler 检查，但 runsc 创建 sandbox 时失败：`gofer: error setting namespace of type user and path .../pinned-namespaces/user: invalid argument`。gVisor 上游 [#13303](https://github.com/gvisor/gvisor/issues/13303) 和尚未合并的修复 [#14996](https://github.com/gvisor/gvisor/pull/14996) 描述了相同的 CRI Pod 用户命名空间问题。修复方案让 gofer 在宿主用户命名空间准备 bind mount：gofer 无法加入固定的 Pod 用户命名空间，而新建的映射命名空间无法访问宿主拥有的挂载源。PR 还处理 sandbox 用户命名空间准备，并拒绝 Pod 用户命名空间与 runsc host network 模式的组合。截至 2026-12-16，PR 仍未合并。`user_namespaces: true` 不算通过；须在包含修复的 gVisor 构建中启动 Pod 并检查 UID map。
 
+2026-12-18 再查 GitHub API：[#14996](https://github.com/gvisor/gvisor/pull/14996) 仍为 `open`、`merged=false`，head 为 `c168e3e5ab444d270483802136723b135b17fe9d`；当时最新正式 release 为 `release-20261214.0`（2026-12-16 发布）。该 release 不包含尚未合并的 PR 修复，不能仅因版本更新就宣布 `hostUsers:false` 已可用。下一轮只在取得包含该修复的构建后重复具名 BusyBox sandbox 与 UID map 验证，再进行 Oowy systemd/Docker 验收。
+
 省略 `hostUsers` 时，直接 runsc handler 可启动 BusyBox Pod。默认 sandbox 网络无法访问集群 DNS，同节点默认 runc BusyBox 却能解析相同域名。第二个 runsc handler 配置 `[runsc_config] network = "host"` 后，Pod 仍有自己的 CNI IP，可解析 `kubernetes.default.svc.cluster.local`；向外部 CCR 发起 HTTPS 请求到达 registry 并返回 HTTP 401。该选项在 Pod 网络命名空间内选择 gVisor 的宿主网络栈，不等于 Kubernetes `hostNetwork: true`。
 
 使用该网络栈 handler、省略 `hostUsers` 时，还测试了直接 runsc 下的 Oowy Ubuntu 22.04 和 Rocky 10。Ubuntu PID 1 为 `systemd`，但 `systemctl is-system-running` 返回 `offline`，且缺少 `/run/systemd/system`；集群 DNS 可解析，`/proc` 报告设定的 2 CPU、3 GiB。Rocky 容器退出码为 255，进入 `CrashLoopBackOff`，没有应用日志。两种镜像都没有通过 systemd、Docker 或 FS 验收。保留准确失败事件，并将直接 runsc 结果与尚未测试的 FS adapter 路径分开记录。

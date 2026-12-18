@@ -5312,3 +5312,9 @@ Pod 父 cgroup 的 0 ms 经过正向校验：一只 runc 直连 Pod 执行 1000 
 各用 10 秒窗口读取容器内 `/proc/<pid>/stat` 的 user+system ticks：Ubuntu 的 PID 1、journald（PID 69）、systemd-resolved（PID 357）均增 0；Rocky 的 PID 1、journald（PID 74）均增 0，Rocky 的 systemd-resolved 未运行。窗口中相应服务 PID 未变；这次没有复现 systemd 或 resolved 的 100% CPU。该窗口只覆盖现存测试 Pod，不证明旧进程持有断开 FUSE FD 时可自动恢复。
 
 另外检查 `default/sysrunc-oowy-rocky-docker-recheck-218`（UID `c40a3172-058e-4a74-b029-88e93849da09`）及 `default/sysrunc-oowy-ubuntu-default-218-5656794c6f-bsxlc`（UID `76771b80-ce6b-4b71-a986-e2f1d9b82216`）。两者均为 `hostUsers:false`、默认 handler、FS 注解、2/2 Ready、零重启；systemd 为 `running`，`docker.service` 为 `active`，内层 Docker 数据目录 `/var/lib/docker-vfs`、驱动 `vfs`。`findmnt -T /proc/cpuinfo` 确认两只外层 Pod 的当前有效 `sysruncfs` 设备分别为 `0:7976`、`0:7447`。分别用已缓存的 `ccr.ccs.tencentyun.com/afan-public/nginx:latest` 临时启动子容器，发布 `127.0.0.1:18081/18082:80`；首次 curl 在 nginx 就绪前收到一次连接重置，有限重试后两者均返回 HTTP 200。两只子容器内 `getent hosts example.com` 成功，`curl http://example.com/` 均返回 HTTP 200。退出时 trap 删除具名子容器，随后 `docker ps -a` 确认没有残留；四只外层 Pod 的 UID、Ready、重启数在测试结束时与记录值一致。
+
+### FS 并发检查与 gVisor userns 上游状态（2026-12-18）
+
+当前实验分支运行 `cd fs && go test -race ./worker ./recovery ./seccomp -count=1`，三个包均通过，未发现 Go race detector 可见的并发竞争。此测试不包含需要显式启用的真实 FUSE 集成路径；上文 218 真实 FUSE 用例单独证明该路径。
+
+重新查询 gVisor GitHub API：修复 `hostUsers:false` CRI Pod 用户命名空间的 PR [#14996](https://github.com/gvisor/gvisor/pull/14996) 为 `open`、`merged=false`，head `c168e3e5ab444d270483802136723b135b17fe9d`；最新正式 release 为 `release-20261214.0`（2026-12-16 发布）。当前没有已合并到正式 release 的该项修复。218 先前 `release-20261207.4` 的 gofer user namespace 失败仍是 gVisor 验收缺口；未用 release 14 重新创建 Pod，不能将上游状态检查算作新版运行测试。
