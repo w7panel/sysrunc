@@ -5292,12 +5292,15 @@ Pod 父 cgroup 的 0 ms 经过正向校验：一只 runc 直连 Pod 执行 1000 
 
 ### 218 独立 FS daemon 的单容器空闲采样（2026-12-18）
 
-为排除上述 35 个原有 FS Pod 的背景负载，在 218 宿主的私有 mount/PID namespace 中使用已安装的 FS 与 OCI adapter，分别启动独立 FS daemon 和一只真实 FUSE OCI 容器。runc 1.3.7、crun 1.30.1、官方 youki 0.8.0 musl 各用全新 daemon 单独运行；youki 二进制 SHA-256 与上节一致。FS、wrapper、prep、hook 的宿主 SHA-256 分别为 `321d3972eb99e8862fc0f78634ba81b196a846e41afd8b13b6df865a7951f7c8`、`10b570a22676e955a59621b0ccdc597a28e8d6a34f7f4f13c88b65354f767a46`、`41c7b197f69907e7f99e440db3937be97dba36542f11e4cb1e8249af3747bc62`、`73230e330d846d72a4ddd5ef7ee76d1fc17716a0fd14805d07c86aa2f859dcd2`。测试先测空 daemon，再让容器启动、确认 14 个真实 FUSE 挂载及读取和 OCI exec，测容器空闲。每阶段连续采集 3 个 10 秒窗口；CPU 累加 FS 主进程及 `proc`、`fuse`、`ticker` 三个 worker 的 `/proc/<pid>/stat` user+system ticks，PSS 累加四个进程的 `smaps_rollup`，并要求每个窗口的 worker PID 集合稳定。原始逐窗口数据见 [`oci-isolated-fs-idle-all-processes-218-20261218.csv`](skills/sysrunc-runtime-validation/data/oci-isolated-fs-idle-all-processes-218-20261218.csv)。
+为排除上述 35 个原有 FS Pod 的背景负载，在 218 宿主的私有 mount/PID namespace 中使用已安装的 FS 与 OCI adapter，分别启动独立 FS daemon 和一只真实 FUSE OCI 容器。runc 1.3.7、crun 1.30.1、官方 youki 0.8.0 musl 各运行两轮，每轮用全新 daemon；youki 二进制 SHA-256 与上节一致。FS、wrapper、prep、hook 的宿主 SHA-256 分别为 `321d3972eb99e8862fc0f78634ba81b196a846e41afd8b13b6df865a7951f7c8`、`10b570a22676e955a59621b0ccdc597a28e8d6a34f7f4f13c88b65354f767a46`、`41c7b197f69907e7f99e440db3937be97dba36542f11e4cb1e8249af3747bc62`、`73230e330d846d72a4ddd5ef7ee76d1fc17716a0fd14805d07c86aa2f859dcd2`。测试先测空 daemon，再让容器启动、确认 14 个真实 FUSE 挂载及读取和 OCI exec，测容器空闲。每阶段连续采集 3 个 10 秒窗口；CPU 累加 FS 主进程及 `proc`、`fuse`、`ticker` 三个 worker 的 `/proc/<pid>/stat` user+system ticks，PSS 累加四个进程的 `smaps_rollup`，并要求每个窗口的 worker PID 集合稳定。第二轮在采样结束后还复核 OCI state 为 `running`、PID 未变及 14 个 FUSE 挂载仍在。原始逐窗口数据见 [`oci-isolated-fs-idle-all-processes-218-20261218.csv`](skills/sysrunc-runtime-validation/data/oci-isolated-fs-idle-all-processes-218-20261218.csv)。
 
-| 上游运行时 | 空 daemon CPU / 10 秒 | 单容器 CPU / 10 秒 | 空 daemon PSS | 单容器 PSS |
-| --- | ---: | ---: | ---: | ---: |
-| runc | 10 ms | 10 ms | 20309 KiB | 26381 KiB |
-| crun | 10 ms | 10 ms | 20181 KiB | 27983 KiB |
-| youki | 10 ms | 10 ms | 20205 KiB | 28459 KiB |
+| 上游运行时 | 轮次 | 空 daemon CPU / 10 秒 | 单容器 CPU / 10 秒 | 空 daemon PSS | 单容器 PSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| runc | 1 | 10 ms | 10 ms | 20309 KiB | 26381 KiB |
+| runc | 2 | 10 ms | 10 ms | 20331 KiB | 28076 KiB |
+| crun | 1 | 10 ms | 10 ms | 20181 KiB | 27983 KiB |
+| crun | 2 | 10 ms | 10 ms | 20239 KiB | 27931 KiB |
+| youki | 1 | 10 ms | 10 ms | 20205 KiB | 28459 KiB |
+| youki | 2 | 10 ms | 10 ms | 20431 KiB | 28308 KiB |
 
-三个独立用例均通过，单只空闲 OCI 容器没有造成 FS 进程组持续高 CPU。每种只有一次新 daemon 启动、每阶段三个窗口，CPU 计数的粒度为 10 ms；PSS 差值还包括 FS 首次处理注册、挂载和读取后保留的 Go 堆，不能直接解释成单 Pod 长期内存配额。此项不包含 Kubernetes shim、snapshotter 或并发容器，因此不能取代上节的 Kubernetes 总开销缺口。上一版只统计 FS 主进程，遗漏三个 worker；其 6330–11344 KiB 等 PSS 数字不能作为 FS 进程组总量，已由上表替换。首次合跑时测试名称过滤过宽，额外执行了宿主缺少 `containerd` 命令的无关子测试；精确过滤后 runc/crun 通过。多窗口 youki 首次采集期间，宿主 systemd 在 14:23:54 停止并重启 K3s，`kubectl exec` 连接断开，未产生有效数据；节点和 35 个 FS Pod 恢复 Ready 后重跑通过。测试只创建私有 namespace 和具名 `/tmp` 文件，未主动重启共享服务。
+六个独立用例均通过，单只空闲 OCI 容器没有造成 FS 进程组持续高 CPU。CPU 计数的粒度为 10 ms；两轮 runc 的单容器 PSS 中位数相差 1695 KiB，说明不能把单次 PSS 当作固定开销。PSS 差值还包括 FS 首次处理注册、挂载和读取后保留的 Go 堆，不能直接解释成单 Pod 长期内存配额。此项不包含 Kubernetes shim、snapshotter 或并发容器，因此不能取代上节的 Kubernetes 总开销缺口。上一版只统计 FS 主进程，遗漏三个 worker；其 6330–11344 KiB 等 PSS 数字不能作为 FS 进程组总量，已由上表替换。首次合跑时测试名称过滤过宽，额外执行了宿主缺少 `containerd` 命令的无关子测试；精确过滤后 runc/crun 通过。多窗口 youki 首次采集期间，宿主 systemd 在 14:23:54 停止并重启 K3s，`kubectl exec` 连接断开，未产生有效数据；节点和 35 个 FS Pod 恢复 Ready 后重跑通过。测试只创建私有 namespace 和具名 `/tmp` 文件，未主动重启共享服务。

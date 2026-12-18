@@ -1041,6 +1041,18 @@ func testOCIRealFuseRuntimeWithIdle(t *testing.T, binDir, probe, runtimeEnv, sec
 	}
 	if idle != nil {
 		idle(t)
+		finalData, err := command("state", id).Output()
+		if err != nil {
+			t.Fatalf("container exited during idle sampling: %v", err)
+		}
+		var final specs.State
+		if err := json.Unmarshal(finalData, &final); err != nil || final.Status != specs.StateRunning || final.Pid != state.Pid {
+			t.Fatalf("container changed during idle sampling: before=%+v after=%s err=%v", state, finalData, err)
+		}
+		finalMounts, err := os.ReadFile(fmt.Sprintf("/proc/%d/mountinfo", final.Pid))
+		if err != nil || bytes.Count(finalMounts, []byte(" - fuse sysruncfs ")) != 14 {
+			t.Fatalf("container FUSE mounts changed during idle sampling: count=%d err=%v", bytes.Count(finalMounts, []byte(" - fuse sysruncfs ")), err)
+		}
 	}
 }
 
