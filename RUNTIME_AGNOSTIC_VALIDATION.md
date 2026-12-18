@@ -5180,3 +5180,13 @@ Meminfo 读取正常。36 个 FS Pod 的 UID、Ready、重启数在升级前后
 hostname/domainname 的实时 UTS 视图、嵌套命名空间和 bind mount
 覆盖语义。测试 Pod 和探针已清理，原有 35 个 FS Pod 全部 Ready，
 broker FD Store 为 80。
+
+### 218 废弃 Pod 父 cgroup 限额改写（2026-12-18）
+
+实验分支移除了 `admission/podcgroup` 控制器、admission 程序的 `--pod-cgroup-controller` 入口，以及 installer DaemonSet 中的 `pod-cgroup` 容器和宿主 cgroup 挂载。Pod 级 CPU、内存限额改由 kubelet 管理；旧的 revision 76 init 限额修复仅保留为历史记录。
+
+本地 `go test ./admission/...`、`helm lint charts/sysrunc` 通过。218 使用 revision 92 的原镜像，仅升级本地 Chart 至 Helm revision 93；installer 从 `pod-cgroup,installer` 变为单独的 `installer`，1/1 Ready，日志以 `Done.` 结束。升级前后 35 个原有 FS Pod 的名称、UID、Ready、重启数完全一致，broker FD Store 为 80。
+
+具名临时 Pod `sysrunc-cgroup-retire-fs-218` 与 `sysrunc-cgroup-retire-direct-218` 同用 `sysrunc` RuntimeClass、200m CPU、128Mi 内存限额，只有前者启用 `sysrunc.io/fs=true`。两者均 Ready；前者 `/proc/cpuinfo` 等路径为真实 `sysruncfs` 挂载，后者无此挂载。两只 Pod 内和宿主各自的 Pod 父 cgroup 都读到 `cpu.max=20000 100000`、`memory.max=134217728`。测试后删除两只临时 Pod，35 个原有 FS Pod 及 broker FD Store 仍与基线一致。
+
+随后按项目 `make build-image` 构建并推送 `ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:it-218-podcgroup-retired-20261218`，远端 digest 为 `sha256:265b26aae7d119011df05a8b116e17d7e3ea4cc8873ae5ca447db8e5eee642b1`。218 Helm revision 94 的 installer `imageID` 与远端 digest 一致，单容器 1/1 Ready，日志以 `Done.` 结束；宿主与本地构建的 admission SHA-256 均为 `fe9980a307c853c4159e46a759edc0c0cc7509450a6cf8f7d4cd71620532eb20`，FS 均为 `e1bebc1c481caa1b89f29532c82ac23c14f94eadde9bef1c03010665ef21d83d`。宿主 admission 的 `--help` 已无旧控制器参数。升级后原有 35 个 FS Pod 的身份、Ready、重启数再次与初始基线完全一致；既有 FS Pod 的 `/proc/cpuinfo` 和 hostname 可读，broker FD Store 为 80，节点 Ready。安装器更新时重建了两个独立 K3s 测试 Deployment 的 Pod，两个新 Pod 最终均为 2/2 Running。
