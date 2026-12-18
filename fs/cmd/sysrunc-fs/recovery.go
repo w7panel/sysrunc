@@ -306,12 +306,6 @@ func detachCrashedHostMounts(root string, saved *state.RestartState) error {
 			if mount.FSType != "fuse" || mount.Source != "sysruncfs" || !known {
 				return fmt.Errorf("refusing to detach unrecognized mount at %s", path)
 			}
-			if err := unix.Unmount(path, unix.MNT_DETACH); err != nil {
-				return fmt.Errorf("detach crashed FUSE host mount %s: %w", path, err)
-			}
-		}
-		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-			return fmt.Errorf("remove crashed FUSE mountpoint %s: %w", path, err)
 		}
 	}
 	entries, err := os.ReadDir(root)
@@ -326,8 +320,35 @@ func detachCrashedHostMounts(root string, saved *state.RestartState) error {
 		if len(byPath[path]) > 0 {
 			return fmt.Errorf("uncheckpointed FUSE mount at %s", path)
 		}
-		if !entry.IsDir() || os.Remove(path) != nil {
+		if !entry.IsDir() {
 			return fmt.Errorf("uncheckpointed nonempty FUSE path at %s", path)
+		}
+		contents, err := os.ReadDir(path)
+		if err != nil || len(contents) != 0 {
+			return fmt.Errorf("uncheckpointed nonempty FUSE path at %s: %v", path, err)
+		}
+	}
+	// Keep all known mounts intact until every checkpoint and unknown path has
+	// passed validation. A stale uncheckpointed mount must not cause a partial
+	// detach before startup refuses recovery.
+	for _, entry := range entries {
+		path := filepath.Join(root, entry.Name())
+		if knownPaths[path] {
+			continue
+		}
+		if err := os.Remove(path); err != nil {
+			return fmt.Errorf("remove uncheckpointed empty FUSE path %s: %w", path, err)
+		}
+	}
+	for _, container := range saved.Containers {
+		path := filepath.Join(root, container.ID)
+		for range byPath[path] {
+			if err := unix.Unmount(path, unix.MNT_DETACH); err != nil {
+				return fmt.Errorf("detach crashed FUSE host mount %s: %w", path, err)
+			}
+		}
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("remove crashed FUSE mountpoint %s: %w", path, err)
 		}
 	}
 	return nil

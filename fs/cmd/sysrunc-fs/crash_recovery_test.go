@@ -35,6 +35,31 @@ func TestDetachCrashedHostMountsRejectsUncheckpointedData(t *testing.T) {
 	}
 }
 
+func TestDetachCrashedHostMountsValidatesBeforeRemovingKnownPaths(t *testing.T) {
+	root := t.TempDir()
+	known := filepath.Join(root, "known")
+	if err := os.Mkdir(known, 0700); err != nil {
+		t.Fatal(err)
+	}
+	unknown := filepath.Join(root, "unknown")
+	if err := os.Mkdir(unknown, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(unknown, "data"), []byte("preserve"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	checkpoint := &state.RestartState{Containers: []state.RestartContainer{{ID: "known"}}}
+	if err := detachCrashedHostMounts(root, checkpoint); err == nil {
+		t.Fatal("accepted uncheckpointed data")
+	}
+	if _, err := os.Stat(known); err != nil {
+		t.Fatalf("removed a known path before rejecting unknown data: %v", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(unknown, "data")); err != nil || string(data) != "preserve" {
+		t.Fatalf("unknown data changed: %q, %v", data, err)
+	}
+}
+
 func TestCheckpointProcessIdentity(t *testing.T) {
 	pid := uint32(os.Getpid())
 	start, err := state.ProcessStartTime(pid)
