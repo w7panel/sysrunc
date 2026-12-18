@@ -5289,3 +5289,15 @@ revision 115 升级及随后受控重启的恢复计数均为 80 个候选、190
 Pod 父 cgroup 的 0 ms 经过正向校验：一只 runc 直连 Pod 执行 1000 次 `/proc/meminfo` 读取后，同一计数从 266069 增至 1959346 µs，增加约 1.69 CPU 秒。空闲状态下未观察到 adapter 空载带来可测的 Pod CPU 增量；各模式 shim CPU 都为每段约 20–50 ms。Pod 内存差异为数 KiB 到 164 KiB；shim PSS 在同一只 Pod 的四段之间也可波动数百 KiB，不能据中位数推断稳定的 adapter 内存增量。共享 FS daemon 的四段 CPU 为 1056–1529 ms，内存约 274–284 MiB；它同时服务原有 35 个 FS Pod，不能把总数或变化分摊给新增三只 FS Pod。本轮没有隔离 FS daemon 的常驻负载，因此精确的单 Pod 总开销仍未证实。
 
 测试后删除九只具名 Pod，broker FD Store 从 86 回到 80；删除四个 RuntimeClass、宿主 drop-in、youki 与 adapter 临时二进制，Helm revision 117 恢复 `admission.additionalRuntimeClasses=[]`，重启 K3s 并确认四个临时 handler 从加载配置消失。最终 `server1` Ready、FS/broker 活跃，原有 35 个 FS Pod 的名称、UID、Ready、重启数与测试前逐项一致。本轮首次运行的采样脚本在开始时核对 Pod 身份、零重启，且四段均能读取同一 Pod cgroup 与 shim PID；结束后脚本增加了再次核对 Pod UID、容器 ID、Ready 和重启数的检查，首次 CSV 尚不包含这项后置断言。
+
+### 218 独立 FS daemon 的单容器空闲采样（2026-12-18）
+
+为排除上述 35 个原有 FS Pod 的背景负载，在 218 宿主的私有 mount/PID namespace 中使用已安装的 FS 与 OCI adapter，分别启动独立 FS daemon 和一只真实 FUSE OCI 容器。runc 1.3.7、crun 1.30.1、官方 youki 0.8.0 musl 各用全新 daemon 单独运行；youki 二进制 SHA-256 与上节一致。FS、wrapper、prep、hook 的宿主 SHA-256 分别为 `321d3972eb99e8862fc0f78634ba81b196a846e41afd8b13b6df865a7951f7c8`、`10b570a22676e955a59621b0ccdc597a28e8d6a34f7f4f13c88b65354f767a46`、`41c7b197f69907e7f99e440db3937be97dba36542f11e4cb1e8249af3747bc62`、`73230e330d846d72a4ddd5ef7ee76d1fc17716a0fd14805d07c86aa2f859dcd2`。测试先测 15 秒空 daemon，再让容器启动、确认 14 个真实 FUSE 挂载及读取和 OCI exec，测 15 秒容器空闲。CPU 取 FS 主进程 `/proc/<pid>/stat` 的累计 user+system ticks，PSS 取 `smaps_rollup`。
+
+| 上游运行时 | 空 daemon CPU / 15 秒 | 单容器 CPU / 15 秒 | 空 daemon PSS | 单容器 PSS |
+| --- | ---: | ---: | ---: | ---: |
+| runc | 10 ms | 20 ms | 6330 KiB | 11344 KiB |
+| crun | 10 ms | 10 ms | 6522 KiB | 10777 KiB |
+| youki | 20 ms | 20 ms | 6477 KiB | 11155 KiB |
+
+三个独立用例均通过，单只空闲 OCI 容器没有造成 FS daemon 持续高 CPU。每种只有一个 15 秒窗口，CPU 计数的粒度为 10 ms；PSS 差值还包括 FS 首次处理注册、挂载和读取后保留的 Go 堆，不能直接解释成单 Pod 长期内存配额。此项不包含 Kubernetes shim、snapshotter 或并发容器，因此不能取代上节的 Kubernetes 总开销缺口。首次合跑时测试名称过滤过宽，额外执行了宿主缺少 `containerd` 命令的无关子测试，导致整次命令失败；改用精确子测试过滤后 runc/crun 合跑通过，crun 和 youki 又分别用全新 daemon 单独通过。测试只创建私有 namespace 和具名 `/tmp` 文件，未重启共享 FS；结束后 `server1` 仍 Ready。

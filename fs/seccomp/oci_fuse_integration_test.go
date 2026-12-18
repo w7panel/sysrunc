@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -316,6 +317,15 @@ func TestOCIRealFuseIntegration(t *testing.T) {
 			runtimeEnv = "SYSRUNC_OCI_RUNTIME="
 		}
 		t.Run(filepath.Base(runtimePath), func(t *testing.T) {
+			if os.Getenv("SYSRUNC_OCI_IDLE_LOAD") == "1" {
+				t.Run("idle-load", func(t *testing.T) {
+					baseline := measureIsolatedFSIdle(t, fs.Process.Pid, 15*time.Second)
+					testOCIRealFuseRuntimeWithIdle(t, binDir, probe, runtimeEnv, "standard", "run-detached", func(t *testing.T) {
+						loaded := measureIsolatedFSIdle(t, fs.Process.Pid, 15*time.Second)
+						t.Logf("isolated FS idle: runtime=%s baseline_cpu_ms=%.1f loaded_cpu_ms=%.1f baseline_pss_kib=%d loaded_pss_kib=%d", runtimePath, baseline.cpuMS, loaded.cpuMS, baseline.pssKiB, loaded.pssKiB)
+					})
+				})
+			}
 			for _, security := range []string{"standard", "nested-system"} {
 				t.Run(security, func(t *testing.T) {
 					for _, mode := range []string{"create", "run-detached", "run-foreground", "run-foreground-exit", "run-foreground-cleanup", "run-foreground-signal", "run-foreground-fd", "run-foreground-tty", "run-foreground-sysctl", "run-foreground-nonblock", "run-foreground-journald"} {
@@ -358,6 +368,65 @@ func TestOCIRealFuseIntegration(t *testing.T) {
 			t.Logf("%s", out)
 		}
 	})
+}
+
+type isolatedFSIdleSample struct {
+	cpuMS  float64
+	pssKiB uint64
+}
+
+func measureIsolatedFSIdle(t *testing.T, pid int, duration time.Duration) isolatedFSIdleSample {
+	t.Helper()
+	tickOutput, err := exec.Command("getconf", "CLK_TCK").Output()
+	if err != nil {
+		t.Fatalf("read CLK_TCK: %v", err)
+	}
+	ticksPerSecond, err := strconv.ParseUint(strings.TrimSpace(string(tickOutput)), 10, 64)
+	if err != nil || ticksPerSecond == 0 {
+		t.Fatalf("invalid CLK_TCK %q: %v", tickOutput, err)
+	}
+	readCPU := func() uint64 {
+		data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+		if err != nil {
+			t.Fatal(err)
+		}
+		end := bytes.LastIndexByte(data, ')')
+		if end < 0 {
+			t.Fatalf("invalid FS process stat: %q", data)
+		}
+		fields := strings.Fields(string(data[end+1:]))
+		if len(fields) <= 12 {
+			t.Fatalf("short FS process stat: %q", data)
+		}
+		user, err := strconv.ParseUint(fields[11], 10, 64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		system, err := strconv.ParseUint(fields[12], 10, 64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return user + system
+	}
+	before := readCPU()
+	time.Sleep(duration)
+	after := readCPU()
+	rollup, err := os.ReadFile(fmt.Sprintf("/proc/%d/smaps_rollup", pid))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(string(rollup), "\n") {
+		if strings.HasPrefix(line, "Pss:") {
+			parts := strings.Fields(line)
+			value, err := strconv.ParseUint(parts[1], 10, 64)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return isolatedFSIdleSample{cpuMS: float64(after-before) * 1000 / float64(ticksPerSecond), pssKiB: value}
+		}
+	}
+	t.Fatal("FS process smaps_rollup has no Pss")
+	return isolatedFSIdleSample{}
 }
 
 func testOCIRealFuseContainerd(t *testing.T, binDir string) {
@@ -647,6 +716,10 @@ func testOCIRealSpecialRuntime(t *testing.T, binDir, probe, runtimeEnv string, f
 }
 
 func testOCIRealFuseRuntime(t *testing.T, binDir, probe, runtimeEnv, security, mode string) {
+	testOCIRealFuseRuntimeWithIdle(t, binDir, probe, runtimeEnv, security, mode, nil)
+}
+
+func testOCIRealFuseRuntimeWithIdle(t *testing.T, binDir, probe, runtimeEnv, security, mode string, idle func(*testing.T)) {
 	bundle := t.TempDir()
 	generate := exec.Command("runc", "spec", "-b", bundle)
 	if out, err := generate.CombinedOutput(); err != nil {
@@ -898,6 +971,9 @@ func testOCIRealFuseRuntime(t *testing.T, binDir, probe, runtimeEnv, security, m
 	})
 	if out, err := command("exec", id, "/probe", "exec").CombinedOutput(); err != nil || !bytes.Contains(out, []byte("real-fuse-exec-ok")) {
 		t.Fatalf("exec probe: %v: %s", err, out)
+	}
+	if idle != nil {
+		idle(t)
 	}
 }
 

@@ -107,6 +107,8 @@ rootfs 持久化用例须覆盖两种删除时机：第一个容器写出持久�
 
 三运行时空闲常驻负载使用[218 同条件流程](references/idle-runtime-matched.md)、[handler drop-in](fixtures/idle-runtime-handlers-218.toml)、[Pod 清单生成器](scripts/generate-idle-runtime-manifest.py)与[采样脚本](scripts/compare-idle-runtime-load.py)。必须核对 Pod 父 cgroup 的计数正向增长、当前 sandbox handler、目标文件有效 FUSE 挂载和 shim PSS；共享 FS daemon 的背景负载不能归因于新增单只 Pod。youki adapter 副本必须与 prep/hook 同目录，缺少它们会使 sandbox 创建失败。218 四个 15 秒窗口的原始 CSV 与限制见验收文档。
 
+隔离 FS daemon 的单容器空闲采样可在 `TestOCIRealFuseIntegration` 中设置 `SYSRUNC_OCI_IDLE_LOAD=1` 并只筛选 `idle-load` 子测试。每种运行时用全新的私有 mount/PID namespace 和 FS 进程，先测 15 秒空 daemon，再验证真实 FUSE 挂载、读取及 OCI exec，测 15 秒单容器空闲；记录 FS 进程 CPU ticks 和 PSS。使用 `-test.run '^TestOCIRealFuseIntegration$/^crun-1\.30\.1$/^idle-load$'` 这类逐层精确过滤，避免误执行缺少 containerd 前置条件的 shim 子测试。218 对 runc、crun、youki 的首次独立结果见验收文档；单窗口 CPU 粒度为 10 ms，PSS 含首次注册留下的 Go 堆，这项直接 OCI 结果不能冒充 Kubernetes 每 Pod 总开销。
+
 比较 youki 与 runc/crun 的持续负载时，先在每只 Pod 核对 PID 1 和 `kubectl exec` 进程的 `/proc/*/status` 中 `Seccomp` 值。218 官方 youki 0.8.0 的 FS Pod 虽然有真实挂载且 PID 1 为 `Seccomp: 2`，exec shell 却为 `Seccomp: 0`；runc FS exec 为 `Seccomp: 2`。因此不能把各自通过 `kubectl exec` 启动的读取循环当作相同安全路径。`compare-steady-load.py` 现在将两个 seccomp 值写进每个工作阶段的 CSV。需要同安全路径复核时，用同镜像的具名 FS Pod，让 PID 1 shell 预先设置 `USR1` trap，在 trap 内运行固定次数的读取；从外部发信号并读取宿主应用及 FS 服务 cgroup 前后计数。先确认两只 Pod 的 PID 1 都是 `Seccomp: 2`、文件有真实 FUSE 挂载，再交替执行。218 runc/youki PID 1 各两段的结果和清理情况见验收文档；共享 daemon 和触发/轮询开销仍限制精确归因。
 
 核对 FS 挂载时不能只搜索 `/proc/self/mountinfo` 中是否出现 `sysruncfs`：旧挂载可能已被覆盖。`compare-steady-load.py` 同时读取目标文件的 `stat -c %d` 设备号，并要求它匹配目标路径的 `sysruncfs` 挂载记录。218 revision 90 的三 Pod 短测通过此检查；其他手工验收也应核对有效挂载。
