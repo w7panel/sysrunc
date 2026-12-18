@@ -815,16 +815,19 @@ func ReadCPUInfoForPID(pid uint32) ([]byte, error) {
 }
 
 func cpuInfoFromHost(data []byte, cpuset string, limit int) []byte {
-	blocks := bytes.Split(bytes.TrimSpace(data), []byte("\n\n"))
-	if len(blocks) == 0 {
-		return data
-	}
-
+	data = bytes.TrimSpace(data)
 	out := bytes.Buffer{}
+	out.Grow(len(data))
 	renumbered := 0
-	for _, block := range blocks {
-		lines := bytes.Split(block, []byte("\n"))
-		hostCPU, ok := cpuInfoBlockProcessor(lines)
+	for len(data) > 0 {
+		block := data
+		if end := bytes.Index(data, []byte("\n\n")); end >= 0 {
+			block = data[:end]
+			data = data[end+2:]
+		} else {
+			data = nil
+		}
+		hostCPU, ok := cpuInfoBlockProcessorBytes(block)
 		if !ok || !cpuInCPUSet(hostCPU, cpuset) {
 			continue
 		}
@@ -834,12 +837,27 @@ func cpuInfoFromHost(data []byte, cpuset string, limit int) []byte {
 		if out.Len() > 0 {
 			out.WriteString("\n\n")
 		}
-		for j, line := range lines {
+		for len(block) > 0 {
+			line := block
+			hasNewline := false
+			if end := bytes.IndexByte(block, '\n'); end >= 0 {
+				line = block[:end]
+				block = block[end+1:]
+				hasNewline = true
+			} else {
+				block = nil
+			}
 			if bytes.HasPrefix(line, []byte("processor")) {
-				lines[j] = []byte(fmt.Sprintf("processor\t: %d", renumbered))
+				out.WriteString("processor\t: ")
+				var digits [20]byte
+				out.Write(strconv.AppendInt(digits[:0], int64(renumbered), 10))
+			} else {
+				out.Write(line)
+			}
+			if hasNewline {
+				out.WriteByte('\n')
 			}
 		}
-		out.Write(bytes.Join(lines, []byte("\n")))
 		renumbered++
 	}
 	if out.Len() == 0 {
@@ -849,31 +867,39 @@ func cpuInfoFromHost(data []byte, cpuset string, limit int) []byte {
 	return out.Bytes()
 }
 
-func cpuInfoBlockProcessor(lines [][]byte) (int, bool) {
-	for _, line := range lines {
+func cpuInfoBlockProcessorBytes(block []byte) (int, bool) {
+	for len(block) > 0 {
+		line := block
+		if end := bytes.IndexByte(block, '\n'); end >= 0 {
+			line = block[:end]
+			block = block[end+1:]
+		} else {
+			block = nil
+		}
 		if !bytes.HasPrefix(line, []byte("processor")) {
 			continue
 		}
-		parts := bytes.SplitN(line, []byte(":"), 2)
-		if len(parts) != 2 {
+		colon := bytes.IndexByte(line, ':')
+		if colon < 0 {
 			return 0, false
 		}
-		cpu, err := strconv.Atoi(strings.TrimSpace(string(parts[1])))
+		cpu, err := strconv.Atoi(strings.TrimSpace(string(line[colon+1:])))
 		return cpu, err == nil
 	}
 	return 0, false
 }
 
 func cpuInCPUSet(cpu int, cpuset string) bool {
-	for _, part := range strings.Split(cpuset, ",") {
+	for len(cpuset) > 0 {
+		part, rest, _ := strings.Cut(cpuset, ",")
+		cpuset = rest
 		part = strings.TrimSpace(part)
 		if part == "" {
 			continue
 		}
-		if strings.Contains(part, "-") {
-			bounds := strings.SplitN(part, "-", 2)
-			start, err1 := strconv.Atoi(bounds[0])
-			end, err2 := strconv.Atoi(bounds[1])
+		if startText, endText, found := strings.Cut(part, "-"); found {
+			start, err1 := strconv.Atoi(startText)
+			end, err2 := strconv.Atoi(endText)
 			if err1 == nil && err2 == nil {
 				if start > end {
 					start, end = end, start
