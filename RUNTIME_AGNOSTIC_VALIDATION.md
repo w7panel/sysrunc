@@ -5265,3 +5265,27 @@ revision 114 的 30 秒 FS 主进程空闲采样有 397 个样本、丢样 0：c
 revision 115 升级及随后受控重启的恢复计数均为 80 个候选、190 次尝试、失败 0；受控重启扫描为 2820 ms。35 个原有 FS Pod 的名称、UID、Ready、重启数与升级前逐项相同，broker FD Store 为 80，FS/broker 服务活跃。原有 `hostUsers:false` Ubuntu systemd Pod 为 `running`，Ubuntu 与 crun Pod 的 `/proc/uptime` 均从真实 FUSE 挂载读取。
 
 为覆盖脏 checkpoint 的真实崩溃读取，使用 revision 115 对应 FS 二进制和当前 OCI adapter，在 218 宿主私有 mount/PID namespace 内运行 `TestOCIRealFuseBrokerCrash`。测试把 `/run/sysrunc` 与 `/dev/shm` 挂载为私有 tmpfs，仅 SIGKILL 自己启动的 FS，保留独立 broker；测试前确认 FS 二进制 SHA-256 与宿主已安装版本一致。上游 `/usr/bin/sysrunc` 和 `/usr/local/bin/crun-1.30.1` 分别在 3.62/3.32 秒内通过：OCI PID 保持不变，虚拟文件读取恢复，候选/尝试/成功/失败均为 1/1/1/0。共享宿主 FS 未重启，测试二进制和探针已从宿主、offline-agent Pod 与本地清理；最终 35 个原有 FS Pod 均 Ready、FS/broker 活跃、broker FD Store 为 80。此项验证脏 checkpoint 的隔离真实 FUSE 崩溃路径；不代替共享宿主服务的非正常退出试验。
+
+### 218 runc/crun/youki 同 snapshotter 空闲常驻负载对照（2026-12-18）
+
+在 Helm revision 115 的 FS 上，临时为上游 runc 1.3.7、crun 1.30.1、官方 youki 0.8.0 musl 建立直连 handler，并为 youki 建立 adapter handler；所有直连、adapter 空载和 adapter+FS handler 均使用 `sysrunc` snapshotter。youki 二进制 SHA-256 为 `e101875d5181e7ea439ec2d416e7b5d5c909c146bef4788f2e0dc7203ed562f9`，adapter 副本与宿主已安装 wrapper SHA-256 均为 `10b570a22676e955a59621b0ccdc597a28e8d6a34f7f4f13c88b65354f767a46`。`k3s crictl info` 已核对四个临时 handler 的 `BinaryName` 与 snapshotter；Helm revision 116 仅临时允许 `sysrunc-youki-idle-218` 使用 FS 注解。九只 Pod 均在 `server1` 使用 BusyBox 1.36、相同请求/限额和 `/bin/sleep 36000`，统一不设置 `hostUsers`，因此不涵盖 youki 不支持的 ID 映射挂载情形。
+
+首次只复制 youki adapter wrapper 时，两只 adapter Pod 的 sandbox 创建失败，kubelet 报 wrapper exit 1；补齐同目录 `sysrunc-oci-prep` 和 `sysrunc-oci-hook` 后重试成功。九只 Pod 随后均 Ready、零重启；当前 `crictl pods` 的 sandbox handler 与预期相符。三只 FS Pod 的 `/proc/cpuinfo` 设备号与有效 `fuse sysruncfs` 挂载匹配且可读，其余六只没有该挂载。runc/crun 的直连与 adapter 空载 PID 1、exec 均为 `Seccomp: 0`，FS 均为 `2/2`；youki FS 为 PID 1 `2`、exec `0`，故不能把高频 exec 负载视为相同安全路径。本次测的是空闲，不包含启动失败阶段或 exec 读取阶段。
+
+四个连续窗口各约 15.4 秒，同时读取九只 Pod 的**父 cgroup** `cpu.stat`、`memory.current`，并读取对应 containerd shim 的 CPU ticks、PSS。下表为四段中位数；原始逐窗口 CSV 见 [`k8s-idle-three-runtime-matched-218-20261218.csv`](skills/sysrunc-runtime-validation/data/k8s-idle-three-runtime-matched-218-20261218.csv)。
+
+| 上游运行时 | 模式 | Pod CPU / 15 秒 | Pod 内存 | shim CPU / 15 秒 | shim PSS |
+| --- | --- | ---: | ---: | ---: | ---: |
+| runc | 直连 | 0 ms | 4704 KiB | 35 ms | 5411 KiB |
+| runc | adapter 空载 | 0 ms | 4704 KiB | 30 ms | 5724 KiB |
+| runc | adapter+FS | 0 ms | 4708 KiB | 35 ms | 5571 KiB |
+| crun | 直连 | 0 ms | 3636 KiB | 35 ms | 5670 KiB |
+| crun | adapter 空载 | 0 ms | 3640 KiB | 30 ms | 5563 KiB |
+| crun | adapter+FS | 0 ms | 3644 KiB | 35 ms | 5492 KiB |
+| youki | 直连 | 0 ms | 4792 KiB | 35 ms | 5433 KiB |
+| youki | adapter 空载 | 0 ms | 4832 KiB | 35 ms | 5535 KiB |
+| youki | adapter+FS | 0 ms | 4956 KiB | 35 ms | 5602 KiB |
+
+Pod 父 cgroup 的 0 ms 经过正向校验：一只 runc 直连 Pod 执行 1000 次 `/proc/meminfo` 读取后，同一计数从 266069 增至 1959346 µs，增加约 1.69 CPU 秒。空闲状态下未观察到 adapter 空载带来可测的 Pod CPU 增量；各模式 shim CPU 都为每段约 20–50 ms。Pod 内存差异为数 KiB 到 164 KiB；shim PSS 在同一只 Pod 的四段之间也可波动数百 KiB，不能据中位数推断稳定的 adapter 内存增量。共享 FS daemon 的四段 CPU 为 1056–1529 ms，内存约 274–284 MiB；它同时服务原有 35 个 FS Pod，不能把总数或变化分摊给新增三只 FS Pod。本轮没有隔离 FS daemon 的常驻负载，因此精确的单 Pod 总开销仍未证实。
+
+测试后删除九只具名 Pod，broker FD Store 从 86 回到 80；删除四个 RuntimeClass、宿主 drop-in、youki 与 adapter 临时二进制，Helm revision 117 恢复 `admission.additionalRuntimeClasses=[]`，重启 K3s 并确认四个临时 handler 从加载配置消失。最终 `server1` Ready、FS/broker 活跃，原有 35 个 FS Pod 的名称、UID、Ready、重启数与测试前逐项一致。本轮首次运行的采样脚本在开始时核对 Pod 身份、零重启，且四段均能读取同一 Pod cgroup 与 shim PID；结束后脚本增加了再次核对 Pod UID、容器 ID、Ready 和重启数的检查，首次 CSV 尚不包含这项后置断言。

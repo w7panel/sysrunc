@@ -1,0 +1,34 @@
+# 218 临时同 snapshotter 空闲负载对照。复制到 K3s containerd config-v3.toml.d 后重启 K3s。
+# 测试结束删除此 drop-in，并再次重启 K3s 确认 handler 消失。
+[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.runc-direct-idle-218]
+  runtime_type = "io.containerd.runc.v2"
+  snapshotter = "sysrunc"
+
+[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.runc-direct-idle-218.options]
+  BinaryName = "/usr/bin/sysrunc"
+  SystemdCgroup = true
+
+[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.crun-direct-idle-218]
+  runtime_type = "io.containerd.runc.v2"
+  snapshotter = "sysrunc"
+
+[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.crun-direct-idle-218.options]
+  BinaryName = "/usr/local/bin/crun-1.30.1"
+  SystemdCgroup = true
+
+[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.youki-direct-idle-218]
+  runtime_type = "io.containerd.runc.v2"
+  snapshotter = "sysrunc"
+
+[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.youki-direct-idle-218.options]
+  BinaryName = "/tmp/sysrunc-idle-runtime-218/youki-0.8.0"
+  SystemdCgroup = true
+
+[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.sysrunc-youki-idle-218]
+  runtime_type = "io.containerd.runc.v2"
+  snapshotter = "sysrunc"
+  pod_annotations = ["sysrunc.io/rootfs-rw-layer", "sysrunc.io/rootfs-specialmounts", "sysrunc.io/fs", "sysrunc.io/ticker"]
+
+[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.sysrunc-youki-idle-218.options]
+  BinaryName = "/tmp/sysrunc-idle-runtime-218/sysrunc-oci-runtime-youki"
+  SystemdCgroup = true
