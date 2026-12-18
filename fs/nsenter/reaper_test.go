@@ -1,10 +1,14 @@
 package nsenter
 
 import (
+	"os"
 	"os/exec"
+	"strconv"
 	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 func BenchmarkReapAdoptedContainerChildrenIdle(b *testing.B) {
@@ -29,6 +33,62 @@ func TestHasExitedChildDoesNotClaimIt(t *testing.T) {
 	if err := cmd.Wait(); err != nil {
 		t.Fatalf("waitid claimed the child: %v", err)
 	}
+}
+
+// This opt-in test needs a host with permission to create a nested PID
+// namespace. It verifies that the waitid fast path still scans and reaps a
+// child whose PID namespace differs from the reaper's.
+func TestReaperClaimsExitedChildInNestedPIDNamespace(t *testing.T) {
+	if os.Getenv("SYSRUNC_REAPER_PIDNS_INTEGRATION") != "1" {
+		t.Skip("set SYSRUNC_REAPER_PIDNS_INTEGRATION=1 on a privileged test host")
+	}
+	cmd := exec.Command("/bin/true")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Cloneflags: syscall.CLONE_NEWPID}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	pid := cmd.Process.Pid
+	claimed := false
+	defer func() {
+		if !claimed {
+			_ = cmd.Process.Kill()
+			_, _ = syscall.Wait4(pid, nil, 0, nil)
+		}
+		_ = cmd.Process.Release()
+	}()
+	selfNS, err := os.Readlink("/proc/self/ns/pid")
+	if err != nil {
+		t.Fatal(err)
+	}
+	childNS, err := os.Readlink("/proc/" + strconv.Itoa(pid) + "/ns/pid")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if childNS == selfNS {
+		t.Fatal("child did not enter a new PID namespace")
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		var info unix.Siginfo
+		if err := unix.Waitid(unix.P_PID, pid, &info, unix.WEXITED|unix.WNOHANG|unix.WNOWAIT, nil); err != nil {
+			t.Fatal(err)
+		} else if info.Signo != 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("nested PID namespace child did not exit")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if !hasExitedChild() {
+		t.Fatal("waitid fast path missed an exited child in another PID namespace")
+	}
+	reapAdoptedContainerChildren()
+	var status syscall.WaitStatus
+	if reaped, err := syscall.Wait4(pid, &status, syscall.WNOHANG, nil); err != syscall.ECHILD {
+		t.Fatalf("reaper did not claim nested PID namespace child: pid=%d err=%v", reaped, err)
+	}
+	claimed = true
 }
 
 // TestReaperDoesNotBlockNewNsenter verifies that signaling the zombie reaper

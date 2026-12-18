@@ -5360,3 +5360,9 @@ Pod 父 cgroup 的 0 ms 经过正向校验：一只 runc 直连 Pod 执行 1000 
 | youki | 221.99 ms | 164.18 ms | 12,508 KiB |
 
 这些数值来自共享 218 节点的本次阶段，不能直接与旧 revision 的分批中位数解释为 reaper 改动的启动收益。脚本退出后工作目录和具名 OCI 进程均不存在；测试 rootfs 已卸载，宿主具名临时目录已删除。原有 35 个 FS Pod 的名称、UID、Ready 和重启数与测试前逐项一致，broker FD Store 为 80，FS/broker 服务 active、`server1` Ready，测试窗口的 FS error 级日志为空。
+
+### reaper 跨 PID namespace 回收定向验证（2026-12-18）
+
+为补足 reaper `waitid` 快速路径的边界，在 `fs/nsenter` 增加需显式启用的特权测试 `TestReaperClaimsExitedChildInNestedPIDNamespace`。测试进程以 `CLONE_NEWPID` 启动一个短命子进程，确认其 PID namespace 与自身不同；用 `waitid(P_PID, WNOWAIT)` 确认目标已退出，再要求 `hasExitedChild()` 检测到可等待子进程，调用原 reaper 扫描后以 `wait4` 的 `ECHILD` 确认目标已被领取。失败路径会终止并等待自己创建的子进程，避免留下僵尸。普通本地测试跳过这个需要命名空间权限的用例；`cd fs && go test -race ./nsenter -count=1` 通过。
+
+将当前测试二进制放入 218 宿主具名 `/tmp` 路径，经 offline-agent 进入宿主 mount/PID/root 视图，设置 `SYSRUNC_REAPER_PIDNS_INTEGRATION=1` 后运行 20 次，全部通过。此项直接验证不同 PID namespace 的可等待子进程不会被 `waitid` 空闲快路径跳过；它使用独立测试进程，不代替共享 FS 的长期运行稳定性或真实 OCI 启动回归，后者已在上节分别验证。
