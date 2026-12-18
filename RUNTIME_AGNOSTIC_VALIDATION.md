@@ -5214,3 +5214,24 @@ installer 升级时会删除 `runtimeClassName: sysrunc` 的一次性测试 Pod�
 | 98，恢复修复版 `it-218-uts-hostname-mountfix-20261218` | 0.613 / 0.703 ms | 0.075 ms |
 
 每次 Helm 升级均等待 installer 完成 `Done.`、原 Pod 的虚拟 hostname 读取及真实 FUSE 挂载恢复后测量。revision 98 的 installer `imageID` 为已验证 digest `sha256:d7e84be6cbe4c436e90ff28420dc6e6fa36ebc4e0f4aaa172d9e22ecf8f10c8f`，宿主 FS SHA-256 恢复为 `baf6faeacdb4a71b7188f42545f773909a9ee68d463e0d991e1d219d9e4302cb`。测试 Pod 已删除；原有 35 个 FS Pod 的 UID、Ready、重启数与测试前逐项一致，broker FD Store 为 80，节点 Ready，FS/broker 服务活跃。A/B/A 在同一 Pod 内复现了约 27–31 倍的延迟差；该现场测量仍受节点负载和 daemon 重启影响，不能单独量化 CPU 收益。
+
+### 218 FS 恢复扫描重复读取宿主 mountinfo（2026-12-18）
+
+多次 Helm 升级后，FS 恢复扫描约有 80 个候选、190 次挂载修复尝试，完成时间常为 11–13 秒。对旧版做一次受控重启后，按新 FS 主进程和 worker PID 采集 `perf`：4282 个样本、无丢样，约 46.31% 的采样栈包含 `recovery.liveDevice`，紧接着是完整宿主 mountinfo 的读取和解析。`RepairMounts` 原先对同一次调用中的每个待替换挂载都重复执行该检查。第一次按 systemd service cgroup 采样仅得到 100 个旧进程样本，因为重启会重建 cgroup；它不用于热点判断。
+
+修复将同一次 `RepairMounts` 的宿主 mountinfo 只读取一次，构造 `Device` 集合后逐项检查。目标挂载 FD、源 root FD 仍按原流程固定，设备复用防护及挂载修复顺序保留。`go test ./fs/recovery -count=1` 通过，包含宿主树设备与路径边界的测试。
+
+在同一 218 节点依次比较旧版、候选版，再回旧版和候选版；恢复日志均报告 80 个候选、约 190 次尝试、失败 0：
+
+| 版本与条件 | 扫描耗时 | 尝试 / 成功 / 不支持 |
+| --- | ---: | ---: |
+| 旧版 revision 108，受控重启 | 11105 ms | 190 / 137 / 53 |
+| 旧版 revision 108，采样干扰下重启 | 18162 ms | 191 / 136 / 54 |
+| 候选版 revision 109，Helm 升级 | 5563 ms | 194 / 141 / 49 |
+| 候选版 revision 109，受控重启 | 5253 ms | 191 / 140 / 49 |
+| 旧版 revision 110，Helm 升级 | 12476 ms | 193 / 131 / 58 |
+| 候选版 revision 111，Helm 升级 | 5260 ms | 190 / 142 / 47 |
+
+排除 perf 干扰的旧版窗口为 11.1/12.5 秒，候选版三次为 5.3–5.6 秒。它们是共享节点上的现场时间，不构成固定比例的 CPU 降幅；调用栈提供了具体热点证据。候选镜像 `ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:it-218-recovery-device-snapshot-20261218` 已推送，远端 digest 为 `sha256:7f85fb059a651b240d4fcdf8fe82ef61a16c9ed43f3cd66bfdc75319d9a97e11`。最终 revision 111 的 installer `imageID` 一致、日志以 `Done.` 结束，宿主与本地 FS SHA-256 均为 `324156c8ef3fafa5dbc2ee320b54ac13b63fc970ccbf354e00bab599898f74ff`。
+
+最终 35 个原有 FS Pod 的 UID、Ready、容器重启数逐项与首次重启前基线一致；broker FD Store 回到 80。无 PVC、`hostUsers:false` 的 Ubuntu systemd Pod 保留原 UID、零重启，`systemctl is-system-running` 为 `running` 且虚拟 `/proc/uptime` 可读；现有 crun Pod 的 `/proc/uptime` 仍挂载为 `sysruncfs` 并可读。宿主临时 perf 文件和本地基线文件已删除。

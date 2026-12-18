@@ -360,6 +360,7 @@ func RepairMounts(ctx context.Context, pid int, base, containerID string, allowe
 		}
 	}
 	var ready []mountReplacement
+	var liveHostDevices map[Device]bool
 	for i := range plan {
 		item := &plan[i]
 		target, err := openRootPath(rootfd, item.Target)
@@ -378,12 +379,15 @@ func RepairMounts(ctx context.Context, pid int, base, containerID string, allowe
 		}
 		// The target FD pins the superblock before we check device reuse.
 		// A historical device number may now belong to another live session.
-		live, err := liveDevice(base, item.device)
-		if err != nil {
-			unix.Close(target)
-			return nil, err
+		if liveHostDevices == nil {
+			mounts, readErr := mountinfo.GetMounts(nil)
+			if readErr != nil {
+				unix.Close(target)
+				return nil, readErr
+			}
+			liveHostDevices = devicesInHostTree(mounts, base)
 		}
-		if live {
+		if liveHostDevices[item.device] {
 			unix.Close(target)
 			continue
 		}
@@ -646,20 +650,15 @@ func RunMountHelper() error {
 	return nil
 }
 
-func liveDevice(base string, device Device) (bool, error) {
-	mounts, err := mountinfo.GetMounts(nil)
-	if err != nil {
-		return false, err
-	}
-	return deviceInHostTree(mounts, base, device), nil
-}
-func deviceInHostTree(mounts []*mountinfo.Info, base string, device Device) bool {
+func devicesInHostTree(mounts []*mountinfo.Info, base string) map[Device]bool {
+	live := make(map[Device]bool)
+	root := filepath.Clean(base)
 	for _, m := range mounts {
-		if m.FSType == "fuse" && m.Source == "sysruncfs" && uint32(m.Major) == device.Major && uint32(m.Minor) == device.Minor && (m.Mountpoint == base || strings.HasPrefix(m.Mountpoint, filepath.Clean(base)+"/")) {
-			return true
+		if m.FSType == "fuse" && m.Source == "sysruncfs" && (m.Mountpoint == root || strings.HasPrefix(m.Mountpoint, root+"/")) {
+			live[Device{uint32(m.Major), uint32(m.Minor)}] = true
 		}
 	}
-	return false
+	return live
 }
 
 // move_mount requires an attached destination. Assemble child mounts in this

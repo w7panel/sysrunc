@@ -618,13 +618,14 @@ func TestReusedDeviceBelongingToLiveHostSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !deviceInHostTree(mounts, "/var/lib/sysruncfs", Device{0, 22}) {
+	live := devicesInHostTree(mounts, "/var/lib/sysruncfs")
+	if !live[Device{0, 22}] {
 		t.Fatal("live reused device accepted")
 	}
-	if deviceInHostTree(mounts, "/var/lib/sysruncfs", Device{0, 23}) {
+	if live[Device{0, 23}] {
 		t.Fatal("unrelated tree rejected")
 	}
-	if deviceInHostTree(mounts, "/var/lib/sysbox", Device{0, 22}) {
+	if devicesInHostTree(mounts, "/var/lib/sysbox")[Device{0, 22}] {
 		t.Fatal("path prefix boundary ignored")
 	}
 }
