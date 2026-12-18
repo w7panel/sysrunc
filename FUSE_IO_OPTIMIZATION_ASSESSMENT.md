@@ -59,3 +59,22 @@
 | `/proc/uptime` | 5313 / 5316 | 4989 / 4419 | 0.852 / 0.936 ms；0.716 / 0.745 ms |
 
 每段前后的 4 秒空闲窗口 CPU 增量也有变化；`uptime` 未改代码却同向下降。因此结果支持 `meminfo` 路径改善，不能精确归因或宣称固定百分比的 CPU 收益。当前改动没有缓存动态数据，`MemTotal` 仍为 262144 kB。测试镜像 `ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:it-218-meminfo-read-once-20261218` 的远端 digest 为 `sha256:85bab0b7a44c6d00ab34ceea90f9038ac8e1846cfe1229cee524395abec1bbae`；revision 101 的 installer `imageID` 一致、日志以 `Done.` 结束，宿主 FS 与本地构建 SHA-256 均为 `09b443d2f7f4102888a7682ad7253acb2028a2200debf41856cbdd9ce444b8c3`。测试 Pod 及临时采样文件已删除；最终 35 个 FS 注解 Pod 均 Ready，FS/broker 活跃，broker FD Store 回到 80。首次升级和测试 Pod 删除后，保存的 35 个原有 Pod UID、Ready、重启数逐项一致；往返升级后只复核了数量和 Ready，未再次逐项比对身份。
+
+## 单核配额下的 uptime CPU 路径（2026-12-18）
+
+在 218 新建无 PVC、`hostUsers:false`、1 CPU/256 MiB 的 `default/sysrunc-uptime-cpu-probe-218`。确认 `/proc/uptime` 是真实 `sysruncfs` 挂载、PID 1 `Seccomp: 2`、`cpu.max=100000 100000`，容器读取到随时间增长的 uptime。对旧版 revision 101 执行 10000 次读取时，宿主 `perf` 对 FS 主进程及三个 worker 采集 3037 个样本、无丢样；包含 `ReadUptimeForPID` 的调用栈约占 25.09%，`effectiveCPUCount` 为 17.21%，`cpuQuotaLimit` 为 11.93%，`hostCPUCount` 为 6.71%。这也是共享 daemon 的调用栈占比，不能当作此 Pod 独占 CPU。
+
+有界 CPU 配额向上取整后为 1 时，有效 CPU 数不可能再被 cpuset 或宿主 CPU 数压低到小于 1。现在 `cpuQuotaLimit` 直接返回 1，`effectiveCPUCount` 跳过 cpuset 读取。其他配额和无配额的路径仍按原规则计算。`go test ./fs/handler/implementations -count=1` 通过；现有 2 CPU 的 Ubuntu systemd Pod 在新版仍读到 2 个虚拟 processor、`cpu.max=200000 100000`、可读的 uptime，`systemctl is-system-running` 为 `running`。
+
+同一具名测试 Pod（UID `159092ba-e892-440d-b3eb-bb387bfede32`，零重启）在旧版 revision 101、新版 102、旧版 103、新版 104 之间往返；每阶段顺序执行两段 3000 次 `/proc/uptime` 读取，并以 3000 次 `/proc/sys/kernel/ostype` 作为对照。稳定窗口如下；每组两个数对应前后两段：
+
+| 阶段 | uptime 均值 | uptime p50 | FS cgroup CPU 增量 |
+| --- | ---: | ---: | ---: |
+| 旧版 rev 101 | 1.018 / 1.067 ms | 0.917 / 0.944 ms | 8081 / 8560 ms |
+| 新版 rev 102 | 0.430 / 0.472 ms | 0.401 / 0.441 ms | 2071 / 2218 ms |
+| 旧版 rev 103 | 0.740 / 0.763 ms | 0.676 / 0.703 ms | 4336 / 5136 ms |
+| 新版 rev 104 | 0.496 / 0.508 ms | 0.464 / 0.486 ms | 2378 / 1970 ms |
+
+升级后的首个空闲窗口有 FS 恢复扫描带来的 15–17 秒 CPU 增量，表中 rev 103/104 使用等待恢复结束后重复采样的稳定窗口。`ostype` 对照均值为 0.075–0.105 ms，也存在小幅波动；共享 daemon 的 CPU 增量受其他 Pod 影响，不能声称固定收益百分比。往返对照与采样热点共同支持单核快捷路径降低了读取开销；动态 uptime 和 CPU 使用量没有缓存。
+
+镜像 `ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:it-218-uptime-singlecpu-20261218` 已推送，远端 digest 为 `sha256:9bf6361fc9f4e8fd02877b4406eee9e91c80855cf84a033aa9fca22bfb5b9d9f`。最终 Helm revision 104 的 installer `imageID` 相同、日志以 `Done.` 结束，宿主与本地 FS SHA-256 均为 `aa420d8ed1738fb6f26c118be63bb9b8c6fd0fd9ca097cd52588860bb7a7ae6f`。删除测试 Pod 后，原有 35 个 FS Pod 的 UID、Ready、重启数与升级前逐项一致，broker FD Store 回到 80；宿主 `perf` 文件和本地临时探针已清理。

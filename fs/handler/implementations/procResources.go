@@ -641,12 +641,16 @@ func readCPUSetFromCgroup(cg cgroupView) (string, bool) {
 
 func effectiveCPUCount(req *domain.HandlerRequest) int {
 	cg := pruneInitScopeCgroup(cgroupForReq(req))
+	quotaLimit := cpuQuotaLimit(cg)
+	if quotaLimit == 1 {
+		return 1
+	}
 	limit := 0
 	if online, ok := readRawCPUSet(req); ok {
 		limit = countCPURange(online)
 	}
 
-	if quotaLimit := cpuQuotaLimit(cg); quotaLimit > 0 && (limit == 0 || quotaLimit < limit) {
+	if quotaLimit > 0 && (limit == 0 || quotaLimit < limit) {
 		limit = quotaLimit
 	}
 
@@ -660,6 +664,9 @@ func cpuQuotaLimit(cg cgroupView) int {
 	if quota, ok := minCPUQuota(cg); ok {
 		n := int(math.Ceil(quota))
 		if n > 0 {
+			if n == 1 {
+				return 1
+			}
 			if hostCount := hostCPUCount(); n > hostCount {
 				return hostCount
 			}
