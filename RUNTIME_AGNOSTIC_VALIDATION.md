@@ -5366,3 +5366,15 @@ Pod 父 cgroup 的 0 ms 经过正向校验：一只 runc 直连 Pod 执行 1000 
 为补足 reaper `waitid` 快速路径的边界，在 `fs/nsenter` 增加需显式启用的特权测试 `TestReaperClaimsExitedChildInNestedPIDNamespace`。测试进程以 `CLONE_NEWPID` 启动一个短命子进程，确认其 PID namespace 与自身不同；用 `waitid(P_PID, WNOWAIT)` 确认目标已退出，再要求 `hasExitedChild()` 检测到可等待子进程，调用原 reaper 扫描后以 `wait4` 的 `ECHILD` 确认目标已被领取。失败路径会终止并等待自己创建的子进程，避免留下僵尸。普通本地测试跳过这个需要命名空间权限的用例；`cd fs && go test -race ./nsenter -count=1` 通过。
 
 将当前测试二进制放入 218 宿主具名 `/tmp` 路径，经 offline-agent 进入宿主 mount/PID/root 视图，设置 `SYSRUNC_REAPER_PIDNS_INTEGRATION=1` 后运行 20 次，全部通过。此项直接验证不同 PID namespace 的可等待子进程不会被 `waitid` 空闲快路径跳过；它使用独立测试进程，不代替共享 FS 的长期运行稳定性或真实 OCI 启动回归，后者已在上节分别验证。
+
+### 共享 FS 崩溃恢复预检与 revision 123 验证（2026-12-18）
+
+在 revision 119 的一次共享 FS SIGKILL 后，服务循环启动失败。宿主 `/var/lib/sysruncfs/sysrunc-reaper80-youki-adapter-fs-rss-7` 留有旧短命 OCI 测试的断开 `sysruncfs` 挂载，但该容器不在 checkpoint 中。旧恢复代码在发现此未知挂载前已经卸载了部分已知挂载；启动失败后的重试因此不能在完整原始挂载状态上恢复。确认该具名测试没有存活进程、CRI 容器或 checkpoint 记录后，仅卸载其遗留挂载，FS 恢复；故障前 36 个 FS Pod（含具名探针）的 UID、容器 ID、Ready 和重启数逐项一致。探针删除后，原有 35 个 FS Pod 全部 Ready，broker FD Store 回到 80。
+
+修复将 `detachCrashedHostMounts` 改为先检查 checkpoint 对应挂载和根目录全部条目，再移除未知空目录并卸载已知挂载。遇到未知挂载或非空目录时，在改动已知挂载前拒绝启动；新增回归测试证明拒绝路径保留已知目录和未知数据。新增只读脚本 `skills/sysrunc-runtime-validation/scripts/check-recovery-preflight.py`，对账 checkpoint、宿主挂载和目录内容；受控重启或 SIGKILL 前必须确认 `problems=[]`。本地 `fs/` 全量测试、相关 race 测试及脚本四个合成用例通过。218 私有 mount/PID namespace 的 broker crash 集成对上游 runc、crun 均通过，恢复候选/尝试/成功/失败为 1/1/1/0；隔离结果不算共享宿主验收。
+
+修复镜像 `ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:it-218-crash-preflight-20261218` 已推送，digest 为 `sha256:425d221da927c97c6234057725541db004123ef6713a1581b376134e0710eb51`。两次较早 Helm 升级被 `w7panel-offline.default.svc` 以 `AppGroup unavailable or deleting` 拒绝，失败 revisions 120、121 随后回滚到 revision 122（实际旧镜像）。本次恢复工作时，`w7panel-sysrunc` AppGroup 为 `ready=true`、`deployStatus=deployed`，offline webhook 已重建；候选镜像的 Helm 服务端 dry-run 通过，随后测试 release 成功升级到 revision 123。installer 与 admission 的 `imageID` 均匹配该 digest，installer 日志以 `Done.` 结束；宿主 FS SHA-256 为 `c15aa8f6a4169483219e3d36031821676b7c6f31db62654649d175d0a202cace`。安装器按既有规则重建三个 `runtimeClassName: sysrunc` Deployment Pod，均恢复为 1/1 Available。
+
+升级前后只读预检均为 `checkpoint_containers=80`、`known_mount_paths=80`、`problems=[]`。升级后，35 个原有 FS Pod 的名称、UID、容器 ID、Ready 和重启数逐项相同，Ubuntu/Rocky `hostUsers:false` systemd 均为 `running`，有效 `/proc/cpuinfo` 挂载为 `fuse sysruncfs`，虚拟读取正常。再次预检后，对共享 `sysrunc-fs.service` 主进程执行一次受控 SIGKILL；systemd 自动重启一次，新主进程 PID 213243。恢复日志报告 `scan_candidates=80`、`attempts=190`、`successes=141`、`unsupported=48`、`failures=0`。恢复后 35 个原有 FS Pod 的 UID、容器 ID、Ready 和重启数仍逐项相同；Ubuntu/Rocky systemd 与虚拟 `/proc` 读取正常，现存 crun nginx Pod HTTP 返回 200。
+
+崩溃后新建默认 handler、`hostUsers:false`、FS/seccomp 注解的 nginx 探针，Pod UID `ab4baccc-7d5c-421e-98a4-8f6db606c8c6`。实际注入 `Localhost/sysrunc-fs.json`，PID 1 与 exec 均为 `Seccomp: 2`，有效 `/proc/cpuinfo` 为 `fuse sysruncfs`，虚拟 hostname 可读，HTTP 返回 200；超过 30 秒后 UID、容器 ID 不变且零重启。删除探针后 broker FD Store 回到 80，预检仍为 80/80、`problems=[]`；35 个原有 FS Pod 的完整身份与升级前一致，四个 Sysrunc 服务 active，三个 Deployment 为 1/1 Available，`server1` Ready。`unsupported=48` 表示恢复扫描跳过不支持的 namespace，不能把 190 次尝试解释为 190 次成功；本轮以存活 Pod 的实际读取和身份复核作为最终验收证据。
