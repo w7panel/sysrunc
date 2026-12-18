@@ -5318,3 +5318,13 @@ Pod 父 cgroup 的 0 ms 经过正向校验：一只 runc 直连 Pod 执行 1000 
 当前实验分支运行 `cd fs && go test -race ./worker ./recovery ./seccomp -count=1`，三个包均通过，未发现 Go race detector 可见的并发竞争。此测试不包含需要显式启用的真实 FUSE 集成路径；上文 218 真实 FUSE 用例单独证明该路径。
 
 重新查询 gVisor GitHub API：修复 `hostUsers:false` CRI Pod 用户命名空间的 PR [#14996](https://github.com/gvisor/gvisor/pull/14996) 为 `open`、`merged=false`，head `c168e3e5ab444d270483802136723b135b17fe9d`；最新正式 release 为 `release-20261214.0`（2026-12-16 发布）。当前没有已合并到正式 release 的该项修复。218 先前 `release-20261207.4` 的 gofer user namespace 失败仍是 gVisor 验收缺口；未用 release 14 重新创建 Pod，不能将上游状态检查算作新版运行测试。
+
+### FS 缓存文件偏移读取修复与 218 已安装版本复测（2026-12-18）
+
+`fs/state/container.go` 的缓存读取曾在读锁下初始化 `dataStore` map，且用请求缓冲区长度判断偏移是否越界，可能把有效偏移误判为 EOF。现改为只读 map、以缓存内容长度判断 EOF，并复制结果到调用方缓冲区。新增 state、handler 缓存偏移单测及真实 FUSE OCI 偏移用例。本地 `cd fs && go test ./... -count=1`、`go test -race ./state ./handler/implementations -count=1` 通过。218 私有 mount/PID namespace 中，runc、crun、youki 各通过 12 个 standard、12 个 nested-system、rootfs-only、FS+rootfs，共 78 个真实 FUSE 用例。旧 FS 也通过新增 OCI 偏移探针，可能被 FUSE 内核缓存遮蔽；因此该探针不构成旧版失败、新版通过的 A/B 证明，缺陷由直接 state/handler 测试覆盖。
+
+测试镜像 `ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:it-218-cache-offset-20261218` 已推送，远端 digest 为 `sha256:d2b1c560f9be07ac1e84035d50b20f65dd891c288f436f4cecd9ee6902e5d3ee`。218 Helm 服务端 dry-run 通过，测试 release 从 revision 117 升到 118。installer `imageID` 与远端 digest 相同，readiness 标记已出现，日志以 `Done.` 结束；宿主 `/usr/bin/sysrunc-fs` 与本地构建哈希均为 `0931464b3a18630d35c69b875c419851cde18fd7238597190c964a48306da937`。`sysrunc.service`、broker、FS 和 snapshotter 均为 active。安装器按既有规则删除了三个 `runtimeClassName: sysrunc` 的 Deployment Pod；对应的 Ubuntu 和两个独立 K3s Deployment 均重建为 1/1 Available。
+
+新建无 PVC 的 `default/sysrunc-offset-fresh-218`，使用默认 handler、`hostUsers:false`、FS/seccomp 注解及 nginx 镜像。服务端 dry-run 注入 `Localhost/sysrunc-fs.json`；实际 Pod Ready、零重启，PID 1 与 exec 均为 `Seccomp: 2`。`/proc/cpuinfo` 的有效挂载为 `fuse sysruncfs`，偏移 512 读取返回请求的 64 字节，Pod IP 的 HTTP 返回 200。稳定超过 30 秒后 UID、容器 ID 和重启数未变。已有 Ubuntu/Rocky systemd Pod 均为 `running`、虚拟 `/proc/cpuinfo` 可读；另两只专用 Ubuntu/Rocky Docker Pod 的 `docker.service` 为 active、驱动为 `vfs`。本轮没有重新拉取 Docker 镜像或重测子容器网络，相关完整行为见前节记录。
+
+删除具名 nginx Pod 后，broker FD Store 从测试期间的 82 回到基线 80。原有 35 个 FS 注解 Pod 的名称、UID、Ready 和各容器重启数与升级前保存的基线逐项相同；`server1` 为 Ready。
