@@ -190,10 +190,6 @@ func SaveRestart(service domain.ContainerStateServiceIface, shared func(string) 
 }
 
 func WriteRestart(path string, s *RestartState) error {
-	data, err := json.Marshal(s)
-	if err != nil {
-		return err
-	}
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}
@@ -203,7 +199,7 @@ func WriteRestart(path string, s *RestartState) error {
 	}
 	defer os.Remove(f.Name())
 	defer f.Close()
-	if _, err = f.Write(data); err != nil {
+	if err = json.NewEncoder(f).Encode(s); err != nil {
 		return err
 	}
 	if err = f.Sync(); err != nil {

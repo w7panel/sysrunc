@@ -2,6 +2,7 @@ package state
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -93,6 +94,29 @@ func TestRestartCheckpointValidation(t *testing.T) {
 	}
 	if info.Mode().Perm() != 0600 {
 		t.Fatal("unsafe checkpoint permissions")
+	}
+}
+
+func BenchmarkWriteRestartLargeCheckpoint(b *testing.B) {
+	state := &RestartState{Version: 1, BootID: "benchmark", Containers: make([]RestartContainer, 80)}
+	for i := range state.Containers {
+		c := &state.Containers[i]
+		c.ID = fmt.Sprintf("container-%d", i)
+		c.ProcMask = make([]string, 40)
+		for j := 0; j < 100; j++ {
+			c.Mounts = append(c.Mounts, &domain.MountInfo{MountID: i*1000 + j + 1, MountPoint: fmt.Sprintf("/proc/test-%d", j), MajorMinorVer: "0:42", Source: "sysruncfs"})
+			if j < len(c.ProcMask) {
+				c.ProcMask[j] = fmt.Sprintf("/proc/masked-%d", j)
+			}
+		}
+	}
+	path := filepath.Join(b.TempDir(), "checkpoint.json")
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if err := WriteRestart(path, state); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
 
