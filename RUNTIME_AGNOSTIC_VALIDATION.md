@@ -5078,3 +5078,29 @@ drop-in 已删除；Helm revision 90 恢复
 一致，避免把被后续挂载覆盖的旧记录当成有效挂载。纯解析检查对可见与
 被覆盖设备分别返回真、假；218 revision 90 上三只 crun Pod 各 5 次
 cpuinfo 读取的短测通过，测试 Pod 已删除，broker FD Store 回到 80。
+
+### 218 FS GC 诊断与临时 GOGC 对照（2026-12-18）
+
+在具名 `sysrunc-perf-cpuinfo-218` Pod 的有效 `sysruncfs` 挂载上连续读取
+2500 次 `/proc/cpuinfo`，对宿主 FS worker 的 99 Hz `perf` 采样得到
+2723 个样本、无丢失。`runtime.scanobject`、`gcDrain`、`greyobject`
+分别占不含子调用 CPU 样本的 9.59%、9.54%、8.91%；说明 GC 占用
+值得继续定位，但采样尚不能确定主要分配源。
+
+在同一 Pod、同一 FS 服务 cgroup 上分别以默认 GOGC 和临时
+`GOGC=200` 执行每段 1000 次读取。默认两段墙钟为 4.430/4.325 秒，
+FS CPU 为 6.619/5.935 秒。设置 GOGC 后，紧接 FS 重启的首段 FS CPU
+为 16.799 秒，混入挂载恢复开销；其余四段墙钟为
+4.332、4.365、4.986、4.837 秒，FS CPU 为
+4.475、4.434、5.417、5.054 秒。默认配置测量时服务 cgroup 内存为
+约 253–275 MiB；重启后设置 GOGC 的首段前约 297 MiB，最后约
+339 MiB。重启及背景工作负载也会影响内存，不能将差额全归于 GOGC。逐段原始值见
+`skills/sysrunc-runtime-validation/data/fs-gc-cpuinfo-218-20261218.csv`。
+共享 FS 服务还处理其他 Pod，且两种配置仅分批测量；目前不能确认
+`GOGC=200` 带来稳定收益，不据此修改默认配置。
+
+临时 `98-sysrunc-gc-test.conf` 已移除并重启 FS，确认 service 无 drop-in
+或 GOGC 环境变量。测试 Pod 和宿主 perf 数据已删除；原有 35 个 FS Pod
+的 UID、Ready、重启数与实验前一致，broker FD Store 从实验时的 82
+回到 80，FS/broker 均 active。恢复默认配置后，临时 Pod 删除前的
+虚拟 CPUinfo/Meminfo 读取均成功。
