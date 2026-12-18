@@ -43,6 +43,22 @@ func BenchmarkCPUInfoFromHost(b *testing.B) {
 	}
 }
 
+func BenchmarkCPUInfoFromHostLimited(b *testing.B) {
+	var host bytes.Buffer
+	for cpu := 0; cpu < 72; cpu++ {
+		fmt.Fprintf(&host, "processor\t: %d\nmodel name\t: test CPU\n", cpu)
+		host.Write(bytes.Repeat([]byte("feature\t\t: example\n"), 70))
+		host.WriteByte('\n')
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if len(cpuInfoFromHost(host.Bytes(), "0-71", 1)) == 0 {
+			b.Fatal("empty cpuinfo")
+		}
+	}
+}
+
 func TestReadProcStatForPIDWorkerLifecycle(t *testing.T) {
 	const id = "stat-worker-test"
 	defer ReleaseProcStatForWorker(id)

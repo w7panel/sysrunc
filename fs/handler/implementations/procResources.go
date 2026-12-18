@@ -817,7 +817,17 @@ func ReadCPUInfoForPID(pid uint32) ([]byte, error) {
 func cpuInfoFromHost(data []byte, cpuset string, limit int) []byte {
 	data = bytes.TrimSpace(data)
 	out := bytes.Buffer{}
-	out.Grow(len(data))
+	capacity := len(data)
+	if limit > 0 {
+		hostCount := bytes.Count(data, []byte("\nprocessor"))
+		if bytes.HasPrefix(data, []byte("processor")) {
+			hostCount++
+		}
+		if hostCount > limit {
+			capacity = len(data)*limit/hostCount + 256
+		}
+	}
+	out.Grow(capacity)
 	renumbered := 0
 	for len(data) > 0 {
 		block := data
