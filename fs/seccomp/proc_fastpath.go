@@ -433,6 +433,15 @@ func readProcHandlerSnapshot(handler domain.HandlerIface, node domain.IOnodeIfac
 }
 
 func (t *syscallTracer) tryProcVirtualOpen(req *sysRequest, notifyFD int32, cntr domain.ContainerIface, path string, flags, resolve uint64) (*sysResponse, bool) {
+	if path == "/proc/sys/kernel/hostname" || path == "/proc/sys/kernel/domainname" {
+		// An overmount must be resolved by the kernel rather than the UTS
+		// snapshot. The namespace's mount table is checked on every open so a
+		// bind mount added after registration also takes effect immediately.
+		view, err := os.ReadFile(fmt.Sprintf("/proc/%d/mountinfo", req.Pid))
+		if err != nil || !procSysMountVisible(view, path) {
+			return nil, false
+		}
+	}
 	comm := ""
 	if path == "/proc/sys/kernel/hostname" && flags&uint64(unix.O_NOCTTY) != 0 &&
 		procVirtualReadFlags(flags&^uint64(unix.O_NOCTTY), resolve) {
@@ -609,6 +618,7 @@ func procSysMountVisible(mountinfo []byte, path string) bool {
 		return false
 	}
 	found := false
+	covered := false
 	for _, line := range strings.Split(string(mountinfo), "\n") {
 		fields := strings.Fields(line)
 		if len(fields) < 5 {
@@ -636,10 +646,10 @@ func procSysMountVisible(mountinfo []byte, path string) bool {
 		}
 		if strings.HasPrefix(mountpoint, "/proc/sys/") &&
 			(path == mountpoint || strings.HasPrefix(path, mountpoint+"/")) {
-			return false
+			covered = true
 		}
 	}
-	return found
+	return found && !covered
 }
 
 // These handlers delegate unknown files to the passthrough handler. The

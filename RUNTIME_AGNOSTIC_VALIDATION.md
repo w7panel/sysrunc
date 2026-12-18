@@ -5190,3 +5190,15 @@ broker FD Store 为 80。
 具名临时 Pod `sysrunc-cgroup-retire-fs-218` 与 `sysrunc-cgroup-retire-direct-218` 同用 `sysrunc` RuntimeClass、200m CPU、128Mi 内存限额，只有前者启用 `sysrunc.io/fs=true`。两者均 Ready；前者 `/proc/cpuinfo` 等路径为真实 `sysruncfs` 挂载，后者无此挂载。两只 Pod 内和宿主各自的 Pod 父 cgroup 都读到 `cpu.max=20000 100000`、`memory.max=134217728`。测试后删除两只临时 Pod，35 个原有 FS Pod 及 broker FD Store 仍与基线一致。
 
 随后按项目 `make build-image` 构建并推送 `ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:it-218-podcgroup-retired-20261218`，远端 digest 为 `sha256:265b26aae7d119011df05a8b116e17d7e3ea4cc8873ae5ca447db8e5eee642b1`。218 Helm revision 94 的 installer `imageID` 与远端 digest 一致，单容器 1/1 Ready，日志以 `Done.` 结束；宿主与本地构建的 admission SHA-256 均为 `fe9980a307c853c4159e46a759edc0c0cc7509450a6cf8f7d4cd71620532eb20`，FS 均为 `e1bebc1c481caa1b89f29532c82ac23c14f94eadde9bef1c03010665ef21d83d`。宿主 admission 的 `--help` 已无旧控制器参数。升级后原有 35 个 FS Pod 的身份、Ready、重启数再次与初始基线完全一致；既有 FS Pod 的 `/proc/cpuinfo` 和 hostname 可读，broker FD Store 为 80，节点 Ready。安装器更新时重建了两个独立 K3s 测试 Deployment 的 Pod，两个新 Pod 最终均为 2/2 Running。
+
+### 218 UTS hostname open 优化与 bind mount 回归（2026-12-18）
+
+候选实现用锁定的 Go 线程进入请求进程的 UTS namespace，通过 `uname` 读取实时 hostname/domainname，恢复原 namespace 后返回；`setns` 失败仍走原 `ReadWithNS`。在 218 的特权 offline-agent 中，用现有 FS Pod 的 PID 执行 `TestReadUTSNameForPID` 通过；FS 服务的有效能力包含 `CAP_SYS_ADMIN`。相关 `go test ./handler/implementations ./seccomp -count=1` 通过。
+
+新建无 PVC、`hostUsers:false` 的 `default/sysrunc-uts-open-218`，确认 `/proc/sys` 是真实 `sysruncfs` 挂载、PID 1 为 `Seccomp: 2`。revision 94 上静态探针连续 100 次测得 hostname open/close 均值 18.662 ms、p50 17.795 ms、p95 24.107 ms；`ostype` 均值 0.110 ms。首个候选镜像 `it-218-uts-hostname-20261218` 升级为 revision 95 后，重建的同配置 Pod 测得 hostname 均值 0.265 ms、p50 0.245 ms、p95 0.374 ms，`ostype` 均值 0.105 ms。修改该 Pod 的 UTS hostname 和 domainname 后，虚拟文件立即返回新值，随后已恢复。
+
+revision 95 暴露回归：在测试 Pod 的 mount namespace 中把专用 `/tmp/hostname-override` bind 到 `/proc/sys/kernel/hostname` 后，mountinfo 已显示覆盖，但 `cat` 仍返回 UTS hostname。原因是 seccomp 的虚拟 open 快路径跳过了实际挂载。修复为对 hostname/domainname 每次读取请求进程 mountinfo，用现有 `procSysMountVisible` 拒绝被覆盖的路径，让内核自行解析；补充反序 mountinfo 测试，避免 mountinfo 行顺序改变后误判。
+
+修复镜像 `ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:it-218-uts-hostname-mountfix-20261218` 已推送，远端 digest 为 `sha256:d7e84be6cbe4c436e90ff28420dc6e6fa36ebc4e0f4aaa172d9e22ecf8f10c8f`。218 Helm revision 96 的 installer `imageID` 与之相同、日志以 `Done.` 结束，宿主与本地 FS SHA-256 均为 `baf6faeacdb4a71b7188f42545f773909a9ee68d463e0d991e1d219d9e4302cb`。新建同配置 Pod 的 hostname open/close 100 次均值 0.623 ms、p50 0.596 ms、p95 0.810 ms；bind 覆盖后 `cat` 返回 `bind-override-218`，而 `hostname` 命令仍返回该 Pod 的 UTS 名称。测试 Pod 已删除。升级与清理后原有 35 个 FS Pod 的 UID、Ready、重启数完全一致，broker FD Store 为 80，FS/broker 服务活跃。现有 crun FS Pod 的 `/proc/sys` 仍为 `sysruncfs`，hostname 可读。已有 Ubuntu systemd Pod `oowy-ubuntu-proc-systemd-fresh-218` 为 `running`，`systemd-resolved` 活跃；10 秒采样 PID 1 和该服务进程的 CPU ticks 均未增加，hostname 可读。
+
+installer 升级时会删除 `runtimeClassName: sysrunc` 的一次性测试 Pod，因此上述升级前后测量使用同配置、不同 UID 的 Pod；结果表明现场延迟大幅下降，但不能单独构成同一进程的严格因果测量。bind mount 的尝试在宿主进入目标 mount namespace 后执行，覆盖随具名测试 Pod 删除而清理。

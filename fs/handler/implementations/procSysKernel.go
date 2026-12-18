@@ -425,11 +425,15 @@ func (h *ProcSysKernel) Read(
 		return readCntrData(h, n, req)
 
 	case "domainname":
-		// The value belongs to the tracee's UTS namespace. Reading the FS
-		// daemon's /proc would cache the installer's hostname for every Pod.
+		if data, err := readUTSNameForPID(req.Pid, resource); err == nil {
+			return readUTSNameAt(data, req.Offset, req.Data)
+		}
 		return h.Service.GetPassThroughHandler().ReadWithNS(n, req, domain.AllNSs)
 
 	case "hostname":
+		if data, err := readUTSNameForPID(req.Pid, resource); err == nil {
+			return readUTSNameAt(data, req.Offset, req.Data)
+		}
 		return h.Service.GetPassThroughHandler().ReadWithNS(n, req, domain.AllNSs)
 
 	case "kptr_restrict":

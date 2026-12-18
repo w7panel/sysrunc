@@ -285,6 +285,22 @@ func TestProcSysMountVisible(t *testing.T) {
 	}
 }
 
+func TestProcSysHostnameMountVisible(t *testing.T) {
+	const view = "2 1 0:2 / /proc/sys rw - fuse sysruncfs rw\n" +
+		"3 2 0:3 /tmp/override /proc/sys/kernel/hostname rw - fuse.fuse-overlayfs fuse-overlayfs rw\n"
+	if procSysMountVisible([]byte(view), "/proc/sys/kernel/hostname") {
+		t.Fatal("hostname bind mount was bypassed")
+	}
+	if !procSysMountVisible([]byte(view), "/proc/sys/kernel/domainname") {
+		t.Fatal("unrelated domainname path was rejected")
+	}
+	const reverseView = "3 2 0:3 /tmp/override /proc/sys/kernel/hostname rw - fuse.fuse-overlayfs fuse-overlayfs rw\n" +
+		"2 1 0:2 / /proc/sys rw - fuse sysruncfs rw\n"
+	if procSysMountVisible([]byte(reverseView), "/proc/sys/kernel/hostname") {
+		t.Fatal("hostname bind mount was bypassed when mountinfo order changed")
+	}
+}
+
 func TestProcPassthroughHandlerKeepsVirtualResources(t *testing.T) {
 	for _, tc := range []struct {
 		handler domain.HandlerIface
