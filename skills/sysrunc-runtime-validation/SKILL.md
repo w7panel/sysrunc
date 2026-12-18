@@ -104,3 +104,7 @@ rootfs 持久化用例须覆盖两种删除时机：第一个容器写出持久�
 核对 FS 挂载时不能只搜索 `/proc/self/mountinfo` 中是否出现 `sysruncfs`：旧挂载可能已被覆盖。`compare-steady-load.py` 同时读取目标文件的 `stat -c %d` 设备号，并要求它匹配目标路径的 `sysruncfs` 挂载记录。218 revision 90 的三 Pod 短测通过此检查；其他手工验收也应核对有效挂载。
 
 排查高频虚拟 `/proc/cpuinfo` 读取造成的 FS CPU 时，先在宿主 FS worker 上采样确认热点，再比较相同 Pod 与读取次数下的 FS cgroup CPU、墙钟和 `memory.current`。临时调整 `GOGC` 会重启 FS；重启后的首段混入挂载恢复成本，应单独记录。218 的 `GOGC=200` 现场实验未证实稳定收益，不能直接改默认值；原始逐段数据见 [`fs-gc-cpuinfo-218-20261218.csv`](data/fs-gc-cpuinfo-218-20261218.csv)。实验结束必须移除临时 drop-in，核对原 FS Pod 身份、Ready、重启数、虚拟读取及 broker FD Store。
+
+修改 CPUinfo 内容组装后，用 72 CPU 块的基准记录 `ns/op`、`B/op` 和 `allocs/op`，再用 218 同一具名 FS Pod 对比升级前后每段 1000 次读取的墙钟、FS 服务 cgroup CPU 和内存。检查 CPUinfo 字节数与 processor 条目，并核对真实挂载、镜像 digest、installer `imageID`/`Done.`、宿主 FS 哈希、原 Pod 身份和 broker FD Store。218 revision 91 的内容组装优化及逐段数据见 [`fs-cpuinfo-stream-218-20261218.csv`](data/fs-cpuinfo-stream-218-20261218.csv)；现场分批测量不能代替隔离因果验证。
+
+还要测单核配额视图：宿主 CPUinfo 很大时，结果缓冲区不应按宿主完整长度分配。218 revision 92 的最终版在 72 CPU 合成输入下，单核基准为 1792 B/op、1 alloc/op；真实 1 CPU Pod 升级前后均输出 1550 字节和 1 个 processor，原有 FS Pod 与 broker listener 未变化。最终镜像及 SHA-256 见验收文档。

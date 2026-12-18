@@ -5104,3 +5104,55 @@ FS CPU 为 6.619/5.935 秒。设置 GOGC 后，紧接 FS 重启的首段 FS CPU
 的 UID、Ready、重启数与实验前一致，broker FD Store 从实验时的 82
 回到 80，FS/broker 均 active。恢复默认配置后，临时 Pod 删除前的
 虚拟 CPUinfo/Meminfo 读取均成功。
+
+### 218 CPUinfo 内容组装分配优化与复测（2026-12-18）
+
+针对上节的 GC 热点，先优化 `cpuInfoFromHost`：按 CPU 块和行扫描，
+直接向结果缓冲区写入需要的行和重新编号后的 processor 字段；cpuset
+匹配改用无切片分配的字符串扫描。原先每次都用 `bytes.Split` 构造
+CPU 块、行和 cpuset 切片，并为每块 `bytes.Join`。含 72 个 CPU 块的
+本地合成基准中，旧版两轮为 164.7–165.7 µs、约 633 KiB、513 次
+分配；新版两轮为 73.6–75.1 µs、106 KiB、1 次分配。本机是 QEMU
+虚拟 CPU；该基准只测内容组装，不代表完整 FUSE 请求时延。
+
+`go test ./handler/implementations ./worker ./fuse ./seccomp -count=1`
+通过。仅重新编译 `sysrunc-fs`，其他 OCI 工具沿用宿主相同哈希。
+测试镜像
+`ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:it-218-cpuinfo-stream-20261218`
+已推送，远端 digest 为
+`sha256:c27a516a203118129558947e4a04450d616e525f30f714a9e6770a7eaf611fc7`。
+218 Helm revision 91 的 installer `imageID` 与之相同，日志包含
+`Done.`；镜像与宿主的 `sysrunc-fs` SHA-256 均为
+`2bd869ea6c656397223618b4cf41ef5baeaa58db9b2342a197f928a9e3c6a601`。
+
+同一具名 FS Pod 在升级前后各做四段 1000 次 `/proc/cpuinfo` 读取，
+逐段墙钟与 FS 服务 cgroup CPU 见
+`skills/sysrunc-runtime-validation/data/fs-cpuinfo-stream-218-20261218.csv`。
+升级前四段均值为 4.872 秒和 7.155 秒，升级后为 4.462 秒和
+5.134 秒。两组分批运行，且共享 FS daemon 仍处理其他 Pod；现场差值
+支持进一步优化验证，但不作为隔离的因果估计。升级后的有效
+`sysruncfs` CPUinfo 为 111929 字节、72 个 processor，Meminfo 为
+957 字节。升级前后的 36 个 FS Pod（含测试 Pod）UID、Ready、重启数
+一致。删除测试 Pod 后，原有 35 个 FS Pod 仍完全一致，broker FD
+Store 回到 80，FS/broker active，节点 Ready。
+
+复核发现 revision 91 对单核配额仍按宿主完整 CPUinfo 预分配结果缓冲区。
+修正后按 `limit/hostCount` 估算容量，避免单核容器为约 100 KiB 的宿主
+内容提前分配整块内存。72 CPU 合成基准的最终版两轮为
+100.3–101.0 µs、106 KiB、1 次分配；单核配额两轮为
+24.3–25.9 µs、1792 字节、1 次分配。完整视图因额外扫描 CPU 数量，
+比 revision 91 的本地基准慢约 25 µs，但仍优于原版。相关四个 Go
+包的测试再次通过。
+
+最终镜像
+`ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:it-218-cpuinfo-stream-limited-20261218`
+已推送，远端 digest 为
+`sha256:f2c94eb5f735db7a1928d488f3d1ffb87b11dee1895426743cc02ec517706bda`。
+218 Helm revision 92 的 installer `imageID` 与远端一致且日志包含
+`Done.`；宿主和镜像内 FS SHA-256 均为
+`363e241c2869e1a64789e0083dcda911c9aeabb68030372c9c6fb3c47915b500`。
+具名 1 CPU、256 MiB 的 FS Pod 在升级前后都显示
+`cpu.max=100000 100000`、CPUinfo 1550 字节和 1 个 processor；
+Meminfo 读取正常。36 个 FS Pod 的 UID、Ready、重启数在升级前后
+一致。删除单核测试 Pod 后原有 35 个 FS Pod 仍一致，broker FD Store
+为 80，节点 Ready。
