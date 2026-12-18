@@ -5251,3 +5251,5 @@ installer 升级时会删除 `runtimeClassName: sysrunc` 的一次性测试 Pod�
 | revision 112，受控 FS 重启 | 80 | 3215 ms | 190 / 136 / 53 / 0 |
 
 revision 112 的两次恢复后，35 个原有 FS Pod 的名称、UID、Ready 与重启数逐项和升级前一致，broker FD Store 均为 80，FS 与 broker 服务活跃。原有 `hostUsers:false` Ubuntu systemd Pod 的 `systemctl is-system-running` 为 `running`，Ubuntu 与 crun Pod 的 `/proc/uptime` 均可从真实 FUSE 挂载读取。现场耗时下降与采样热点一致，但共享节点负载变化仍会影响绝对时间；本次没有独立量化内核 CPU 降幅。
+
+后续对 revision 112 的新 FS 主进程和 worker 再采样：2598 个样本、丢样 0。采样期间 80 候选的扫描耗时 9260 ms，不能与无采样的 3215–3343 ms 直接比较。调用栈中 `RepairMounts` 约占 16.8%，`RunMountHelper` 约占 15.7%，`reapAdoptedContainerChildren` 约占 16.5%；`copy_mnt_ns` 仍约占 8.8%，其中包含有子挂载必须使用的 staging 路径。现场 FS 主进程有 391 个线程，reaper 每秒遍历 `/proc/self/task/*/children`。另一次未重启的 10 秒空闲采样只有 69 个样本，其中约 50.7% 的调用栈属于每秒写入的崩溃恢复 checkpoint，约 14.3% 属于 reaper；相邻一次 `/proc/<主进程>/stat` 读取显示 10 秒约消耗 1.11 CPU 秒。该样本量和共享节点负载不足以支持直接调低 checkpoint 频率或移除 reaper 轮询；后续优化需先验证待处理 listener 的崩溃恢复窗口及子进程清理时延。采样后 35 个 FS Pod 均 Ready，FS/broker 活跃、broker FD Store 为 80，宿主 perf 文件已删除。
