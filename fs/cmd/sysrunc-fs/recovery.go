@@ -804,6 +804,7 @@ func (r *recoveryRunner) writeMetrics(w io.Writer) {
 		fmt.Fprintf(w, "sysrunc_fs_seccomp_notification_waiting %d\n", notif.Waiting)
 		fmt.Fprintf(w, "sysrunc_fs_seccomp_notification_in_flight %d\n", notif.InFlight)
 		fmt.Fprintf(w, "sysrunc_fs_seccomp_notification_max_waiting %d\n", notif.MaxWaiting)
+		fmt.Fprintf(w, "sysrunc_fs_seccomp_notification_rejected_total %d\n", notif.Rejected)
 		fmt.Fprintln(w, "# TYPE sysrunc_fs_seccomp_notification_slot_wait_seconds histogram")
 		for i, bound := range seccomp.NotificationWaitBounds {
 			fmt.Fprintf(w, "sysrunc_fs_seccomp_notification_slot_wait_seconds_bucket{le=\"%g\"} %d\n", bound.Seconds(), notif.WaitBuckets[i])

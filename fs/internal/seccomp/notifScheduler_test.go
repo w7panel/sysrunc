@@ -44,6 +44,31 @@ func TestNotifSchedulerMeasuresSlotBacklog(t *testing.T) {
 	}
 }
 
+func TestNotifSchedulerRejectsSaturatedQueue(t *testing.T) {
+	scheduler := newNotifScheduler(1, newSeccompNotifPidTracker())
+	scheduler.slotWait = 10 * time.Millisecond
+	rejected := make(chan uint64, 1)
+	scheduler.reject = func(req *sysRequest, _ int32) { rejected <- req.ID }
+	release := make(chan struct{})
+	started := make(chan struct{})
+	scheduler.Schedule(&sysRequest{ID: 1, Pid: 1}, 0, "c1", func(*sysRequest, int32, string) {
+		close(started)
+		<-release
+	})
+	<-started
+	scheduler.Schedule(&sysRequest{ID: 2, Pid: 2}, 0, "c1", func(*sysRequest, int32, string) {
+		t.Error("rejected notification must not run")
+	})
+	if id := <-rejected; id != 2 {
+		t.Fatalf("rejected ID = %d, want 2", id)
+	}
+	if stats := scheduler.Metrics(); stats.Rejected != 1 || stats.Waiting != 0 || stats.Scheduled != 1 {
+		t.Fatalf("unexpected saturation metrics: %+v", stats)
+	}
+	close(release)
+	scheduler.pending.Wait()
+}
+
 func TestNotifSchedulerCapsConcurrentProcessing(t *testing.T) {
 	scheduler := newNotifScheduler(2, newSeccompNotifPidTracker())
 	release := make(chan struct{})
