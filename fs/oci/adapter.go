@@ -5,33 +5,23 @@ package oci
 import (
 	"fmt"
 	"os"
-	"reflect"
 	"strconv"
 	"strings"
 	"time"
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
 	grpc "github.com/w7panel/sysrunc/ipc/sysruncFsGrpc"
+	fsPolicy "github.com/w7panel/sysrunc/libs/fsPolicy"
 )
 
 const (
 	FSAnnotation       = "sysrunc.io/fs"
 	TickerAnnotation   = "sysrunc.io/ticker"
-	ListenerPath       = "/run/sysrunc/sysfs-seccomp.sock"
-	SeccompProfileName = "sysrunc-fs.json"
+	ListenerPath       = fsPolicy.ListenerPath
+	SeccompProfileName = fsPolicy.ProfileName
 )
 
-var fsTrapNames = []string{"mount", "umount2", "sysinfo", "openat", "openat2", "statx", "getdents64"}
-
-// FSNotifyProfile is the opt-in localhost profile written by sysrunc-fs.
-// Its allow default makes every read-path syscall safe to notify.
-func FSNotifyProfile() *specs.LinuxSeccomp {
-	profile := &specs.LinuxSeccomp{DefaultAction: specs.ActAllow, ListenerPath: ListenerPath}
-	for _, name := range fsTrapNames {
-		profile.Syscalls = append(profile.Syscalls, specs.LinuxSyscall{Names: []string{name}, Action: specs.ActNotify})
-	}
-	return profile
-}
+func FSNotifyProfile() *specs.LinuxSeccomp { return fsPolicy.NotifyProfile() }
 
 func Enabled(spec *specs.Spec) bool { return spec.Annotations[FSAnnotation] == "true" }
 
@@ -57,65 +47,8 @@ func AllowFuseDevice(spec *specs.Spec) {
 	})
 }
 
-// AddSeccompTraps keeps OCI allow rules for read operations intact and routes
-// only the syscalls supported by FS through standard seccomp notification.
-func AddSeccompTraps(spec *specs.Spec) error {
-	if spec.Linux == nil {
-		spec.Linux = &specs.Linux{}
-	}
-	if spec.Linux.Seccomp == nil {
-		spec.Linux.Seccomp = &specs.LinuxSeccomp{DefaultAction: specs.ActAllow}
-	}
-	profile := spec.Linux.Seccomp
-	if profile.ListenerPath != "" {
-		if reflect.DeepEqual(profile, FSNotifyProfile()) {
-			return nil
-		}
-		return fmt.Errorf("FS conflicts with OCI seccomp listener %q", profile.ListenerPath)
-	}
-	traps := map[string]bool{"mount": true, "umount2": true, "sysinfo": true}
-	for _, name := range []string{"openat", "openat2", "statx", "getdents64"} {
-		traps[name] = canNotifyReadSyscall(profile, name)
-	}
-	var rules []specs.LinuxSyscall
-	for _, rule := range profile.Syscalls {
-		var keep []string
-		for _, name := range rule.Names {
-			if !traps[name] {
-				keep = append(keep, name)
-			}
-		}
-		if len(keep) != 0 {
-			rule.Names = keep
-			rules = append(rules, rule)
-		}
-	}
-	for _, name := range fsTrapNames {
-		enabled := traps[name]
-		if enabled {
-			rules = append(rules, specs.LinuxSyscall{Names: []string{name}, Action: specs.ActNotify})
-		}
-	}
-	profile.Syscalls = rules
-	profile.ListenerPath = ListenerPath
-	return nil
-}
-
-func canNotifyReadSyscall(profile *specs.LinuxSeccomp, name string) bool {
-	found := false
-	for _, rule := range profile.Syscalls {
-		for _, syscallName := range rule.Names {
-			if syscallName != name {
-				continue
-			}
-			found = true
-			if rule.Action != specs.ActAllow || len(rule.Args) != 0 {
-				return false
-			}
-		}
-	}
-	return found || profile.DefaultAction == specs.ActAllow
-}
+// AddSeccompTraps applies the shared FS notification policy.
+func AddSeccompTraps(spec *specs.Spec) error { return fsPolicy.AddTraps(spec) }
 
 func PreRegister(spec *specs.Spec, id string) error {
 	data := &grpc.ContainerData{Id: id}
@@ -168,6 +101,11 @@ func Mount(spec *specs.Spec, id string, pid int) error {
 	if !fuseEnabled && data.SpecialMounts == "" {
 		return nil
 	}
+	startTime, err := ProcessStartTime(pid)
+	if err != nil {
+		return fmt.Errorf("read OCI init identity before FS mount: %w", err)
+	}
+	data.InitStartTime = startTime
 	if fuseEnabled && spec.Linux != nil {
 		data.Sysctl = spec.Linux.Sysctl
 	}
@@ -183,8 +121,8 @@ func Mount(spec *specs.Spec, id string, pid int) error {
 	return nil
 }
 
-func Unregister(id string) error {
-	return grpc.SendContainerUnregistration(&grpc.ContainerData{Id: id})
+func Unregister(id string, pid int, startTime uint64) error {
+	return grpc.SendContainerUnregistration(&grpc.ContainerData{Id: id, InitPid: int32(pid), InitStartTime: startTime})
 }
 
 // ProcessStartTime is field 22 in /proc/pid/stat. The parenthesized process

@@ -87,16 +87,13 @@ func (ips *ipcService) Setup(
 	ips.fuseMp = fuseMp
 
 	// Instantiate a grpcServer for inter-process communication.
-	ips.grpcServer = grpc.NewServer(
-		ips,
-		&grpc.CallbacksMap{
-			grpc.ContainerPreRegisterMessage: ContainerPreRegister,
-			grpc.ContainerRegisterMessage:    ContainerRegister,
-			grpc.ContainerMountMessage:       ContainerMount,
-			grpc.ContainerUnregisterMessage:  ContainerUnregister,
-			grpc.ContainerUpdateMessage:      ContainerUpdate,
-		},
-	)
+	ips.grpcServer = grpc.NewServer(&grpc.CallbacksMap{
+		grpc.ContainerPreRegisterMessage: func(_ context.Context, data *grpc.ContainerData) error { return ContainerPreRegister(ips, data) },
+		grpc.ContainerRegisterMessage:    func(_ context.Context, data *grpc.ContainerData) error { return ContainerRegister(ips, data) },
+		grpc.ContainerMountMessage:       func(ctx context.Context, data *grpc.ContainerData) error { return ips.containerMount(ctx, data) },
+		grpc.ContainerUnregisterMessage:  func(_ context.Context, data *grpc.ContainerData) error { return ContainerUnregister(ips, data) },
+		grpc.ContainerUpdateMessage:      func(_ context.Context, data *grpc.ContainerData) error { return ContainerUpdate(ips, data) },
+	})
 
 	logrus.Infof("Listening on %v", ips.grpcServer.GetAddr())
 }
@@ -181,15 +178,26 @@ func ContainerRegister(ctx interface{}, data *grpc.ContainerData) error {
 }
 
 func ContainerMount(ctx interface{}, data *grpc.ContainerData) error {
-	ips := ctx.(*ipcService)
+	return ctx.(*ipcService).containerMount(context.Background(), data)
+}
+
+func (ips *ipcService) containerMount(ctx context.Context, data *grpc.ContainerData) error {
 	cntr := ips.css.ContainerLookupById(data.Id)
+	if cntr != nil {
+		if identified, ok := cntr.(domain.ResourceIdentityContainer); ok {
+			startTime := identified.ResourceIdentity().InitStartTime
+			if startTime != 0 && data.InitStartTime != 0 && startTime != data.InitStartTime {
+				return grpcStatus.Errorf(grpcCodes.FailedPrecondition, "container %q process identity changed before mount", data.Id)
+			}
+		}
+	}
 	if data.InitPid <= 0 ||
 		(cntr != nil && int32(cntr.InitPid()) != data.InitPid) ||
 		(data.FuseEnabled && (cntr == nil || !cntr.IsRegistrationCompleted())) ||
 		(!data.FuseEnabled && data.SpecialMounts == "") {
 		return fmt.Errorf("container %q is not registered for FUSE mounts", data.Id)
 	}
-	mountCtx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	mountCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 	if err := recovery.MountContainerResources(mountCtx, ips.fuseMp, data.Id, int(data.InitPid), data.RootReadonly, data.Sysctl, data.SpecialMounts, data.FuseEnabled); err != nil {
 		return err
@@ -227,6 +235,14 @@ func ContainerUnregister(ctx interface{}, data *grpc.ContainerData) error {
 			"Container %s not found",
 			data.Id,
 		)
+	}
+	if data.InitPid > 0 && cntr.InitPid() != 0 && int32(cntr.InitPid()) != data.InitPid {
+		return grpcStatus.Errorf(grpcCodes.FailedPrecondition, "container %q PID changed before unregister", data.Id)
+	}
+	if identified, ok := cntr.(domain.ResourceIdentityContainer); ok && data.InitStartTime != 0 {
+		if startTime := identified.ResourceIdentity().InitStartTime; startTime != 0 && startTime != data.InitStartTime {
+			return grpcStatus.Errorf(grpcCodes.FailedPrecondition, "container %q process identity changed before unregister", data.Id)
+		}
 	}
 
 	return ipcService.unregisterContainer(cntr)

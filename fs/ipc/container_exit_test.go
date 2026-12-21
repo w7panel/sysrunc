@@ -18,13 +18,30 @@ import (
 
 type exitTestContainer struct {
 	domain.ContainerIface
-	pidfd libpidfd.PidFd
-	pid   int32
+	pidfd    libpidfd.PidFd
+	pid      int32
+	identity domain.ResourceIdentity
 }
 
-func (c *exitTestContainer) ID() string                { return "exit-test" }
-func (c *exitTestContainer) InitPidFd() libpidfd.PidFd { return c.pidfd }
-func (c *exitTestContainer) InitPid() uint32           { return uint32(c.pid) }
+func (c *exitTestContainer) ID() string                                { return "exit-test" }
+func (c *exitTestContainer) InitPidFd() libpidfd.PidFd                 { return c.pidfd }
+func (c *exitTestContainer) InitPid() uint32                           { return uint32(c.pid) }
+func (c *exitTestContainer) ResourceIdentity() domain.ResourceIdentity { return c.identity }
+func (c *exitTestContainer) SetResourceIdentity(identity domain.ResourceIdentity) {
+	c.identity = identity
+}
+
+func TestUnregisterRejectsReusedProcessIdentity(t *testing.T) {
+	container := &exitTestContainer{pid: 123, identity: domain.ResourceIdentity{InitStartTime: 456}}
+	state := &exitTestState{container: container, unregistered: make(chan struct{}, 1)}
+	service := &ipcService{css: state}
+	if err := ContainerUnregister(service, &grpc.ContainerData{Id: container.ID(), InitPid: 123, InitStartTime: 457}); status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("stale unregister error = %v", err)
+	}
+	if state.ContainerLookupById(container.ID()) != container {
+		t.Fatal("stale unregister removed the current container")
+	}
+}
 
 type exitTestState struct {
 	domain.ContainerStateServiceIface

@@ -8,7 +8,7 @@ setup() {
   image_script="$BATS_TEST_TMPDIR/image/sysrunc-inner-k3s.sh"
   active_config="$BATS_TEST_TMPDIR/active-config.toml"
   mkdir -p "$image_bins" "$agent_dir"
-  for name in sysrunc sysrunc-fs sysrunc-snapshotter fusermount3 fuse-overlayfs rsync \
+  for name in sysrunc sysrunc-fs sysrunc-fd-broker sysrunc-snapshotter fusermount3 fuse-overlayfs rsync \
     sysrunc-oci-runtime sysrunc-oci-prep sysrunc-oci-hook; do
     printf '#!/bin/sh\n' >"$image_bins/$name"
     chmod +x "$image_bins/$name"

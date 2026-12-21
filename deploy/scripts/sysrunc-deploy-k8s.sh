@@ -289,6 +289,7 @@ function copy_sysrunc_to_host() {
 	# Replace binaries atomically. A direct cp can fail with ETXTBSY while the
 	# current executable is mapped by a running Sysrunc service.
 	install_host_binary "${artifacts_dir}/sysrunc-fs" "${host_bin}/sysrunc-fs"
+	install_host_binary "${artifacts_dir}/sysrunc-fd-broker" "${host_bin}/sysrunc-fd-broker"
 	install_host_binary "${artifacts_dir}/sysrunc" "${host_bin}/sysrunc"
 	for name in sysrunc-oci-runtime sysrunc-oci-prep sysrunc-oci-hook; do
 		install_host_binary "${artifacts_dir}/${name}" "${host_bin}/${name}"
@@ -344,6 +345,7 @@ function install_host_binary() {
 
 function rm_sysrunc_from_host() {
 	rm -f "${host_bin}/sysrunc-fs"
+	rm -f "${host_bin}/sysrunc-fd-broker"
 	rm -f "${host_bin}/sysrunc"
 	rm -f "${host_bin}/sysrunc-oci-runtime" "${host_bin}/sysrunc-oci-prep" "${host_bin}/sysrunc-oci-hook" "${host_bin}/sysrunc-oci-runtime.runtime"
 	rm -f "${host_bin}/sysrunc-snapshotter"
@@ -1245,7 +1247,7 @@ function is_sysrunc_artifact_changed() {
 	local artifacts_dir name source installed source_hash installed_hash changed=false
 	sysrunc_artifact_needs_pod_refresh="false"
 	artifacts_dir=$(get_artifacts_dir)
-	local names=(sysrunc sysrunc-fs sysrunc-admission sysrunc-oci-runtime sysrunc-oci-prep sysrunc-oci-hook)
+	local names=(sysrunc sysrunc-fs sysrunc-fd-broker sysrunc-admission sysrunc-oci-runtime sysrunc-oci-prep sysrunc-oci-hook)
 	if [[ "${sysrunc_snapshotter_enabled}" == "true" ]]; then
 		names+=(sysrunc-snapshotter)
 	fi
@@ -1268,7 +1270,7 @@ function is_sysrunc_artifact_changed() {
 		fi
 		# The FS daemon can recover existing mounts after its own restart.
 		# An OCI runtime or other host binary change still refreshes Pods.
-		if [[ "$name" != sysrunc-fs ]]; then
+		if [[ "$name" != sysrunc-fs && "$name" != sysrunc-fd-broker ]]; then
 			sysrunc_artifact_needs_pod_refresh="true"
 		fi
 	done
@@ -1622,7 +1624,8 @@ function do_distro_adjustments() {
 
 	# Adjust sysrunc helper scripts and services.
 	sed -i '/^ExecStart=/ s@/usr/bin/sysrunc-fs@/opt/bin/sysrunc-fs@' ${sysrunc_artifacts}/systemd/sysrunc-fs.service
-	sed -i '/^ExecStart=/ s@/usr/bin/sysrunc-fs@/opt/bin/sysrunc-fs@' ${sysrunc_artifacts}/systemd/sysrunc-fd-broker.service
+	sed -i '/^ExecStart=/ s@/usr/bin/sysrunc-fd-broker@/opt/bin/sysrunc-fd-broker@' ${sysrunc_artifacts}/systemd/sysrunc-fd-broker.service
+	sed -i '/^ExecReload=/ s@/usr/bin/sysrunc-fd-broker@/opt/bin/sysrunc-fd-broker@' ${sysrunc_artifacts}/systemd/sysrunc-fd-broker.service
 	sed -i '/Type=notify/a Environment=PATH=/opt/bin:/sbin:/bin:/usr/sbin:/usr/bin' ${sysrunc_artifacts}/systemd/sysrunc-fs.service
 	sed -i '/^ExecStart=/ s@/usr/bin@/opt/bin@g' ${sysrunc_artifacts}/systemd/sysrunc.service
 	sed -i '/^ExecStart=/ s@/usr/local/bin@/opt/local/bin@g' ${sysrunc_artifacts}/systemd/sysrunc-installer-helper.service

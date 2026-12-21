@@ -27,7 +27,7 @@ type fsOps struct {
 	preRegister func(*specs.Spec, string) error
 	register    func(*specs.Spec, string, int, uint64) error
 	mount       func(*specs.Spec, string, int) error
-	unregister  func(string) error
+	unregister  func(string, int, uint64) error
 }
 
 func run(input io.Reader, args ...string) error {
@@ -81,18 +81,18 @@ func runWithOps(input io.Reader, ops fsOps, args ...string) error {
 	}
 	registered := false
 	if fsEnabled {
+		startTime, err := oci.ProcessStartTime(state.Pid)
+		if err != nil {
+			return fmt.Errorf("read OCI init identity: %w", err)
+		}
 		if err := ops.preRegister(&spec, state.ID); err != nil {
 			return err
 		}
 		defer func() {
 			if !registered {
-				_ = ops.unregister(state.ID)
+				_ = ops.unregister(state.ID, state.Pid, startTime)
 			}
 		}()
-		startTime, err := oci.ProcessStartTime(state.Pid)
-		if err != nil {
-			return fmt.Errorf("read OCI init identity: %w", err)
-		}
 		if err := ops.register(&spec, state.ID, state.Pid, startTime); err != nil {
 			return fmt.Errorf("register OCI container with FS: %w", err)
 		}

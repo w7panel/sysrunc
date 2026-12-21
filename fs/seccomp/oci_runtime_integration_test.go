@@ -2,6 +2,7 @@ package seccomp
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -76,17 +77,17 @@ func TestOCIRuntimeSeccompListenerIntegration(t *testing.T) {
 		eventsMu.Unlock()
 	}
 	callbacks := fsgrpc.CallbacksMap{
-		fsgrpc.ContainerPreRegisterMessage: func(_ interface{}, data *fsgrpc.ContainerData) error {
+		fsgrpc.ContainerPreRegisterMessage: func(_ context.Context, data *fsgrpc.ContainerData) error {
 			record(data.Id, "pre-register")
 			return nil
 		},
-		fsgrpc.ContainerRegisterMessage: func(_ interface{}, data *fsgrpc.ContainerData) error {
+		fsgrpc.ContainerRegisterMessage: func(_ context.Context, data *fsgrpc.ContainerData) error {
 			container.initPID.Store(uint32(data.InitPid))
 			container.registered.Store(true)
 			record(data.Id, "register")
 			return nil
 		},
-		fsgrpc.ContainerMountMessage: func(_ interface{}, data *fsgrpc.ContainerData) error {
+		fsgrpc.ContainerMountMessage: func(_ context.Context, data *fsgrpc.ContainerData) error {
 			if data.RootReadonly {
 				record(data.Id, "mount-readonly")
 			} else if data.SpecialMounts != "" {
@@ -97,7 +98,7 @@ func TestOCIRuntimeSeccompListenerIntegration(t *testing.T) {
 			return nil
 		},
 	}
-	bridge := fsgrpc.NewServer(nil, &callbacks)
+	bridge := fsgrpc.NewServer(&callbacks)
 	if bridge == nil {
 		t.Fatal("cannot initialize FS registration server")
 	}
@@ -106,7 +107,7 @@ func TestOCIRuntimeSeccompListenerIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	rpcServer := grpc.NewServer()
-	pb.RegisterSysruncStateChannelServer(rpcServer, bridge)
+	pb.RegisterSysruncLifecycleV1Server(rpcServer, bridge)
 	go rpcServer.Serve(listener)
 	defer rpcServer.Stop()
 	defer listener.Close()

@@ -85,7 +85,7 @@ func TestHookRegistersThenMountsAfterOCIProcessStarts(t *testing.T) {
 			}
 			return nil
 		},
-		unregister: func(string) error {
+		unregister: func(string, int, uint64) error {
 			t.Fatal("successful hook unregistered the container")
 			return nil
 		},
@@ -133,7 +133,7 @@ func TestHookSendsRootfsOnlySpecialMountWithoutFSRegistration(t *testing.T) {
 			}
 			return nil
 		},
-		unregister: func(string) error { t.Fatal("rootfs-only container unregistered from FS"); return nil },
+		unregister: func(string, int, uint64) error { t.Fatal("rootfs-only container unregistered from FS"); return nil },
 	}, "--mount"); err != nil {
 		t.Fatal(err)
 	}

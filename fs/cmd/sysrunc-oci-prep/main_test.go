@@ -17,7 +17,7 @@ import (
 )
 
 type checkFSStateServer struct {
-	pb.UnimplementedSysruncStateChannelServer
+	pb.UnimplementedSysruncLifecycleV1Server
 }
 
 func TestPrepareCanonicalizesVarRunMountOnPlainBundle(t *testing.T) {
@@ -129,7 +129,7 @@ func TestPrepareDefaultRuncSystemdVolume(t *testing.T) {
 	}
 }
 
-func (checkFSStateServer) ContainerMount(context.Context, *pb.ContainerData) (*pb.Response, error) {
+func (checkFSStateServer) Mount(context.Context, *pb.MountRequest) (*pb.Response, error) {
 	return nil, status.Error(codes.InvalidArgument, "invalid container mount identity")
 }
 
@@ -149,7 +149,7 @@ func TestCheckFSService(t *testing.T) {
 			}
 			server := grpc.NewServer()
 			if tc.register {
-				pb.RegisterSysruncStateChannelServer(server, checkFSStateServer{})
+				pb.RegisterSysruncLifecycleV1Server(server, checkFSStateServer{})
 			}
 			go server.Serve(listener)
 			defer server.Stop()

@@ -72,7 +72,7 @@ func TestOCIRealFuseBrokerCrash(t *testing.T) {
 		}
 	}
 	probe := filepath.Join(binDir, "probe")
-	for _, name := range []string{"sysrunc-fs", "sysrunc-oci-runtime", "sysrunc-oci-prep", "sysrunc-oci-hook", "probe"} {
+	for _, name := range []string{"sysrunc-fs", "sysrunc-fd-broker", "sysrunc-oci-runtime", "sysrunc-oci-prep", "sysrunc-oci-hook", "probe"} {
 		if info, err := os.Stat(filepath.Join(binDir, name)); err != nil || info.Mode()&0111 == 0 {
 			t.Fatalf("test binary %s is missing or not executable: %v", name, err)
 		}
@@ -97,7 +97,7 @@ func TestOCIRealFuseBrokerCrash(t *testing.T) {
 		return string(data)
 	}
 	brokerSocket := "/run/sysrunc/fd-broker.sock"
-	broker := exec.Command(filepath.Join(binDir, "sysrunc-fs"), "--fd-broker", brokerSocket)
+	broker := exec.Command(filepath.Join(binDir, "sysrunc-fd-broker"), brokerSocket)
 	broker.Stdout, broker.Stderr = brokerLog, brokerLog
 	if err := broker.Start(); err != nil {
 		t.Fatal(err)

@@ -181,26 +181,6 @@ func setupRunDir() error {
 
 // sysrunc-fs main function
 func main() {
-	if len(os.Args) == 3 && os.Args[1] == "--fd-broker-handoff" {
-		if err := seccomp.HandoffFDBrokerToSystemd(os.Args[2]); err != nil {
-			logrus.Fatal(err)
-		}
-		return
-	}
-	if len(os.Args) == 3 && os.Args[1] == "--fd-broker" {
-		broker, err := seccomp.NewFDBroker(os.Args[2])
-		if err != nil {
-			logrus.Fatal(err)
-		}
-		defer broker.Close()
-		if _, err := systemd.SdNotify(false, systemd.SdNotifyReady); err != nil {
-			logrus.Fatal(err)
-		}
-		if err := broker.Serve(); err != nil {
-			logrus.Fatal(err)
-		}
-		return
-	}
 	if len(os.Args) == 3 && os.Args[1] == "--worker" {
 		repair := func(ctx context.Context, req worker.RepairRequest) ([]string, error) {
 			devices := make([]recovery.Device, 0, len(req.Devices))

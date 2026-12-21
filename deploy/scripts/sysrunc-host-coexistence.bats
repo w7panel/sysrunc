@@ -13,7 +13,7 @@ setup() {
   host_k3s_containerd_conf_template_backup="$host_k3s_containerd_conf_template.orig"
   get_artifacts_dir() { echo "$test_root/artifacts"; }
   restart_k3s() { :; }
-  for name in sysrunc sysrunc-fs sysrunc-admission sysrunc-snapshotter sysrunc-oci-runtime sysrunc-oci-prep sysrunc-oci-hook; do
+  for name in sysrunc sysrunc-fs sysrunc-fd-broker sysrunc-admission sysrunc-snapshotter sysrunc-oci-runtime sysrunc-oci-prep sysrunc-oci-hook; do
     printf '#!/bin/sh\n' > "$test_root/artifacts/$name"
     chmod +x "$test_root/artifacts/$name"
   done

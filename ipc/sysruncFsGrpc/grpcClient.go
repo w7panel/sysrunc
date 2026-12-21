@@ -56,7 +56,10 @@ type ContainerData struct {
 }
 
 func unixConnect(addr string, t time.Duration) (net.Conn, error) {
-	unixAddr, err := net.ResolveUnixAddr("unix", sysFsGrpcSockAddr)
+	unixAddr, err := net.ResolveUnixAddr("unix", addr)
+	if err != nil {
+		return nil, err
+	}
 	conn, err := net.DialUnix("unix", nil, unixAddr)
 	return conn, err
 }
@@ -76,56 +79,8 @@ func connect() (*grpc.ClientConn, error) {
 	return conn, nil
 }
 
-func invokeStateChannel(ctx context.Context, conn *grpc.ClientConn, method string, request, response interface{}) error {
-	return conn.Invoke(ctx, "/protobuf.sysruncStateChannel/"+method, request, response)
-}
-
-func containerDataToPbData(data *ContainerData) (*pb.ContainerData, error) {
-	pbTime, err := ptypes.TimestampProto(data.Ctime)
-	if err != nil {
-		return nil, fmt.Errorf("time conversion error: %v", err)
-	}
-
-	return &pb.ContainerData{
-		Id:            data.Id,
-		CgroupData:    data.CgroupData,
-		Pidns:         data.Pidns,
-		InitStartTime: data.InitStartTime,
-		Netns:         data.Netns,
-		InitPid:       data.InitPid,
-		Ctime:         pbTime,
-		UidFirst:      data.UidFirst,
-		UidSize:       data.UidSize,
-		GidFirst:      data.GidFirst,
-		GidSize:       data.GidSize,
-		ProcRoPaths:   data.ProcRoPaths,
-		ProcMaskPaths: data.ProcMaskPaths,
-		Ticker:        data.Ticker,
-	}, nil
-}
-
-func pbDatatoContainerData(pbdata *pb.ContainerData) (*ContainerData, error) {
-	cTime, err := ptypes.Timestamp(pbdata.Ctime)
-	if err != nil {
-		return nil, fmt.Errorf("time conversion error: %v", err)
-	}
-
-	return &ContainerData{
-		Id:            pbdata.Id,
-		CgroupData:    pbdata.CgroupData,
-		Pidns:         pbdata.Pidns,
-		InitStartTime: pbdata.InitStartTime,
-		Netns:         pbdata.Netns,
-		InitPid:       pbdata.InitPid,
-		Ctime:         cTime,
-		UidFirst:      pbdata.UidFirst,
-		UidSize:       pbdata.UidSize,
-		GidFirst:      pbdata.GidFirst,
-		GidSize:       pbdata.GidSize,
-		ProcRoPaths:   pbdata.ProcRoPaths,
-		ProcMaskPaths: pbdata.ProcMaskPaths,
-		Ticker:        pbdata.Ticker,
-	}, nil
+func invokeLifecycle(ctx context.Context, conn *grpc.ClientConn, method string, request, response interface{}) error {
+	return conn.Invoke(ctx, "/protobuf.SysruncLifecycleV1/"+method, request, response)
 }
 
 // Pre-registers container creation in sysrunc-fs. Notice that this
@@ -142,12 +97,7 @@ func SendContainerPreRegistration(data *ContainerData) (err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), grpcTimeout)
 	defer cancel()
 
-	pbData, err := containerDataToPbData(data)
-	if err != nil {
-		return fmt.Errorf("convertion to protobuf data failed: %v", err)
-	}
-
-	err = invokeStateChannel(ctx, conn, "ContainerPreRegistration", pbData, &pb.Response{})
+	err = invokeLifecycle(ctx, conn, "PreRegister", &pb.PreRegisterRequest{Id: data.Id, Netns: data.Netns}, &pb.Response{})
 	if err != nil {
 		logrus.Warningf("Container %s pre-registration error: %s",
 			formatter.ContainerID{data.Id}, err)
@@ -169,12 +119,16 @@ func SendContainerRegistration(data *ContainerData) (err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), grpcTimeout)
 	defer cancel()
 
-	pbData, err := containerDataToPbData(data)
+	pbTime, err := ptypes.TimestampProto(data.Ctime)
 	if err != nil {
-		return fmt.Errorf("convertion to protobuf data failed: %v", err)
+		return fmt.Errorf("time conversion error: %w", err)
 	}
-
-	err = invokeStateChannel(ctx, conn, "ContainerRegistration", pbData, &pb.Response{})
+	err = invokeLifecycle(ctx, conn, "Register", &pb.RegisterRequest{
+		Id: data.Id, InitPid: data.InitPid, InitStartTime: data.InitStartTime, Ctime: pbTime,
+		UidFirst: data.UidFirst, UidSize: data.UidSize, GidFirst: data.GidFirst, GidSize: data.GidSize,
+		ProcRoPaths: data.ProcRoPaths, ProcMaskPaths: data.ProcMaskPaths,
+		CgroupData: data.CgroupData, Pidns: data.Pidns, Ticker: data.Ticker,
+	}, &pb.Response{})
 	if err != nil {
 		logrus.Warningf("Container %s registration error: %s",
 			formatter.ContainerID{data.Id}, err)
@@ -197,8 +151,8 @@ func SendContainerMount(data *ContainerData) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	return invokeStateChannel(ctx, conn, "ContainerMount",
-		&pb.ContainerData{Id: data.Id, InitPid: data.InitPid, RootReadonly: data.RootReadonly, Sysctl: data.Sysctl, SpecialMounts: data.SpecialMounts, FuseEnabled: data.FuseEnabled}, &pb.Response{})
+	return invokeLifecycle(ctx, conn, "Mount",
+		&pb.MountRequest{Id: data.Id, InitPid: data.InitPid, InitStartTime: data.InitStartTime, RootReadonly: data.RootReadonly, Sysctl: data.Sysctl, SpecialMounts: data.SpecialMounts, FuseEnabled: data.FuseEnabled}, &pb.Response{})
 }
 
 // Unregisters container from sysrunc-fs.
@@ -213,12 +167,7 @@ func SendContainerUnregistration(data *ContainerData) (err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), grpcTimeout)
 	defer cancel()
 
-	pbData, err := containerDataToPbData(data)
-	if err != nil {
-		return fmt.Errorf("convertion to protobuf data failed: %v", err)
-	}
-
-	err = invokeStateChannel(ctx, conn, "ContainerUnregistration", pbData, &pb.Response{})
+	err = invokeLifecycle(ctx, conn, "Unregister", &pb.UnregisterRequest{Id: data.Id, InitPid: data.InitPid, InitStartTime: data.InitStartTime}, &pb.Response{})
 	if err != nil {
 		return fmt.Errorf("failed to unregister container with sysrunc-fs: %v", err)
 	}
@@ -241,12 +190,11 @@ func SendContainerUpdate(data *ContainerData) (err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), grpcTimeout)
 	defer cancel()
 
-	pbData, err := containerDataToPbData(data)
+	pbTime, err := ptypes.TimestampProto(data.Ctime)
 	if err != nil {
-		return fmt.Errorf("convertion to protobuf data failed: %v", err)
+		return fmt.Errorf("time conversion error: %w", err)
 	}
-
-	err = invokeStateChannel(ctx, conn, "ContainerUpdate", pbData, &pb.Response{})
+	err = invokeLifecycle(ctx, conn, "Update", &pb.UpdateRequest{Id: data.Id, InitPid: data.InitPid, InitStartTime: data.InitStartTime, Ctime: pbTime}, &pb.Response{})
 	if err != nil {
 		logrus.Warningf("Container %s update error: %s",
 			formatter.ContainerID{data.Id}, err)

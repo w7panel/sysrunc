@@ -3,6 +3,7 @@ module github.com/w7panel/sysrunc/fs
 go 1.25.0
 
 require (
+	github.com/w7panel/sysrunc/libs/fsPolicy v0.0.0
 	bazil.org/fuse v0.0.0-00010101000000-000000000000
 	github.com/coreos/go-systemd v0.0.0-20191104093116-d3cd4ed1dbcf
 	github.com/hashicorp/go-immutable-radix v1.3.0

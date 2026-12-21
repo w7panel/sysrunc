@@ -144,9 +144,6 @@ stop_daemon() {
 		for proc in /proc/[0-9]*; do
 			[ -e "$proc/exe" ] || continue
 			[ "$(basename "$(readlink "$proc/exe" 2>/dev/null || true)" | sed "s/ (deleted)$//")" = "$3" ] || continue
-			# The broker uses the same executable but must outlive an FS
-			# manager replacement.
-			if [ "$3" = sysrunc-fs ] && tr "\000" " " <"$proc/cmdline" | grep -Fq -- --fd-broker; then continue; fi
 			[ "$(readlink "$proc/ns/mnt" 2>/dev/null || true)" = "$target_mnt" ] || continue
 			[ "$(readlink "$proc/ns/net" 2>/dev/null || true)" = "$target_net" ] || continue
 			kill "${proc##*/}" 2>/dev/null || true
@@ -161,8 +158,7 @@ stop_broker() {
 		target_net=$(readlink /proc/1/ns/net)
 		for proc in /proc/[0-9]*; do
 			[ -e "$proc/exe" ] || continue
-			[ "$(basename "$(readlink "$proc/exe" 2>/dev/null || true)" | sed "s/ (deleted)$//")" = sysrunc-fs ] || continue
-			tr "\000" " " <"$proc/cmdline" | grep -Fq -- --fd-broker || continue
+			[ "$(basename "$(readlink "$proc/exe" 2>/dev/null || true)" | sed "s/ (deleted)$//")" = sysrunc-fd-broker ] || continue
 			[ "$(readlink "$proc/ns/mnt" 2>/dev/null || true)" = "$target_mnt" ] || continue
 			[ "$(readlink "$proc/ns/net" 2>/dev/null || true)" = "$target_net" ] || continue
 			kill "${proc##*/}" 2>/dev/null || true
@@ -249,7 +245,7 @@ wait_for_snapshotter() {
 	die "timed out waiting for $snapshotter_socket"
 }
 
-for binary in sysrunc sysrunc-fs sysrunc-snapshotter rsync fusermount3 fuse-overlayfs; do
+for binary in sysrunc sysrunc-fs sysrunc-fd-broker sysrunc-snapshotter rsync fusermount3 fuse-overlayfs; do
 	[ -x "$bin_dir/$binary" ] || die "inner K3s Sysrunc binary is missing: $bin_dir/$binary"
 done
 [ -c /dev/fuse ] || die "inner K3s Sysrunc requires a /dev/fuse device"
@@ -458,7 +454,7 @@ if [ "$start_full_daemons" = "true" ]; then
 			die "FD broker disappeared while FS is live; restart CKM K3s before replacing the broker"
 		fi
 		runtime_shell 'rm -f "$1"' "$broker_socket"
-		start_runtime_daemon "$bin_dir/sysrunc-fs" --fd-broker "$broker_socket" >"$log_dir/sysrunc-fd-broker.log" 2>&1 &
+		start_runtime_daemon "$bin_dir/sysrunc-fd-broker" "$broker_socket" >"$log_dir/sysrunc-fd-broker.log" 2>&1 &
 		pid=$!
 		managed_pids="$managed_pids $pid"
 		managed_sockets="$managed_sockets $broker_socket"

@@ -10,41 +10,57 @@ import "google/protobuf/timestamp.proto";
 
 package protobuf;
 
-// Sysrunc FS registration service.
-service sysruncStateChannel {
-
-    rpc ContainerPreRegistration (ContainerData) returns (Response) {}
-    rpc ContainerRegistration (ContainerData) returns (Response) {}
-    rpc ContainerMount (ContainerData) returns (Response) {}
-    rpc ContainerUnregistration (ContainerData) returns (Response) {}
-    rpc ContainerUpdate (ContainerData) returns (Response) {}
+// Versioned lifecycle API. Each phase carries only the fields it consumes.
+service SysruncLifecycleV1 {
+    rpc PreRegister (PreRegisterRequest) returns (Response) {}
+    rpc Register (RegisterRequest) returns (Response) {}
+    rpc Mount (MountRequest) returns (Response) {}
+    rpc Update (UpdateRequest) returns (Response) {}
+    rpc Unregister (UnregisterRequest) returns (Response) {}
 }
 
-//
-// Request message sent by the runtime to sysrunc-fs during container
-// registration, unregistration and update phases.
-//
-message ContainerData {
-  string Id                       = 1;
-  int32 InitPid                   = 2;
-  string Hostname                 = 3;
-  google.protobuf.Timestamp Ctime = 4;
-  int32 UidFirst                  = 5;
-  int32 UidSize                   = 6;
-  int32 GidFirst                  = 7;
-  int32 GidSize                   = 8;
-  repeated string ProcRoPaths     = 9;
-  repeated string ProcMaskPaths   = 10;
-  string Netns                    = 11;
-  string CgroupData               = 12;
-  string Pidns                    = 13;
-  uint64 InitStartTime            = 14;
-  reserved 15;
-  bool Ticker                     = 16;
-  bool RootReadonly               = 17;
-  map<string, string> Sysctl       = 18;
-  string SpecialMounts             = 19;
-  bool FuseEnabled                 = 20;
+message PreRegisterRequest {
+  string id = 1;
+  string netns = 2;
+}
+
+message RegisterRequest {
+  string id = 1;
+  int32 init_pid = 2;
+  uint64 init_start_time = 3;
+  google.protobuf.Timestamp ctime = 4;
+  int32 uid_first = 5;
+  int32 uid_size = 6;
+  int32 gid_first = 7;
+  int32 gid_size = 8;
+  repeated string proc_ro_paths = 9;
+  repeated string proc_mask_paths = 10;
+  string cgroup_data = 11;
+  string pidns = 12;
+  bool ticker = 13;
+}
+
+message MountRequest {
+  string id = 1;
+  int32 init_pid = 2;
+  uint64 init_start_time = 3;
+  bool root_readonly = 4;
+  map<string, string> sysctl = 5;
+  string special_mounts = 6;
+  bool fuse_enabled = 7;
+}
+
+message UpdateRequest {
+  string id = 1;
+  int32 init_pid = 2;
+  uint64 init_start_time = 3;
+  google.protobuf.Timestamp ctime = 4;
+}
+
+message UnregisterRequest {
+  string id = 1;
+  int32 init_pid = 2;
+  uint64 init_start_time = 3;
 }
 
 // Response message sent from sysrunc-fs to the runtime.

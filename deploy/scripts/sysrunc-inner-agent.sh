@@ -100,6 +100,7 @@ status() {
 stage_payload() {
   [ -x "$image_bins/sysrunc" ] || die "missing sysrunc in image"
   [ -x "$image_bins/sysrunc-fs" ] || die "missing sysrunc-fs in image"
+  [ -x "$image_bins/sysrunc-fd-broker" ] || die "missing sysrunc-fd-broker in image"
   for name in sysrunc-oci-runtime sysrunc-oci-prep sysrunc-oci-hook; do
     [ -x "$image_bins/$name" ] || die "missing $name in image"
   done
@@ -112,7 +113,7 @@ stage_payload() {
   [ -r "$image_script" ] || die "missing sysrunc-inner-k3s.sh in image"
   # A content-derived release directory leaves running executables intact
   # while a new image is installed. The config names the exact release.
-  release=$({ sha256sum "$image_bins/sysrunc" "$image_bins/sysrunc-fs" "$image_bins/sysrunc-snapshotter" "$image_bins/fusermount3" "$image_bins/fuse-overlayfs" \
+  release=$({ sha256sum "$image_bins/sysrunc" "$image_bins/sysrunc-fs" "$image_bins/sysrunc-fd-broker" "$image_bins/sysrunc-snapshotter" "$image_bins/fusermount3" "$image_bins/fuse-overlayfs" \
     "$image_bins/sysrunc-oci-runtime" "$image_bins/sysrunc-oci-prep" "$image_bins/sysrunc-oci-hook" "$image_bins/rsync" "$image_script"; \
     printf 'upstream=%s\n' "$upstream_runtime"; } | sha256sum | cut -d ' ' -f 1)
   node_bin_dir=$node_agent_dir/releases/$release/bin/generic
