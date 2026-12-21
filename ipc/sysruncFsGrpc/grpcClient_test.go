@@ -16,11 +16,11 @@ func TestContainerMountRPC(t *testing.T) {
 	listener := bufconn.Listen(4096)
 	server := grpc.NewServer()
 	called := false
-	callbacks := CallbacksMap{ContainerMountMessage: func(_ context.Context, data *ContainerData) error {
+	handlers := Handlers{Mount: func(_ context.Context, data *ContainerData) error {
 		called = data.Id == "c1" && data.InitPid == 123 && data.Sysctl["net.ipv4.ip_forward"] == "1" && data.SpecialMounts == `{"paths":["/var/lib/kubelet"]}` && !data.FuseEnabled
 		return nil
 	}}
-	pb.RegisterSysruncLifecycleV1Server(server, &Server{Callbacks: callbacks})
+	pb.RegisterSysruncLifecycleV1Server(server, &Server{handlers: handlers})
 	go server.Serve(listener)
 	defer server.Stop()
 	defer listener.Close()
@@ -43,7 +43,7 @@ func TestRegisterPreservesProcessIdentity(t *testing.T) {
 	want := &pb.RegisterRequest{Id: "c1", InitPid: 123, InitStartTime: 456,
 		Ctime: timestamppb.New(time.Unix(1234, 0)), CgroupData: "0::/test\n", Pidns: "pid:[42]"}
 	called := false
-	server := &Server{Callbacks: CallbacksMap{ContainerRegisterMessage: func(_ context.Context, data *ContainerData) error {
+	server := &Server{handlers: Handlers{Register: func(_ context.Context, data *ContainerData) error {
 		called = true
 		if data.Id != want.Id || data.InitPid != want.InitPid || data.InitStartTime != want.InitStartTime ||
 			data.CgroupData != want.CgroupData || data.Pidns != want.Pidns || !data.Ctime.Equal(want.Ctime.AsTime()) {
@@ -61,9 +61,9 @@ func TestRegisterPreservesProcessIdentity(t *testing.T) {
 
 func TestLifecycleRejectsMissingProcessIdentityAndCancelledMount(t *testing.T) {
 	called := false
-	server := &Server{Callbacks: CallbacksMap{
-		ContainerRegisterMessage: func(context.Context, *ContainerData) error { called = true; return nil },
-		ContainerMountMessage:    func(context.Context, *ContainerData) error { called = true; return nil },
+	server := &Server{handlers: Handlers{
+		Register: func(context.Context, *ContainerData) error { called = true; return nil },
+		Mount:    func(context.Context, *ContainerData) error { called = true; return nil },
 	}}
 	if _, err := server.Register(context.Background(), &pb.RegisterRequest{Id: "c1", InitPid: 123}); err == nil {
 		t.Fatal("registration accepted missing process start time")

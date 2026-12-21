@@ -87,12 +87,12 @@ func (ips *ipcService) Setup(
 	ips.fuseMp = fuseMp
 
 	// Instantiate a grpcServer for inter-process communication.
-	ips.grpcServer = grpc.NewServer(&grpc.CallbacksMap{
-		grpc.ContainerPreRegisterMessage: func(_ context.Context, data *grpc.ContainerData) error { return ContainerPreRegister(ips, data) },
-		grpc.ContainerRegisterMessage:    func(_ context.Context, data *grpc.ContainerData) error { return ContainerRegister(ips, data) },
-		grpc.ContainerMountMessage:       func(ctx context.Context, data *grpc.ContainerData) error { return ips.containerMount(ctx, data) },
-		grpc.ContainerUnregisterMessage:  func(_ context.Context, data *grpc.ContainerData) error { return ContainerUnregister(ips, data) },
-		grpc.ContainerUpdateMessage:      func(_ context.Context, data *grpc.ContainerData) error { return ContainerUpdate(ips, data) },
+	ips.grpcServer = grpc.NewServer(grpc.Handlers{
+		PreRegister: func(_ context.Context, data *grpc.ContainerData) error { return ContainerPreRegister(ips, data) },
+		Register:    func(_ context.Context, data *grpc.ContainerData) error { return ContainerRegister(ips, data) },
+		Mount:       func(ctx context.Context, data *grpc.ContainerData) error { return ips.containerMount(ctx, data) },
+		Unregister:  func(_ context.Context, data *grpc.ContainerData) error { return ContainerUnregister(ips, data) },
+		Update:      func(_ context.Context, data *grpc.ContainerData) error { return ContainerUpdate(ips, data) },
 	})
 
 	logrus.Infof("Listening on %v", ips.grpcServer.GetAddr())

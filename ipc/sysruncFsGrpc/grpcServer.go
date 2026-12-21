@@ -40,43 +40,23 @@ import (
 
 const sysFsGrpcSockAddr = "/run/sysrunc/sysfs.sock"
 
-const (
-	Unknown MessageType = iota
-	ContainerPreRegisterMessage
-	ContainerRegisterMessage
-	ContainerUnregisterMessage
-	ContainerUpdateMessage
-	ContainerMountMessage
-	MaxSupportedMessage
-)
-
-var messageTypeStrings = [...]string{
-	"Unknown",
-	"ContainerPreRegister",
-	"ContainerRegister",
-	"ContainerUnregister",
-	"ContainerUpdate",
-	"ContainerMount",
-}
-
-type MessageType uint16
-
 type Callback func(context.Context, *ContainerData) error
 
-type CallbacksMap = map[MessageType]Callback
+type Handlers struct {
+	PreRegister Callback
+	Register    Callback
+	Mount       Callback
+	Update      Callback
+	Unregister  Callback
+}
 
 type Server struct {
 	pb.UnimplementedSysruncLifecycleV1Server
-	server    *grpc.Server
-	Callbacks CallbacksMap
+	server   *grpc.Server
+	handlers Handlers
 }
 
-func NewServer(cb *CallbacksMap) *Server {
-
-	if cb == nil {
-		return nil
-	}
-
+func NewServer(handlers Handlers) *Server {
 	if err := os.RemoveAll(sysFsGrpcSockAddr); err != nil {
 		return nil
 	}
@@ -85,16 +65,7 @@ func NewServer(cb *CallbacksMap) *Server {
 		return nil
 	}
 
-	newServer := &Server{
-		server:    grpc.NewServer(),
-		Callbacks: make(map[MessageType]Callback),
-	}
-
-	for ctype, cval := range *cb {
-		newServer.Callbacks[ctype] = cval
-	}
-
-	return newServer
+	return &Server{server: grpc.NewServer(), handlers: handlers}
 }
 
 func (s *Server) Init() error {
@@ -125,22 +96,11 @@ func (s *Server) GetAddr() string {
 	return sysFsGrpcSockAddr
 }
 
-// TODO: To be implemented in the future if needed.
-func (s *Server) CallbackRegister(c *Callback) {
-
-}
-
-// TODO: To be implemented in the future if needed.
-func (s *Server) CallbackUnregister(c *Callback) {
-
-}
-
-func (s *Server) runLifecycleCallback(ctx context.Context, mtype MessageType, data *ContainerData) (*pb.Response, error) {
+func (s *Server) runLifecycleCallback(ctx context.Context, cb Callback, data *ContainerData) (*pb.Response, error) {
 	if data.Id == "" {
 		return nil, grpcStatus.Error(grpcCodes.InvalidArgument, "container id is required")
 	}
-	cb, ok := s.Callbacks[mtype]
-	if !ok {
+	if cb == nil {
 		return nil, grpcStatus.Error(grpcCodes.Unimplemented, "lifecycle callback unavailable")
 	}
 	if err := ctx.Err(); err != nil {
@@ -156,7 +116,7 @@ func (s *Server) PreRegister(ctx context.Context, req *pb.PreRegisterRequest) (*
 	if req == nil {
 		return nil, grpcStatus.Error(grpcCodes.InvalidArgument, "request is required")
 	}
-	return s.runLifecycleCallback(ctx, ContainerPreRegisterMessage, &ContainerData{Id: req.Id, Netns: req.Netns})
+	return s.runLifecycleCallback(ctx, s.handlers.PreRegister, &ContainerData{Id: req.Id, Netns: req.Netns})
 }
 
 func (s *Server) Register(ctx context.Context, req *pb.RegisterRequest) (*pb.Response, error) {
@@ -167,7 +127,7 @@ func (s *Server) Register(ctx context.Context, req *pb.RegisterRequest) (*pb.Res
 	if req.Ctime != nil {
 		ctime = req.Ctime.AsTime()
 	}
-	return s.runLifecycleCallback(ctx, ContainerRegisterMessage, &ContainerData{
+	return s.runLifecycleCallback(ctx, s.handlers.Register, &ContainerData{
 		Id: req.Id, InitPid: req.InitPid, InitStartTime: req.InitStartTime, Ctime: ctime,
 		UidFirst: req.UidFirst, UidSize: req.UidSize, GidFirst: req.GidFirst, GidSize: req.GidSize,
 		ProcRoPaths: req.ProcRoPaths, ProcMaskPaths: req.ProcMaskPaths,
@@ -179,7 +139,7 @@ func (s *Server) Mount(ctx context.Context, req *pb.MountRequest) (*pb.Response,
 	if req == nil || req.InitPid <= 0 || req.InitStartTime == 0 {
 		return nil, grpcStatus.Error(grpcCodes.InvalidArgument, "container mount identity is required")
 	}
-	return s.runLifecycleCallback(ctx, ContainerMountMessage, &ContainerData{
+	return s.runLifecycleCallback(ctx, s.handlers.Mount, &ContainerData{
 		Id: req.Id, InitPid: req.InitPid, InitStartTime: req.InitStartTime,
 		RootReadonly: req.RootReadonly, Sysctl: req.Sysctl,
 		SpecialMounts: req.SpecialMounts, FuseEnabled: req.FuseEnabled,
@@ -194,7 +154,7 @@ func (s *Server) Update(ctx context.Context, req *pb.UpdateRequest) (*pb.Respons
 	if req.Ctime != nil {
 		ctime = req.Ctime.AsTime()
 	}
-	return s.runLifecycleCallback(ctx, ContainerUpdateMessage, &ContainerData{
+	return s.runLifecycleCallback(ctx, s.handlers.Update, &ContainerData{
 		Id: req.Id, InitPid: req.InitPid, InitStartTime: req.InitStartTime, Ctime: ctime,
 	})
 }
@@ -203,7 +163,7 @@ func (s *Server) Unregister(ctx context.Context, req *pb.UnregisterRequest) (*pb
 	if req == nil || req.InitPid <= 0 || req.InitStartTime == 0 {
 		return nil, grpcStatus.Error(grpcCodes.InvalidArgument, "container process identity is required")
 	}
-	return s.runLifecycleCallback(ctx, ContainerUnregisterMessage, &ContainerData{
+	return s.runLifecycleCallback(ctx, s.handlers.Unregister, &ContainerData{
 		Id: req.Id, InitPid: req.InitPid, InitStartTime: req.InitStartTime,
 	})
 }

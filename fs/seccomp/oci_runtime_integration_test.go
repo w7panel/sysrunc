@@ -76,18 +76,18 @@ func TestOCIRuntimeSeccompListenerIntegration(t *testing.T) {
 		events[id] = append(events[id], event)
 		eventsMu.Unlock()
 	}
-	callbacks := fsgrpc.CallbacksMap{
-		fsgrpc.ContainerPreRegisterMessage: func(_ context.Context, data *fsgrpc.ContainerData) error {
+	handlers := fsgrpc.Handlers{
+		PreRegister: func(_ context.Context, data *fsgrpc.ContainerData) error {
 			record(data.Id, "pre-register")
 			return nil
 		},
-		fsgrpc.ContainerRegisterMessage: func(_ context.Context, data *fsgrpc.ContainerData) error {
+		Register: func(_ context.Context, data *fsgrpc.ContainerData) error {
 			container.initPID.Store(uint32(data.InitPid))
 			container.registered.Store(true)
 			record(data.Id, "register")
 			return nil
 		},
-		fsgrpc.ContainerMountMessage: func(_ context.Context, data *fsgrpc.ContainerData) error {
+		Mount: func(_ context.Context, data *fsgrpc.ContainerData) error {
 			if data.RootReadonly {
 				record(data.Id, "mount-readonly")
 			} else if data.SpecialMounts != "" {
@@ -98,7 +98,7 @@ func TestOCIRuntimeSeccompListenerIntegration(t *testing.T) {
 			return nil
 		},
 	}
-	bridge := fsgrpc.NewServer(&callbacks)
+	bridge := fsgrpc.NewServer(handlers)
 	if bridge == nil {
 		t.Fatal("cannot initialize FS registration server")
 	}
