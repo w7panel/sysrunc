@@ -35,18 +35,22 @@ import (
 )
 
 type ipcService struct {
-	operationsMu  sync.Mutex
-	operations    map[string]*containerOperation
-	watchMu       sync.Mutex
-	watches       map[string]*containerExitWatch
-	grpcServer    *grpc.Server
-	css           domain.ContainerStateServiceIface
-	prs           domain.ProcessServiceIface
-	ios           domain.IOServiceIface
-	workers       *worker.Supervisor
-	checkpoint    func() error
-	fuseMp        string
-	procSnapshots interface {
+	operationsMu   sync.Mutex
+	operations     map[string]*containerOperation
+	tombstonesMu   sync.Mutex
+	tombstones     map[string]unregisterTombstone
+	tombstoneOrder []tombstoneEntry
+	nextTombstone  uint64
+	watchMu        sync.Mutex
+	watches        map[string]*containerExitWatch
+	grpcServer     *grpc.Server
+	css            domain.ContainerStateServiceIface
+	prs            domain.ProcessServiceIface
+	ios            domain.IOServiceIface
+	workers        *worker.Supervisor
+	checkpoint     func() error
+	fuseMp         string
+	procSnapshots  interface {
 		PrepareProcSnapshots(string)
 		DropProcSnapshots(string, bool)
 	}
@@ -121,6 +125,7 @@ func ContainerPreRegister(ctx interface{}, data *grpc.ContainerData) error {
 		}
 		return err
 	}
+	ipcService.forgetUnregister(data.Id)
 
 	return nil
 }
@@ -248,9 +253,7 @@ func ContainerUnregister(ctx interface{}, data *grpc.ContainerData) error {
 	// Identify the container being unregistered.
 	cntr := ipcService.css.ContainerLookupById(data.Id)
 	if cntr == nil {
-		// Retrying an already completed teardown is harmless when the caller
-		// supplied the full process identity required by the lifecycle RPC.
-		if data.InitPid > 0 && data.InitStartTime != 0 {
+		if ipcService.wasUnregistered(data) {
 			return ipcService.checkpointState()
 		}
 		return grpcStatus.Errorf(
@@ -258,6 +261,9 @@ func ContainerUnregister(ctx interface{}, data *grpc.ContainerData) error {
 			"Container %s not found",
 			data.Id,
 		)
+	}
+	if data.InitPid > 0 && data.InitStartTime != 0 && cntr.InitPid() == 0 {
+		return grpcStatus.Errorf(grpcCodes.FailedPrecondition, "container %q has not registered its process", data.Id)
 	}
 	if err := checkProcessIdentity(cntr, data); err != nil {
 		return err
@@ -276,6 +282,7 @@ func (ipcService *ipcService) unregisterContainerLocked(cntr domain.ContainerIfa
 	if err != nil {
 		return err
 	}
+	ipcService.rememberUnregister(cntr)
 	if ipcService.workers != nil {
 		ipcService.workers.Unregister(cntr.ID())
 	}

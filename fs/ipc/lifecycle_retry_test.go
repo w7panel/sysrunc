@@ -11,11 +11,42 @@ import (
 	"github.com/w7panel/sysrunc/fs/state"
 	grpc "github.com/w7panel/sysrunc/ipc/sysruncFsGrpc"
 	"golang.org/x/sys/unix"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 type retryState struct {
 	*mocks.ContainerStateServiceIface
 	container domain.ContainerIface
+}
+
+func TestUnregisterRetryRequiresMatchingTombstone(t *testing.T) {
+	base := state.NewContainerStateService()
+	cntr := base.ContainerCreate("removed", 123, time.Now(), 0, 0, 0, 0, nil, nil, base)
+	cntr.(domain.ResourceIdentityContainer).SetResourceIdentity(domain.ResourceIdentity{InitStartTime: 456})
+	css := &mocks.ContainerStateServiceIface{}
+	css.On("ContainerLookupById", "removed").Return(nil).Twice()
+	ips := &ipcService{css: css}
+	ips.rememberUnregister(cntr)
+	if err := ContainerUnregister(ips, &grpc.ContainerData{Id: "removed", InitPid: 123, InitStartTime: 456}); err != nil {
+		t.Fatalf("matching retry: %v", err)
+	}
+	if code := status.Code(ContainerUnregister(ips, &grpc.ContainerData{Id: "removed", InitPid: 123, InitStartTime: 457})); code != codes.NotFound {
+		t.Fatalf("wrong process identity returned %v", code)
+	}
+	css.AssertExpectations(t)
+}
+
+func TestUnregisterCannotRemoveNewPreRegistration(t *testing.T) {
+	base := state.NewContainerStateService()
+	pending := base.ContainerCreate("reused", 0, time.Time{}, 0, 0, 0, 0, nil, nil, base)
+	css := &mocks.ContainerStateServiceIface{}
+	css.On("ContainerLookupById", "reused").Return(pending)
+	ips := &ipcService{css: css}
+	if code := status.Code(ContainerUnregister(ips, &grpc.ContainerData{Id: "reused", InitPid: 123, InitStartTime: 456})); code != codes.FailedPrecondition {
+		t.Fatalf("unregister before process registration returned %v", code)
+	}
+	css.AssertExpectations(t)
 }
 
 func (s *retryState) DuplicateInitPidFd(string) (domain.ContainerIface, int, error) {

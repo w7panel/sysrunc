@@ -101,13 +101,13 @@ func TestLifecycleUpdateRejectsOutOfOrderTime(t *testing.T) {
 	css.AssertExpectations(t)
 }
 
-func TestLifecycleUnregisterRetryAfterTeardown(t *testing.T) {
+func TestLifecycleRejectsUnregisterWithoutPriorTeardown(t *testing.T) {
 	css := &mocks.ContainerStateServiceIface{}
 	css.On("ContainerLookupById", "removed").Return(nil)
 	ips := ipc.NewIpcService()
 	ips.Setup(css, nil, nil, "/var/lib/sysruncfs")
-	if err := ipc.ContainerUnregister(ips, &grpc.ContainerData{Id: "removed", InitPid: 123, InitStartTime: 456}); err != nil {
-		t.Fatalf("retry unregister: %v", err)
+	if code := status.Code(ipc.ContainerUnregister(ips, &grpc.ContainerData{Id: "removed", InitPid: 123, InitStartTime: 456})); code != codes.NotFound {
+		t.Fatalf("unknown unregister returned %v, want NotFound", code)
 	}
 	css.AssertExpectations(t)
 }
