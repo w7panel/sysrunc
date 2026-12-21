@@ -5397,3 +5397,5 @@ Pod 父 cgroup 的 0 ms 经过正向校验：一只 runc 直连 Pod 执行 1000 
 随后将 RPC 取消对 helper 的处理改为先发 `SIGTERM`，由 helper 检查取消并回滚本次挂载；15 秒内仍未退出才由父进程强制终止。在 218 宿主的隔离 mount namespace 中又运行了真实 re-exec helper 故障注入：首个特殊目录挂载成功后故意给出无效的第二项，helper 返回错误且首个挂载被撤销。该测试覆盖普通错误回滚；不把它当作内核不可中断调用期间的强制终止保证。修改后的最终二进制再次通过 runc/crun 完整 OCI 子用例及各自的 broker 崩溃恢复测试；原有 34 个 FS 注解 Pod 全部 Ready，重启数合计 16，broker FD Store 为 77。
 
 最终本地安装镜像 `ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:it-218-refactor-20261221-4d6d35d` 已构建，镜像 ID 为 `sha256:2292980cf633736db90723494c0119d273cb638c10feead520a060b18263226e`。该镜像尚未推送 CCR，也未用于 218 Helm release；因此上述隔离结果不代替新版本 K3s、Docker、systemd 和 L2 rootfs 集群验收。
+
+后续发现客户端仍对每个生命周期阶段新建 gRPC 连接，已在 `9a9a14e` 改为进程内复用一条可自动重连的连接。`ipc` 和 FS 的相关测试、`make test`、`make build`、`make chart` 及 IPC race 测试通过。本地镜像已重建为 `ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:it-218-refactor-20261221-9a9a14e`，镜像 ID 为 `sha256:2a1be47ad1229a72a14593b50687ec2e64be7cb00e771867c61759667e9bfc49`。此镜像尚未推送，也尚未安装到 218；前述真实 FUSE 结果对应连接复用改动之前的二进制。
