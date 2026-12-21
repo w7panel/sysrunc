@@ -56,6 +56,18 @@ type ipcService struct {
 	}
 }
 
+type lifecycleCall struct {
+	service *ipcService
+	ctx     context.Context
+}
+
+func lifecycleService(arg interface{}) (*ipcService, context.Context) {
+	if call, ok := arg.(lifecycleCall); ok {
+		return call.service, call.ctx
+	}
+	return arg.(*ipcService), context.Background()
+}
+
 // SetWorkers attaches the process supervisor without changing the public
 // IpcServiceIface used by existing service implementations and tests.
 func (ips *ipcService) SetWorkers(workers *worker.Supervisor) { ips.workers = workers }
@@ -94,11 +106,19 @@ func (ips *ipcService) Setup(
 
 	// Instantiate a grpcServer for inter-process communication.
 	ips.grpcServer = grpc.NewServer(grpc.Handlers{
-		PreRegister: func(_ context.Context, data *grpc.ContainerData) error { return ContainerPreRegister(ips, data) },
-		Register:    func(_ context.Context, data *grpc.ContainerData) error { return ContainerRegister(ips, data) },
-		Mount:       func(ctx context.Context, data *grpc.ContainerData) error { return ips.containerMount(ctx, data) },
-		Unregister:  func(_ context.Context, data *grpc.ContainerData) error { return ContainerUnregister(ips, data) },
-		Update:      func(_ context.Context, data *grpc.ContainerData) error { return ContainerUpdate(ips, data) },
+		PreRegister: func(ctx context.Context, data *grpc.ContainerData) error {
+			return ContainerPreRegister(lifecycleCall{ips, ctx}, data)
+		},
+		Register: func(ctx context.Context, data *grpc.ContainerData) error {
+			return ContainerRegister(lifecycleCall{ips, ctx}, data)
+		},
+		Mount: func(ctx context.Context, data *grpc.ContainerData) error { return ips.containerMount(ctx, data) },
+		Unregister: func(ctx context.Context, data *grpc.ContainerData) error {
+			return ContainerUnregister(lifecycleCall{ips, ctx}, data)
+		},
+		Update: func(ctx context.Context, data *grpc.ContainerData) error {
+			return ContainerUpdate(lifecycleCall{ips, ctx}, data)
+		},
 	})
 
 	logrus.Infof("Listening on %v", ips.grpcServer.GetAddr())
@@ -110,15 +130,19 @@ func (ips *ipcService) Init() error {
 
 func ContainerPreRegister(ctx interface{}, data *grpc.ContainerData) error {
 
-	ipcService := ctx.(*ipcService)
-	defer ipcService.lockContainer(data.Id)()
+	ipcService, callCtx := lifecycleService(ctx)
+	unlock, err := ipcService.lockContainerContext(callCtx, data.Id)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	if ipcService.workers != nil {
 		if err := ipcService.workers.PreRegister(data.Id, data.Netns); err != nil {
 			return err
 		}
 	}
 
-	err := ipcService.css.ContainerPreRegister(data.Id, data.Netns)
+	err = ipcService.css.ContainerPreRegister(data.Id, data.Netns)
 	if err != nil {
 		if ipcService.workers != nil {
 			ipcService.workers.AbortPreRegister(data.Id)
@@ -132,8 +156,12 @@ func ContainerPreRegister(ctx interface{}, data *grpc.ContainerData) error {
 
 func ContainerRegister(ctx interface{}, data *grpc.ContainerData) error {
 
-	ipcService := ctx.(*ipcService)
-	defer ipcService.lockContainer(data.Id)()
+	ipcService, callCtx := lifecycleService(ctx)
+	unlock, err := ipcService.lockContainerContext(callCtx, data.Id)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	// A lost RPC response must not create a second FUSE server. The remaining
 	// registration steps are safe to replay after a checkpoint or watch error.
 	registered := false
@@ -203,7 +231,11 @@ func ContainerMount(ctx interface{}, data *grpc.ContainerData) error {
 }
 
 func (ips *ipcService) containerMount(ctx context.Context, data *grpc.ContainerData) error {
-	defer ips.lockContainer(data.Id)()
+	unlock, err := ips.lockContainerContext(ctx, data.Id)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	cntr := ips.css.ContainerLookupById(data.Id)
 	if cntr != nil {
 		if identified, ok := cntr.(domain.ResourceIdentityContainer); ok {
@@ -221,7 +253,7 @@ func (ips *ipcService) containerMount(ctx context.Context, data *grpc.ContainerD
 	}
 	mountCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
-	if err := recovery.MountContainerResources(mountCtx, ips.fuseMp, data.Id, int(data.InitPid), data.RootReadonly, data.Sysctl, data.SpecialMounts, data.FuseEnabled); err != nil {
+	if err := recovery.MountContainerResources(mountCtx, ips.fuseMp, data.Id, int(data.InitPid), data.InitStartTime, data.RootReadonly, data.Sysctl, data.SpecialMounts, data.FuseEnabled); err != nil {
 		return err
 	}
 	if cntr == nil {
@@ -247,8 +279,12 @@ func (ips *ipcService) containerMount(ctx context.Context, data *grpc.ContainerD
 
 func ContainerUnregister(ctx interface{}, data *grpc.ContainerData) error {
 
-	ipcService := ctx.(*ipcService)
-	defer ipcService.lockContainer(data.Id)()
+	ipcService, callCtx := lifecycleService(ctx)
+	unlock, err := ipcService.lockContainerContext(callCtx, data.Id)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 
 	// Identify the container being unregistered.
 	cntr := ipcService.css.ContainerLookupById(data.Id)
@@ -299,8 +335,12 @@ func (ipcService *ipcService) unregisterContainerLocked(cntr domain.ContainerIfa
 
 func ContainerUpdate(ctx interface{}, data *grpc.ContainerData) error {
 
-	ipcService := ctx.(*ipcService)
-	defer ipcService.lockContainer(data.Id)()
+	ipcService, callCtx := lifecycleService(ctx)
+	unlock, err := ipcService.lockContainerContext(callCtx, data.Id)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	if data.InitPid > 0 && data.InitStartTime != 0 {
 		current := ipcService.css.ContainerLookupById(data.Id)
 		if current == nil || !current.IsRegistrationCompleted() {
@@ -329,7 +369,7 @@ func ContainerUpdate(ctx interface{}, data *grpc.ContainerData) error {
 		ipcService.css,
 	)
 
-	err := ipcService.css.ContainerUpdate(cntr)
+	err = ipcService.css.ContainerUpdate(cntr)
 	if err != nil {
 		return err
 	}

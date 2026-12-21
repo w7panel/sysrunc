@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 
 	"github.com/w7panel/sysrunc/fs/nsenter"
@@ -56,12 +57,34 @@ func openFuseDeviceMount() (*os.File, error) {
 	return os.NewFile(uintptr(fd), fuseDevicePath), nil
 }
 
+func containerProcessStartTime(pid int) (uint64, error) {
+	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if err != nil {
+		return 0, err
+	}
+	// comm is enclosed in parentheses and may itself contain spaces or ')'.
+	end := bytes.LastIndexByte(data, ')')
+	if end < 0 || end+2 > len(data) {
+		return 0, fmt.Errorf("malformed process stat")
+	}
+	fields := strings.Fields(string(data[end+1:]))
+	// The fields after comm start at field 3; starttime is field 22.
+	if len(fields) <= 19 {
+		return 0, fmt.Errorf("process stat has no start time")
+	}
+	value, err := strconv.ParseUint(fields[19], 10, 64)
+	if err != nil || value == 0 {
+		return 0, fmt.Errorf("invalid process start time %q: %v", fields[19], err)
+	}
+	return value, nil
+}
+
 // MountContainerResources attaches FUSE and persistent special-directory mounts to
 // a paused container. The helper joins the container's mount namespace and, when
 // applying sysctls, the namespaces that give those keys their values. The
 // daemon never changes its own namespace.
-func MountContainerResources(ctx context.Context, mountpoint, id string, pid int, readonly bool, sysctl map[string]string, special string, fuseEnabled bool) error {
-	if id == "" || id == "." || id == ".." || id != filepath.Base(id) || strings.ContainsAny(id, "/\x00") || pid <= 0 {
+func MountContainerResources(ctx context.Context, mountpoint, id string, pid int, startTime uint64, readonly bool, sysctl map[string]string, special string, fuseEnabled bool) error {
+	if id == "" || id == "." || id == ".." || id != filepath.Base(id) || strings.ContainsAny(id, "/\x00") || pid <= 0 || startTime == 0 {
 		return fmt.Errorf("invalid container mount identity")
 	}
 	if readonly && len(sysctl) != 0 {
@@ -73,6 +96,24 @@ func MountContainerResources(ctx context.Context, mountpoint, id string, pid int
 			return nil, err
 		}
 		return os.NewFile(uintptr(fd), path), nil
+	}
+	pidfd, err := unix.PidfdOpen(pid, 0)
+	if err != nil {
+		return err
+	}
+	pidFile := os.NewFile(uintptr(pidfd), "container pidfd")
+	files := []*os.File{pidFile}
+	defer func() {
+		for _, f := range files {
+			_ = f.Close()
+		}
+	}()
+	actualStart, err := containerProcessStartTime(pid)
+	if err != nil {
+		return fmt.Errorf("read container process identity: %w", err)
+	}
+	if actualStart != startTime {
+		return fmt.Errorf("container %q process start time changed: expected %d, got %d", id, startTime, actualStart)
 	}
 	ns, err := openFile(fmt.Sprintf("/proc/%d/ns/mnt", pid), unix.O_RDONLY)
 	if err != nil {
@@ -92,22 +133,16 @@ func MountContainerResources(ctx context.Context, mountpoint, id string, pid int
 		_ = ns.Close()
 		return fmt.Errorf("container %q shares the FS mount namespace", id)
 	}
-	files := []*os.File{ns}
-	defer func() {
-		for _, f := range files {
-			_ = f.Close()
-		}
-	}()
+	// ExtraFiles requires the mount namespace at descriptor 3 and root at 4.
+	files = append(files[:0], ns, pidFile)
 	root, err := openFile(fmt.Sprintf("/proc/%d/root", pid), unix.O_PATH|unix.O_DIRECTORY)
 	if err != nil {
 		return err
 	}
-	files = append(files, root)
-	pidfd, err := unix.PidfdOpen(pid, 0)
-	if err != nil {
-		return err
+	files = []*os.File{ns, root, pidFile}
+	if err := processAlive(pidfd); err != nil {
+		return fmt.Errorf("container %q exited while opening mount namespace: %w", id, err)
 	}
-	files = append(files, os.NewFile(uintptr(pidfd), "container pidfd"))
 	if !readonly && fuseEnabled {
 		device, err := openFuseDeviceMount()
 		if err != nil {
@@ -202,7 +237,7 @@ func MountContainerResources(ctx context.Context, mountpoint, id string, pid int
 }
 
 // RunContainerMountHelper runs in a short-lived re-exec process.
-func RunContainerMountHelper() error {
+func RunContainerMountHelper() (retErr error) {
 	var plan containerMountPlan
 	if err := json.NewDecoder(os.Stdin).Decode(&plan); err != nil {
 		return err
@@ -220,9 +255,23 @@ func RunContainerMountHelper() error {
 	if err := unix.Setns(3, unix.CLONE_NEWNS); err != nil {
 		return fmt.Errorf("enter container mount namespace: %w", err)
 	}
+	// A retry may enter a namespace with some mounts from the previous attempt.
+	// Roll back only mounts installed by this invocation, in reverse order.
+	var installed []installedContainerMount
+	defer func() {
+		if retErr != nil {
+			if err := rollbackContainerMounts(4, installed); err != nil {
+				retErr = fmt.Errorf("%w; rollback: %v", retErr, err)
+			}
+		}
+	}()
 	if !plan.Readonly && plan.FuseEnabled {
-		if err := prepareContainerFuseDevice(4, 6); err != nil {
+		mounted, err := prepareContainerFuseDeviceMount(4, 6)
+		if err != nil {
 			return fmt.Errorf("prepare container FUSE device: %w", err)
+		}
+		if mounted {
+			installed = append(installed, installedContainerMount{path: fuseDevicePath})
 		}
 	}
 	for i, path := range plan.SpecialPaths {
@@ -236,9 +285,13 @@ func RunContainerMountHelper() error {
 		if err != nil {
 			return fmt.Errorf("open special destination %q: %w", path, err)
 		}
-		err = unix.MoveMount(plan.SpecialStartFD+i, "", target, "", unix.MOVE_MOUNT_F_EMPTY_PATH|unix.MOVE_MOUNT_T_EMPTY_PATH)
+		var mounted bool
+		mounted, err = moveContainerMountIfNeeded(4, plan.SpecialStartFD+i, target, path)
 		unix.Close(target)
 		if err == nil {
+			if mounted {
+				installed = append(installed, installedContainerMount{path: path})
+			}
 			target, err = openRootPath(4, path)
 			if err == nil {
 				err = unix.MountSetattr(target, "", unix.AT_EMPTY_PATH|unix.AT_RECURSIVE, &unix.MountAttr{Propagation: specialMountPropagation(path)})
@@ -269,7 +322,11 @@ func RunContainerMountHelper() error {
 						&unix.MountAttr{Attr_set: unix.MOUNT_ATTR_RDONLY})
 				}
 			} else {
-				err = unix.MoveMount(7+i, "", target, "", unix.MOVE_MOUNT_F_EMPTY_PATH|unix.MOVE_MOUNT_T_EMPTY_PATH)
+				var mounted bool
+				mounted, err = moveContainerMountIfNeeded(4, 7+i, target, path)
+				if mounted {
+					installed = append(installed, installedContainerMount{path: path})
+				}
 			}
 		}
 		_ = unix.Close(target)
@@ -281,6 +338,84 @@ func RunContainerMountHelper() error {
 		if err := applyContainerSysctls(plan); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+type installedContainerMount struct{ path string }
+
+// Compare the root inode as well as the mount boundary. A cloned mount gets a
+// new mount ID, but retains the source device and inode. An unrelated mount at
+// the destination must never be covered by a retry.
+func moveContainerMountIfNeeded(rootfd, sourcefd, targetfd int, path string) (bool, error) {
+	parent, err := openRootPath(rootfd, filepath.Dir(path))
+	if err != nil {
+		return false, err
+	}
+	defer unix.Close(parent)
+	parentID, err := fuseDeviceMountID(parent)
+	if err != nil {
+		return false, err
+	}
+	targetID, err := fuseDeviceMountID(targetfd)
+	if err != nil {
+		return false, err
+	}
+	if parentID != targetID {
+		var source, target unix.Stat_t
+		if err := unix.Fstat(sourcefd, &source); err != nil {
+			return false, err
+		}
+		if err := unix.Fstat(targetfd, &target); err != nil {
+			return false, err
+		}
+		if source.Dev == target.Dev && source.Ino == target.Ino {
+			return false, nil
+		}
+		// OCI runtimes install a separate procfs bind mount at /proc/sys.
+		// Replacing exactly that kernel mount is part of the FS setup; any
+		// other occupied destination remains an error.
+		if path == "/proc/sys" {
+			var sourceFS, targetFS unix.Statfs_t
+			if err := unix.Fstatfs(sourcefd, &sourceFS); err != nil {
+				return false, err
+			}
+			if err := unix.Fstatfs(targetfd, &targetFS); err != nil {
+				return false, err
+			}
+			if sourceFS.Type == unix.FUSE_SUPER_MAGIC && targetFS.Type == unix.PROC_SUPER_MAGIC {
+				if err := unix.MoveMount(sourcefd, "", targetfd, "", unix.MOVE_MOUNT_F_EMPTY_PATH|unix.MOVE_MOUNT_T_EMPTY_PATH); err != nil {
+					return false, err
+				}
+				return true, nil
+			}
+		}
+		return false, fmt.Errorf("destination %q is occupied by a different mount", path)
+	}
+	if err := unix.MoveMount(sourcefd, "", targetfd, "", unix.MOVE_MOUNT_F_EMPTY_PATH|unix.MOVE_MOUNT_T_EMPTY_PATH); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func rollbackContainerMounts(rootfd int, installed []installedContainerMount) error {
+	if len(installed) == 0 {
+		return nil
+	}
+	if err := unix.Fchdir(rootfd); err != nil {
+		return err
+	}
+	var failures []string
+	for i := len(installed) - 1; i >= 0; i-- {
+		path := installed[i].path
+		// All paths come from the validated mount plan. The container is paused
+		// while the helper operates, so pathname resolution cannot be raced by it.
+		if err := unix.Unmount(strings.TrimPrefix(path, "/"), unix.MNT_DETACH); err != nil {
+			failures = append(failures, fmt.Sprintf("%s: %v", path, err))
+		}
+	}
+	if len(failures) != 0 {
+		return fmt.Errorf("%s", strings.Join(failures, "; "))
 	}
 	return nil
 }
@@ -389,17 +524,22 @@ func kernelSysctlMatches(rootfd int, path, expected string) bool {
 // prepareContainerFuseDevice is the pre-mount stage. It creates only the
 // missing mount target and avoids stacking a mount over an existing one.
 func prepareContainerFuseDevice(rootfd, sourcefd int) error {
+	_, err := prepareContainerFuseDeviceMount(rootfd, sourcefd)
+	return err
+}
+
+func prepareContainerFuseDeviceMount(rootfd, sourcefd int) (bool, error) {
 	devfd, err := openRootPath(rootfd, "/dev")
 	if err != nil {
-		return fmt.Errorf("open container /dev: %w", err)
+		return false, fmt.Errorf("open container /dev: %w", err)
 	}
 	defer unix.Close(devfd)
 	var devstat unix.Stat_t
 	if err := unix.Fstat(devfd, &devstat); err != nil {
-		return err
+		return false, err
 	}
 	if devstat.Mode&unix.S_IFMT != unix.S_IFDIR {
-		return fmt.Errorf("container /dev is not a directory")
+		return false, fmt.Errorf("container /dev is not a directory")
 	}
 	fd, err := unix.Openat(devfd, "fuse", unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_WRONLY, 0o666)
 	if err == unix.EOVERFLOW {
@@ -409,12 +549,12 @@ func prepareContainerFuseDevice(rootfd, sourcefd int) error {
 		// this one create, then restore the helper's filesystem credentials.
 		oldGID, gidErr := unix.SetfsgidRetGid(int(devstat.Gid))
 		if gidErr != nil {
-			return fmt.Errorf("set container /dev fsgid: %w", gidErr)
+			return false, fmt.Errorf("set container /dev fsgid: %w", gidErr)
 		}
 		oldUID, uidErr := unix.SetfsuidRetUid(int(devstat.Uid))
 		if uidErr != nil {
 			_ = unix.Setfsgid(oldGID)
-			return fmt.Errorf("set container /dev fsuid: %w", uidErr)
+			return false, fmt.Errorf("set container /dev fsuid: %w", uidErr)
 		}
 		fd, err = unix.Openat(devfd, "fuse", unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_WRONLY, 0o666)
 		uidRestoreErr := unix.Setfsuid(oldUID)
@@ -423,40 +563,40 @@ func prepareContainerFuseDevice(rootfd, sourcefd int) error {
 			if fd >= 0 {
 				_ = unix.Close(fd)
 			}
-			return fmt.Errorf("restore FUSE helper filesystem credentials: uid: %v, gid: %v", uidRestoreErr, gidRestoreErr)
+			return false, fmt.Errorf("restore FUSE helper filesystem credentials: uid: %v, gid: %v", uidRestoreErr, gidRestoreErr)
 		}
 	}
 	if err == nil {
 		_ = unix.Close(fd)
 	} else if err != unix.EEXIST {
-		return fmt.Errorf("create container %s: %w", fuseDevicePath, err)
+		return false, fmt.Errorf("create container %s: %w", fuseDevicePath, err)
 	}
 	target, err := openRootPath(rootfd, fuseDevicePath)
 	if err != nil {
-		return fmt.Errorf("open container %s: %w", fuseDevicePath, err)
+		return false, fmt.Errorf("open container %s: %w", fuseDevicePath, err)
 	}
 	defer unix.Close(target)
 	var stat unix.Stat_t
 	if err := unix.Fstat(target, &stat); err != nil {
-		return err
+		return false, err
 	}
 	if stat.Mode&unix.S_IFMT == unix.S_IFCHR && unix.Major(uint64(stat.Rdev)) == 10 && unix.Minor(uint64(stat.Rdev)) == 229 {
 		mounted, err := fuseDeviceMounted(devfd, target)
 		if err != nil {
-			return fmt.Errorf("inspect container %s mount: %w", fuseDevicePath, err)
+			return false, fmt.Errorf("inspect container %s mount: %w", fuseDevicePath, err)
 		}
 		if mounted {
-			return nil
+			return false, nil
 		}
 	}
 	if stat.Mode&unix.S_IFMT != unix.S_IFREG &&
 		(stat.Mode&unix.S_IFMT != unix.S_IFCHR || unix.Major(uint64(stat.Rdev)) != 10 || unix.Minor(uint64(stat.Rdev)) != 229) {
-		return fmt.Errorf("container %s is not a regular file or FUSE device", fuseDevicePath)
+		return false, fmt.Errorf("container %s is not a regular file or FUSE device", fuseDevicePath)
 	}
 	if err := unix.MoveMount(sourcefd, "", target, "", unix.MOVE_MOUNT_F_EMPTY_PATH|unix.MOVE_MOUNT_T_EMPTY_PATH); err != nil {
-		return fmt.Errorf("mount container %s: %w", fuseDevicePath, err)
+		return false, fmt.Errorf("mount container %s: %w", fuseDevicePath, err)
 	}
-	return nil
+	return true, nil
 }
 
 func fuseDeviceMounted(devfd, targetfd int) (bool, error) {

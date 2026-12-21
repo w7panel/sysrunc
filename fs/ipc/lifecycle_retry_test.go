@@ -1,6 +1,7 @@
 package ipc
 
 import (
+	"context"
 	"errors"
 	"os"
 	"testing"
@@ -14,6 +15,51 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
+
+func TestLifecycleWaitHonorsCancellation(t *testing.T) {
+	ips := &ipcService{}
+	release, err := ips.lockContainerContext(context.Background(), "busy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	result := make(chan error, 1)
+	go func() {
+		unlock, err := ips.lockContainerContext(ctx, "busy")
+		if unlock != nil {
+			unlock()
+		}
+		result <- err
+	}()
+	deadline := time.After(time.Second)
+	for {
+		ips.operationsMu.Lock()
+		users := ips.operations["busy"].users
+		ips.operationsMu.Unlock()
+		if users == 2 {
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatal("waiter did not reach lifecycle lock")
+		default:
+			time.Sleep(time.Millisecond)
+		}
+	}
+	cancel()
+	if err := <-result; !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled waiter returned %v", err)
+	}
+	release()
+	if len(ips.operations) != 0 {
+		t.Fatalf("canceled waiter left operation state: %d", len(ips.operations))
+	}
+	retry, err := ips.lockContainerContext(context.Background(), "busy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	retry()
+}
 
 type retryState struct {
 	*mocks.ContainerStateServiceIface

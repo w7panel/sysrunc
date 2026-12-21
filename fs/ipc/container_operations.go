@@ -1,7 +1,7 @@
 package ipc
 
 import (
-	"sync"
+	"context"
 
 	"github.com/w7panel/sysrunc/fs/domain"
 	grpc "github.com/w7panel/sysrunc/ipc/sysruncFsGrpc"
@@ -23,33 +23,53 @@ type tombstoneEntry struct {
 // Serialize lifecycle operations for one container. In particular, a retry
 // must observe the first registration or teardown after it completes.
 type containerOperation struct {
-	sync.Mutex
+	ready chan struct{}
 	users int
 }
 
 func (ips *ipcService) lockContainer(id string) func() {
+	unlock, _ := ips.lockContainerContext(context.Background(), id)
+	return unlock
+}
+
+func (ips *ipcService) lockContainerContext(ctx context.Context, id string) (func(), error) {
 	ips.operationsMu.Lock()
 	if ips.operations == nil {
 		ips.operations = make(map[string]*containerOperation)
 	}
 	op := ips.operations[id]
 	if op == nil {
-		op = &containerOperation{}
+		op = &containerOperation{ready: make(chan struct{}, 1)}
+		op.ready <- struct{}{}
 		ips.operations[id] = op
 	}
 	op.users++
 	ips.operationsMu.Unlock()
 
-	op.Lock()
-	return func() {
-		op.Unlock()
-		ips.operationsMu.Lock()
-		op.users--
-		if op.users == 0 {
-			delete(ips.operations, id)
-		}
-		ips.operationsMu.Unlock()
+	select {
+	case <-ctx.Done():
+		ips.releaseContainerUser(id, op)
+		return nil, ctx.Err()
+	case <-op.ready:
 	}
+	if err := ctx.Err(); err != nil {
+		op.ready <- struct{}{}
+		ips.releaseContainerUser(id, op)
+		return nil, err
+	}
+	return func() {
+		op.ready <- struct{}{}
+		ips.releaseContainerUser(id, op)
+	}, nil
+}
+
+func (ips *ipcService) releaseContainerUser(id string, op *containerOperation) {
+	ips.operationsMu.Lock()
+	op.users--
+	if op.users == 0 {
+		delete(ips.operations, id)
+	}
+	ips.operationsMu.Unlock()
 }
 
 func (ips *ipcService) rememberUnregister(cntr domain.ContainerIface) {
