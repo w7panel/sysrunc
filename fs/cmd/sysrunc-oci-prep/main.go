@@ -13,8 +13,8 @@ import (
 	"time"
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
-	"github.com/w7panel/sysrunc/fs/oci"
-	pb "github.com/w7panel/sysrunc/ipc/sysruncFsGrpc/protocol"
+	"github.com/w7panel/sysrunc/fs/internal/oci"
+	pb "github.com/w7panel/sysrunc/ipc/api/fs/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
@@ -40,7 +40,7 @@ func main() {
 	}
 }
 
-// ContainerMount rejects this empty request before touching any container.
+// Mount rejects this empty request before touching any container.
 // InvalidArgument proves the state service is registered; an empty gRPC server
 // also accepts connections, but responds with Unimplemented instead.
 func checkFSService(socket string) error {
@@ -52,7 +52,7 @@ func checkFSService(socket string) error {
 		return fmt.Errorf("connect to sysrunc-fs state channel: %w", err)
 	}
 	defer conn.Close()
-	_, err = pb.NewSysruncStateChannelClient(conn).ContainerMount(ctx, &pb.ContainerData{})
+	_, err = pb.NewSysruncLifecycleV1Client(conn).Mount(ctx, &pb.MountRequest{})
 	if status.Code(err) != codes.InvalidArgument {
 		return fmt.Errorf("sysrunc-fs state channel unavailable: %v", err)
 	}

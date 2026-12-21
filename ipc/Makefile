@@ -6,11 +6,11 @@
 
 GO := go
 
-SYSIPC_GRPC_FS_DIR  := sysruncFsGrpc
+SYSIPC_GRPC_FS_DIR  := api/fs/v1
 sysrunc-ipc: sysipc-grpc-fs-proto
 
 sysipc-grpc-fs-proto:
-	$(MAKE) -C $(SYSIPC_GRPC_FS_DIR)/protocol
+	$(MAKE) -C $(SYSIPC_GRPC_FS_DIR)
 
 # Note: we must build the protobuf before go mod tidy
 gomod-tidy: sysipc-grpc-fs-proto
@@ -24,7 +24,7 @@ listpackages:
 	@echo $(allpackages)
 
 clean:
-	$(MAKE) -C $(SYSIPC_GRPC_FS_DIR)/protocol clean
+	$(MAKE) -C $(SYSIPC_GRPC_FS_DIR) clean
 
 distclean: clean
 

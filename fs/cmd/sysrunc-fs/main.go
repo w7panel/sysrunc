@@ -29,19 +29,19 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/w7panel/sysrunc/fs/domain"
-	"github.com/w7panel/sysrunc/fs/fuse"
-	"github.com/w7panel/sysrunc/fs/handler"
-	"github.com/w7panel/sysrunc/fs/handler/implementations"
-	"github.com/w7panel/sysrunc/fs/ipc"
-	"github.com/w7panel/sysrunc/fs/mount"
-	"github.com/w7panel/sysrunc/fs/nsenter"
-	"github.com/w7panel/sysrunc/fs/process"
-	"github.com/w7panel/sysrunc/fs/recovery"
-	"github.com/w7panel/sysrunc/fs/seccomp"
-	"github.com/w7panel/sysrunc/fs/state"
-	"github.com/w7panel/sysrunc/fs/sysio"
-	"github.com/w7panel/sysrunc/fs/worker"
+	"github.com/w7panel/sysrunc/fs/internal/domain"
+	"github.com/w7panel/sysrunc/fs/internal/fuse"
+	"github.com/w7panel/sysrunc/fs/internal/handler"
+	"github.com/w7panel/sysrunc/fs/internal/handler/implementations"
+	"github.com/w7panel/sysrunc/fs/internal/lifecycle"
+	"github.com/w7panel/sysrunc/fs/internal/mount"
+	"github.com/w7panel/sysrunc/fs/internal/nsenter"
+	"github.com/w7panel/sysrunc/fs/internal/process"
+	"github.com/w7panel/sysrunc/fs/internal/recovery"
+	"github.com/w7panel/sysrunc/fs/internal/seccomp"
+	"github.com/w7panel/sysrunc/fs/internal/state"
+	"github.com/w7panel/sysrunc/fs/internal/sysio"
+	"github.com/w7panel/sysrunc/fs/internal/worker"
 	libutils "github.com/w7panel/sysrunc/libs/utils"
 
 	systemd "github.com/coreos/go-systemd/daemon"
@@ -181,26 +181,6 @@ func setupRunDir() error {
 
 // sysrunc-fs main function
 func main() {
-	if len(os.Args) == 3 && os.Args[1] == "--fd-broker-handoff" {
-		if err := seccomp.HandoffFDBrokerToSystemd(os.Args[2]); err != nil {
-			logrus.Fatal(err)
-		}
-		return
-	}
-	if len(os.Args) == 3 && os.Args[1] == "--fd-broker" {
-		broker, err := seccomp.NewFDBroker(os.Args[2])
-		if err != nil {
-			logrus.Fatal(err)
-		}
-		defer broker.Close()
-		if _, err := systemd.SdNotify(false, systemd.SdNotifyReady); err != nil {
-			logrus.Fatal(err)
-		}
-		if err := broker.Serve(); err != nil {
-			logrus.Fatal(err)
-		}
-		return
-	}
 	if len(os.Args) == 3 && os.Args[1] == "--worker" {
 		repair := func(ctx context.Context, req worker.RepairRequest) ([]string, error) {
 			devices := make([]recovery.Device, 0, len(req.Devices))
@@ -562,6 +542,9 @@ func main() {
 			ctx.Bool("allow-immutable-unmounts"),
 			ctx.GlobalString("seccomp-fd-release"),
 		)
+		if recoveryState != nil {
+			recoveryState.notifMetrics = syscallMonitorService.NotificationMetrics
+		}
 		if recoveryState != nil {
 			for _, restored := range recoveryState.restored {
 				syscallMonitorService.PrepareProcSnapshots(restored.ID)

@@ -11,7 +11,27 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/w7panel/sysrunc/fs/internal/seccomp"
 )
+
+func TestRecoveryMetricsIncludeSeccompQueue(t *testing.T) {
+	r := &recoveryRunner{notifMetrics: func() seccomp.NotificationMetrics {
+		return seccomp.NotificationMetrics{Waiting: 2, InFlight: 128, MaxWaiting: 5, Scheduled: 9, WaitNanos: uint64(2 * time.Second), MaxWaitNanos: uint64(500 * time.Millisecond)}
+	}}
+	var out bytes.Buffer
+	r.writeMetrics(&out)
+	for _, line := range []string{
+		"sysrunc_fs_seccomp_notification_waiting 2\n",
+		"sysrunc_fs_seccomp_notification_in_flight 128\n",
+		"sysrunc_fs_seccomp_notification_slot_wait_seconds_count 9\n",
+		"sysrunc_fs_seccomp_notification_slot_wait_seconds_max 0.500000000\n",
+	} {
+		if !strings.Contains(out.String(), line) {
+			t.Fatalf("missing metric %q in %s", line, out.String())
+		}
+	}
+}
 
 func TestRecoveryMetricsDoNotWaitForMountRepair(t *testing.T) {
 	r := &recoveryRunner{attempts: 1}

@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/w7panel/sysrunc/fs/recovery"
-	"github.com/w7panel/sysrunc/fs/state"
+	"github.com/w7panel/sysrunc/fs/internal/recovery"
+	"github.com/w7panel/sysrunc/fs/internal/state"
 	"golang.org/x/sys/unix"
 )
 

@@ -23,9 +23,11 @@ import (
 	"net"
 	"os"
 	"path"
+	"time"
 
-	pb "github.com/w7panel/sysrunc/ipc/sysruncFsGrpc/protocol"
+	pb "github.com/w7panel/sysrunc/ipc/api/fs/v1"
 
+	"golang.org/x/sys/unix"
 	"google.golang.org/grpc"
 	grpcCodes "google.golang.org/grpc/codes"
 	"google.golang.org/grpc/reflection"
@@ -39,44 +41,23 @@ import (
 
 const sysFsGrpcSockAddr = "/run/sysrunc/sysfs.sock"
 
-const (
-	Unknown MessageType = iota
-	ContainerPreRegisterMessage
-	ContainerRegisterMessage
-	ContainerUnregisterMessage
-	ContainerUpdateMessage
-	ContainerMountMessage
-	MaxSupportedMessage
-)
+type Callback func(context.Context, *ContainerData) error
 
-var messageTypeStrings = [...]string{
-	"Unknown",
-	"ContainerPreRegister",
-	"ContainerRegister",
-	"ContainerUnregister",
-	"ContainerUpdate",
-	"ContainerMount",
+type Handlers struct {
+	PreRegister Callback
+	Register    Callback
+	Mount       Callback
+	Update      Callback
+	Unregister  Callback
 }
-
-type MessageType uint16
-
-type Callback func(client interface{}, c *ContainerData) error
-
-type CallbacksMap = map[MessageType]Callback
 
 type Server struct {
-	pb.UnimplementedSysruncStateChannelServer
-	server    *grpc.Server
-	Ctx       interface{}
-	Callbacks CallbacksMap
+	pb.UnimplementedSysruncLifecycleV1Server
+	server   *grpc.Server
+	handlers Handlers
 }
 
-func NewServer(ctx interface{}, cb *CallbacksMap) *Server {
-
-	if cb == nil {
-		return nil
-	}
-
+func NewServer(handlers Handlers) *Server {
 	if err := os.RemoveAll(sysFsGrpcSockAddr); err != nil {
 		return nil
 	}
@@ -85,17 +66,7 @@ func NewServer(ctx interface{}, cb *CallbacksMap) *Server {
 		return nil
 	}
 
-	newServer := &Server{
-		server:    grpc.NewServer(),
-		Ctx:       ctx,
-		Callbacks: make(map[MessageType]Callback),
-	}
-
-	for ctype, cval := range *cb {
-		newServer.Callbacks[ctype] = cval
-	}
-
-	return newServer
+	return &Server{server: grpc.NewServer(), handlers: handlers}
 }
 
 func (s *Server) Init() error {
@@ -111,102 +82,137 @@ func (s *Server) Init() error {
 
 	// Initializing grpc server
 	grpcServer := s.server
-	pb.RegisterSysruncStateChannelServer(grpcServer, s)
+	pb.RegisterSysruncLifecycleV1Server(grpcServer, s)
 
 	// Register reflection service on gRPC server.
 	reflection.Register(grpcServer)
-	if err := grpcServer.Serve(lis); err != nil {
+	if err := grpcServer.Serve(rootPeerListener{Listener: lis}); err != nil {
 		log.Fatalf("failed to serve: %v", err)
 	}
 
 	return nil
 }
 
+// The socket is only writable by root. Check the kernel's peer credentials as
+// well, so a passed or inherited socket descriptor cannot bypass that policy.
+type rootPeerListener struct{ net.Listener }
+
+func (l rootPeerListener) Accept() (net.Conn, error) {
+	for {
+		conn, err := l.Listener.Accept()
+		if err != nil {
+			return nil, err
+		}
+		uid, err := unixPeerUID(conn)
+		if err == nil && uid == 0 {
+			return conn, nil
+		}
+		_ = conn.Close()
+	}
+}
+
+func unixPeerUID(conn net.Conn) (uint32, error) {
+	unixConn, ok := conn.(*net.UnixConn)
+	if !ok {
+		return 0, fmt.Errorf("FS RPC requires a Unix connection")
+	}
+	raw, err := unixConn.SyscallConn()
+	if err != nil {
+		return 0, err
+	}
+	var uid uint32
+	var socketErr error
+	if err := raw.Control(func(fd uintptr) {
+		cred, err := unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED)
+		if err != nil {
+			socketErr = err
+			return
+		}
+		uid = cred.Uid
+	}); err != nil {
+		return 0, err
+	}
+	return uid, socketErr
+}
+
 func (s *Server) GetAddr() string {
 	return sysFsGrpcSockAddr
 }
 
-// TODO: To be implemented in the future if needed.
-func (s *Server) CallbackRegister(c *Callback) {
-
-}
-
-// TODO: To be implemented in the future if needed.
-func (s *Server) CallbackUnregister(c *Callback) {
-
-}
-
-func (s *Server) ContainerPreRegistration(
-	ctx context.Context, data *pb.ContainerData) (*pb.Response, error) {
-
-	return s.executeCallback(ContainerPreRegisterMessage, data)
-}
-
-func (s *Server) ContainerRegistration(
-	ctx context.Context, data *pb.ContainerData) (*pb.Response, error) {
-
-	return s.executeCallback(ContainerRegisterMessage, data)
-}
-
-func (s *Server) ContainerMount(
-	ctx context.Context, data *pb.ContainerData) (*pb.Response, error) {
-	if data == nil || data.Id == "" || data.InitPid <= 0 {
-		return &pb.Response{Success: false}, grpcStatus.Error(grpcCodes.InvalidArgument, "invalid container mount identity")
+func (s *Server) runLifecycleCallback(ctx context.Context, cb Callback, data *ContainerData) (*pb.Response, error) {
+	if data.Id == "" {
+		return nil, grpcStatus.Error(grpcCodes.InvalidArgument, "container id is required")
 	}
-	cb, ok := s.Callbacks[ContainerMountMessage]
-	if !ok {
-		return &pb.Response{Success: false}, grpcStatus.Error(grpcCodes.Unimplemented, "container mount callback unavailable")
+	if cb == nil {
+		return nil, grpcStatus.Error(grpcCodes.Unimplemented, "lifecycle callback unavailable")
 	}
-	if err := cb(s.Ctx, &ContainerData{Id: data.Id, InitPid: data.InitPid, RootReadonly: data.RootReadonly, Sysctl: data.Sysctl, SpecialMounts: data.SpecialMounts, FuseEnabled: data.FuseEnabled}); err != nil {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := cb(ctx, data); err != nil {
 		return &pb.Response{Success: false}, err
 	}
 	return &pb.Response{Success: true}, nil
 }
 
-func (s *Server) ContainerUnregistration(
-	ctx context.Context, data *pb.ContainerData) (*pb.Response, error) {
-
-	return s.executeCallback(ContainerUnregisterMessage, data)
+func (s *Server) PreRegister(ctx context.Context, req *pb.PreRegisterRequest) (*pb.Response, error) {
+	if req == nil {
+		return nil, grpcStatus.Error(grpcCodes.InvalidArgument, "request is required")
+	}
+	return s.runLifecycleCallback(ctx, s.handlers.PreRegister, &ContainerData{Id: req.Id, Netns: req.Netns})
 }
 
-func (s *Server) ContainerUpdate(
-	ctx context.Context, data *pb.ContainerData) (*pb.Response, error) {
-
-	return s.executeCallback(ContainerUpdateMessage, data)
+func (s *Server) Register(ctx context.Context, req *pb.RegisterRequest) (*pb.Response, error) {
+	if req == nil || req.InitPid <= 0 || req.InitStartTime == 0 || req.Ctime == nil {
+		return nil, grpcStatus.Error(grpcCodes.InvalidArgument, "container process identity is required")
+	}
+	var ctime time.Time
+	if req.Ctime != nil {
+		ctime = req.Ctime.AsTime()
+	}
+	return s.runLifecycleCallback(ctx, s.handlers.Register, &ContainerData{
+		Id: req.Id, InitPid: req.InitPid, InitStartTime: req.InitStartTime, Ctime: ctime,
+		UidFirst: req.UidFirst, UidSize: req.UidSize, GidFirst: req.GidFirst, GidSize: req.GidSize,
+		ProcRoPaths: req.ProcRoPaths, ProcMaskPaths: req.ProcMaskPaths,
+		CgroupData: req.CgroupData, Pidns: req.Pidns, Ticker: req.Ticker,
+	})
 }
 
-func (s *Server) executeCallback(mtype MessageType,
-	data *pb.ContainerData) (*pb.Response, error) {
-
-	// Sanity-check data field here to avoid doing it in server backend.
-	if data == nil {
-		return &pb.Response{Success: false},
-			grpcStatus.Error(grpcCodes.InvalidArgument, "Invalid data field")
+func (s *Server) Mount(ctx context.Context, req *pb.MountRequest) (*pb.Response, error) {
+	if req == nil || req.InitPid <= 0 || req.InitStartTime == 0 {
+		return nil, grpcStatus.Error(grpcCodes.InvalidArgument, "container mount identity is required")
 	}
-
-	// Obtain the associated callback matching this incoming request.
-	cb, ok := s.Callbacks[mtype]
-	if !ok {
-		return &pb.Response{Success: false},
-			grpcStatus.Errorf(
-				grpcCodes.Unimplemented,
-				"Method type %v not implemented",
-				mtype,
-			)
-	}
-
-	// Transform received payload to a grpc/protobuf-agnostic message.
-	cont, err := pbDatatoContainerData(data)
+	special, err := encodeSpecialMounts(req.SpecialMounts)
 	if err != nil {
-		return &pb.Response{Success: false}, err
+		return nil, grpcStatus.Errorf(grpcCodes.InvalidArgument, "invalid special mounts: %v", err)
 	}
+	return s.runLifecycleCallback(ctx, s.handlers.Mount, &ContainerData{
+		Id: req.Id, InitPid: req.InitPid, InitStartTime: req.InitStartTime,
+		RootReadonly: req.RootReadonly, Sysctl: req.Sysctl,
+		SpecialMounts: special, FuseEnabled: req.FuseEnabled,
+	})
+}
 
-	err = (cb)(s.Ctx, cont)
-	if err != nil {
-		return &pb.Response{Success: false}, err
+func (s *Server) Update(ctx context.Context, req *pb.UpdateRequest) (*pb.Response, error) {
+	if req == nil || req.InitPid <= 0 || req.InitStartTime == 0 || req.Ctime == nil {
+		return nil, grpcStatus.Error(grpcCodes.InvalidArgument, "container process identity and update time are required")
 	}
+	var ctime time.Time
+	if req.Ctime != nil {
+		ctime = req.Ctime.AsTime()
+	}
+	return s.runLifecycleCallback(ctx, s.handlers.Update, &ContainerData{
+		Id: req.Id, InitPid: req.InitPid, InitStartTime: req.InitStartTime, Ctime: ctime,
+	})
+}
 
-	return &pb.Response{Success: true}, nil
+func (s *Server) Unregister(ctx context.Context, req *pb.UnregisterRequest) (*pb.Response, error) {
+	if req == nil || req.InitPid <= 0 || req.InitStartTime == 0 {
+		return nil, grpcStatus.Error(grpcCodes.InvalidArgument, "container process identity is required")
+	}
+	return s.runLifecycleCallback(ctx, s.handlers.Unregister, &ContainerData{
+		Id: req.Id, InitPid: req.InitPid, InitStartTime: req.InitStartTime,
+	})
 }
 
 // Stop drains in-flight registrations before a restart checkpoint.

@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	fsPolicy "github.com/w7panel/sysrunc/libs/fsPolicy"
+
 	corev1 "k8s.io/api/core/v1"
 	coreclient "k8s.io/client-go/kubernetes/typed/core/v1"
 )
@@ -24,7 +26,7 @@ const (
 	AnnotationDefaultContainer    = "kubectl.kubernetes.io/default-container"
 	RuntimeClassSysrunc           = "sysrunc"
 	RuntimeClassSysruncCrun       = "sysrunc-crun"
-	FSProfileName                 = "sysrunc-fs.json"
+	FSProfileName                 = fsPolicy.ProfileName
 )
 
 type Config struct {

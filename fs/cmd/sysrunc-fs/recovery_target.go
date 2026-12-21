@@ -9,8 +9,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/w7panel/sysrunc/fs/recovery"
-	"github.com/w7panel/sysrunc/fs/state"
+	"github.com/w7panel/sysrunc/fs/internal/recovery"
+	"github.com/w7panel/sysrunc/fs/internal/state"
 	"github.com/opencontainers/cgroups"
 	"golang.org/x/sys/unix"
 )

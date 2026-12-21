@@ -6,7 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/w7panel/sysrunc/fs/oci"
+	"github.com/w7panel/sysrunc/fs/internal/oci"
 )
 
 var kubeletRoots = []string{
