@@ -46,6 +46,10 @@ func TestPreRegisterRetryKeepsOriginalNetworkNamespace(t *testing.T) {
 	if css.idTable["retry"] != original {
 		t.Fatal("retry replaced the pending container")
 	}
+	original.SetRegistrationCompleted()
+	if err := css.ContainerPreRegister("retry", ""); err != nil {
+		t.Fatalf("late retry after registration: %v", err)
+	}
 	if err := css.ContainerPreRegister("retry", "other"); err == nil {
 		t.Fatal("different network namespace was accepted")
 	}

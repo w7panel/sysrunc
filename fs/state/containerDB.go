@@ -113,8 +113,8 @@ func (css *containerStateService) ContainerPreRegister(id, netns string) error {
 	css.Lock()
 
 	// Ensure that new container's id is not already present.
-	if existing, ok := css.idTable[id]; ok {
-		if originalNetns, known := css.preRegNetns[id]; known && originalNetns == netns && !existing.IsRegistrationCompleted() {
+	if _, ok := css.idTable[id]; ok {
+		if originalNetns, known := css.preRegNetns[id]; known && originalNetns == netns {
 			css.Unlock()
 			return nil
 		}
