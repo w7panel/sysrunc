@@ -7,10 +7,14 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
+	"syscall"
+	"time"
 
 	"github.com/w7panel/sysrunc/fs/internal/nsenter"
 	"golang.org/x/sys/unix"
@@ -214,6 +218,10 @@ func MountContainerResources(ctx context.Context, mountpoint, id string, pid int
 		return err
 	}
 	cmd := exec.CommandContext(ctx, exe, ContainerMountHelperArg)
+	// Let the child unwind its own mounts on RPC cancellation. WaitDelay still
+	// bounds a helper stuck in an uninterruptible kernel call.
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	cmd.WaitDelay = 15 * time.Second
 	cmd.ExtraFiles = files
 	data, err := json.Marshal(plan)
 	if err != nil {
@@ -238,6 +246,25 @@ func MountContainerResources(ctx context.Context, mountpoint, id string, pid int
 
 // RunContainerMountHelper runs in a short-lived re-exec process.
 func RunContainerMountHelper() (retErr error) {
+	interrupt := make(chan os.Signal, 1)
+	done := make(chan struct{})
+	var cancelled atomic.Bool
+	signal.Notify(interrupt, syscall.SIGTERM)
+	defer signal.Stop(interrupt)
+	defer close(done)
+	go func() {
+		select {
+		case <-interrupt:
+			cancelled.Store(true)
+		case <-done:
+		}
+	}()
+	check := func() error {
+		if cancelled.Load() {
+			return fmt.Errorf("container mount helper canceled")
+		}
+		return processAlive(5)
+	}
 	var plan containerMountPlan
 	if err := json.NewDecoder(os.Stdin).Decode(&plan); err != nil {
 		return err
@@ -246,7 +273,7 @@ func RunContainerMountHelper() (retErr error) {
 		return fmt.Errorf("invalid FUSE mount plan")
 	}
 	runtime.LockOSThread()
-	if err := processAlive(5); err != nil {
+	if err := check(); err != nil {
 		return err
 	}
 	if err := unix.Unshare(unix.CLONE_FS); err != nil {
@@ -266,6 +293,9 @@ func RunContainerMountHelper() (retErr error) {
 		}
 	}()
 	if !plan.Readonly && plan.FuseEnabled {
+		if err := check(); err != nil {
+			return err
+		}
 		mounted, err := prepareContainerFuseDeviceMount(4, 6)
 		if err != nil {
 			return fmt.Errorf("prepare container FUSE device: %w", err)
@@ -278,7 +308,7 @@ func RunContainerMountHelper() (retErr error) {
 		if !validSpecialPath(path) || plan.SpecialStartFD < 6 {
 			return fmt.Errorf("invalid special mount plan")
 		}
-		if err := processAlive(5); err != nil {
+		if err := check(); err != nil {
 			return err
 		}
 		target, err := ensureContainerDirectory(4, path)
@@ -310,7 +340,8 @@ func RunContainerMountHelper() (retErr error) {
 		if err != nil {
 			return fmt.Errorf("open FUSE destination %q: %w", path, err)
 		}
-		if err := processAlive(5); err == nil {
+		err = check()
+		if err == nil {
 			if plan.Readonly {
 				var stat unix.Statfs_t
 				err = unix.Fstatfs(target, &stat)
@@ -335,11 +366,14 @@ func RunContainerMountHelper() (retErr error) {
 		}
 	}
 	if len(plan.Sysctl) != 0 {
+		if err := check(); err != nil {
+			return err
+		}
 		if err := applyContainerSysctls(plan); err != nil {
 			return err
 		}
 	}
-	return nil
+	return check()
 }
 
 type installedContainerMount struct{ path string }
