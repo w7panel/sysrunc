@@ -5399,3 +5399,5 @@ Pod 父 cgroup 的 0 ms 经过正向校验：一只 runc 直连 Pod 执行 1000 
 最终本地安装镜像 `ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:it-218-refactor-20261221-4d6d35d` 已构建，镜像 ID 为 `sha256:2292980cf633736db90723494c0119d273cb638c10feead520a060b18263226e`。该镜像尚未推送 CCR，也未用于 218 Helm release；因此上述隔离结果不代替新版本 K3s、Docker、systemd 和 L2 rootfs 集群验收。
 
 后续发现客户端仍对每个生命周期阶段新建 gRPC 连接，已在 `9a9a14e` 改为进程内复用一条可自动重连的连接。`ipc` 和 FS 的相关测试、`make test`、`make build`、`make chart` 及 IPC race 测试通过。本地镜像已重建为 `ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:it-218-refactor-20261221-9a9a14e`，镜像 ID 为 `sha256:2a1be47ad1229a72a14593b50687ec2e64be7cb00e771867c61759667e9bfc49`。此镜像尚未推送，也尚未安装到 218；前述真实 FUSE 结果对应连接复用改动之前的二进制。
+
+连接复用改动后，重新编译测试二进制及 FS、OCI adapter、prep、hook，经 `default/w7panel-sysrunc-installer-hndqq` 进入 218 宿主，在私有 mount/PID namespace 对上游 runc 和 crun 各跑一次真实 FUSE `standard/create` 子用例，均通过。具名 `/tmp/sysrunc-refactor-218-client-9a9a14e` 已清理；共享 FS/broker 均 active，原有 34 个 FS 注解 Pod 全部 Ready、重启数合计 16，broker FD Store 为 77。此项验证最新连接复用代码的真实创建路径，完整 OCI 矩阵仍以本节前述版本的测试为准。
