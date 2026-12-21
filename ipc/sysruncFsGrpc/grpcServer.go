@@ -139,10 +139,14 @@ func (s *Server) Mount(ctx context.Context, req *pb.MountRequest) (*pb.Response,
 	if req == nil || req.InitPid <= 0 || req.InitStartTime == 0 {
 		return nil, grpcStatus.Error(grpcCodes.InvalidArgument, "container mount identity is required")
 	}
+	special, err := encodeSpecialMounts(req.SpecialMounts)
+	if err != nil {
+		return nil, grpcStatus.Errorf(grpcCodes.InvalidArgument, "invalid special mounts: %v", err)
+	}
 	return s.runLifecycleCallback(ctx, s.handlers.Mount, &ContainerData{
 		Id: req.Id, InitPid: req.InitPid, InitStartTime: req.InitStartTime,
 		RootReadonly: req.RootReadonly, Sysctl: req.Sysctl,
-		SpecialMounts: req.SpecialMounts, FuseEnabled: req.FuseEnabled,
+		SpecialMounts: special, FuseEnabled: req.FuseEnabled,
 	})
 }
 

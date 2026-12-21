@@ -140,6 +140,10 @@ func SendContainerRegistration(data *ContainerData) (err error) {
 
 // Requests FS to attach its virtual files after the container rootfs is ready.
 func SendContainerMount(data *ContainerData) error {
+	special, err := decodeSpecialMounts(data.SpecialMounts)
+	if err != nil {
+		return err
+	}
 	conn, err := connect()
 	if err != nil {
 		return fmt.Errorf("failed to connect with sysrunc-fs: %v", err)
@@ -152,7 +156,7 @@ func SendContainerMount(data *ContainerData) error {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	return invokeLifecycle(ctx, conn, "Mount",
-		&pb.MountRequest{Id: data.Id, InitPid: data.InitPid, InitStartTime: data.InitStartTime, RootReadonly: data.RootReadonly, Sysctl: data.Sysctl, SpecialMounts: data.SpecialMounts, FuseEnabled: data.FuseEnabled}, &pb.Response{})
+		&pb.MountRequest{Id: data.Id, InitPid: data.InitPid, InitStartTime: data.InitStartTime, RootReadonly: data.RootReadonly, Sysctl: data.Sysctl, SpecialMounts: special, FuseEnabled: data.FuseEnabled}, &pb.Response{})
 }
 
 // Unregisters container from sysrunc-fs.

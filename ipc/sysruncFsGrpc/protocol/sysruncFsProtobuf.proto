@@ -46,8 +46,17 @@ message MountRequest {
   uint64 init_start_time = 3;
   bool root_readonly = 4;
   map<string, string> sysctl = 5;
-  string special_mounts = 6;
+  SpecialMountConfig special_mounts = 6;
   bool fuse_enabled = 7;
+}
+
+message SpecialMountConfig {
+  string container_name = 1;
+  string volume_name = 2;
+  string layer_path = 3;
+  string image_root = 4;
+  string pod_uid = 5;
+  repeated string paths = 6;
 }
 
 message UpdateRequest {
