@@ -20,6 +20,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"sync"
 	"time"
 
 	"github.com/golang/protobuf/ptypes"
@@ -31,6 +32,11 @@ import (
 )
 
 var grpcTimeout time.Duration = 20 * time.Second
+
+var clientConn struct {
+	sync.Mutex
+	conn *grpc.ClientConn
+}
 
 // Container info passed by the client to the server across the grpc channel
 type ContainerData struct {
@@ -66,8 +72,13 @@ func unixConnect(addr string, t time.Duration) (net.Conn, error) {
 
 // Establishes a gRPC connection to sysrunc-fs.
 func connect() (*grpc.ClientConn, error) {
-	// Set up a connection to the server.
-	// TODO: Secure me through TLS.
+	clientConn.Lock()
+	defer clientConn.Unlock()
+	if clientConn.conn != nil {
+		return clientConn.conn, nil
+	}
+	// A ClientConn reconnects when the FS daemon restarts. Keep one channel for
+	// the lifetime of this runtime process rather than dialing every phase.
 	conn, err := grpc.Dial(
 		sysFsGrpcSockAddr,
 		grpc.WithInsecure(),
@@ -76,6 +87,7 @@ func connect() (*grpc.ClientConn, error) {
 	if err != nil {
 		return nil, err
 	}
+	clientConn.conn = conn
 	return conn, nil
 }
 
@@ -92,7 +104,6 @@ func SendContainerPreRegistration(data *ContainerData) (err error) {
 	if err != nil {
 		return fmt.Errorf("failed to connect with sysrunc-fs: %v", err)
 	}
-	defer conn.Close()
 
 	ctx, cancel := context.WithTimeout(context.Background(), grpcTimeout)
 	defer cancel()
@@ -114,7 +125,6 @@ func SendContainerRegistration(data *ContainerData) (err error) {
 	if err != nil {
 		return fmt.Errorf("failed to connect with sysrunc-fs: %v", err)
 	}
-	defer conn.Close()
 
 	ctx, cancel := context.WithTimeout(context.Background(), grpcTimeout)
 	defer cancel()
@@ -148,7 +158,6 @@ func SendContainerMount(data *ContainerData) error {
 	if err != nil {
 		return fmt.Errorf("failed to connect with sysrunc-fs: %v", err)
 	}
-	defer conn.Close()
 	timeout := grpcTimeout
 	if data.SpecialMounts != "" {
 		timeout = 5 * time.Minute
@@ -166,7 +175,6 @@ func SendContainerUnregistration(data *ContainerData) (err error) {
 	if err != nil {
 		return fmt.Errorf("failed to connect with sysrunc-fs: %v", err)
 	}
-	defer conn.Close()
 
 	ctx, cancel := context.WithTimeout(context.Background(), grpcTimeout)
 	defer cancel()
@@ -189,7 +197,6 @@ func SendContainerUpdate(data *ContainerData) (err error) {
 	if err != nil {
 		return fmt.Errorf("failed to connect with sysrunc-fs: %v", err)
 	}
-	defer conn.Close()
 
 	ctx, cancel := context.WithTimeout(context.Background(), grpcTimeout)
 	defer cancel()
