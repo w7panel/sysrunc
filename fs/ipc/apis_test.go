@@ -19,6 +19,7 @@ package ipc_test
 import (
 	"errors"
 	"io/ioutil"
+	"os"
 	"reflect"
 	"testing"
 	"time"
@@ -29,6 +30,8 @@ import (
 	"github.com/w7panel/sysrunc/fs/mocks"
 	"github.com/w7panel/sysrunc/fs/state"
 	grpc "github.com/w7panel/sysrunc/ipc/sysruncFsGrpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // Sysrunc-fs global services for all state's pkg unit-tests.
@@ -47,6 +50,66 @@ func TestMain(m *testing.M) {
 
 	// Run test-suite.
 	m.Run()
+}
+
+func TestLifecycleRejectsStaleProcessIdentity(t *testing.T) {
+	service := state.NewContainerStateService()
+	cntr := service.ContainerCreate("same-id", uint32(os.Getpid()), time.Now(), 0, 0, 0, 0, nil, nil, service)
+	cntr.(domain.ResourceIdentityContainer).SetResourceIdentity(domain.ResourceIdentity{InitStartTime: 123})
+	cntr.SetRegistrationCompleted()
+	css := &mocks.ContainerStateServiceIface{}
+	css.On("ContainerLookupById", "same-id").Return(cntr)
+	ips := ipc.NewIpcService()
+	ips.Setup(css, nil, nil, "/var/lib/sysruncfs")
+	for _, tc := range []struct {
+		name string
+		run  func() error
+	}{
+		{"register", func() error {
+			return ipc.ContainerRegister(ips, &grpc.ContainerData{Id: "same-id", InitPid: int32(os.Getpid()), InitStartTime: 124})
+		}},
+		{"update", func() error {
+			return ipc.ContainerUpdate(ips, &grpc.ContainerData{Id: "same-id", InitPid: int32(os.Getpid()), InitStartTime: 124, Ctime: time.Now()})
+		}},
+		{"unregister", func() error {
+			return ipc.ContainerUnregister(ips, &grpc.ContainerData{Id: "same-id", InitPid: int32(os.Getpid()), InitStartTime: 124})
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if code := status.Code(tc.run()); code != codes.FailedPrecondition {
+				t.Fatalf("stale identity returned %v, want FailedPrecondition", code)
+			}
+		})
+	}
+	css.AssertExpectations(t)
+}
+
+func TestLifecycleUpdateRejectsOutOfOrderTime(t *testing.T) {
+	service := state.NewContainerStateService()
+	ctime := time.Now()
+	cntr := service.ContainerCreate("c1", uint32(os.Getpid()), ctime, 0, 0, 0, 0, nil, nil, service)
+	cntr.(domain.ResourceIdentityContainer).SetResourceIdentity(domain.ResourceIdentity{InitStartTime: 123})
+	cntr.SetRegistrationCompleted()
+	css := &mocks.ContainerStateServiceIface{}
+	css.On("ContainerLookupById", "c1").Return(cntr)
+	ips := ipc.NewIpcService()
+	ips.Setup(css, nil, nil, "/var/lib/sysruncfs")
+	err := ipc.ContainerUpdate(ips, &grpc.ContainerData{Id: "c1", InitPid: int32(os.Getpid()), InitStartTime: 123, Ctime: ctime.Add(-time.Second)})
+	if code := status.Code(err); code != codes.FailedPrecondition {
+		t.Fatalf("out-of-order update returned %v, want FailedPrecondition", code)
+	}
+	css.AssertExpectations(t)
+}
+
+func TestLifecycleUnregisterRetryAfterTeardown(t *testing.T) {
+	css := &mocks.ContainerStateServiceIface{}
+	css.On("ContainerLookupById", "removed").Return(nil)
+	ips := ipc.NewIpcService()
+	ips.Setup(css, nil, nil, "/var/lib/sysruncfs")
+	if err := ipc.ContainerUnregister(ips, &grpc.ContainerData{Id: "removed", InitPid: 123, InitStartTime: 456}); err != nil {
+		t.Fatalf("retry unregister: %v", err)
+	}
+	css.AssertExpectations(t)
 }
 
 func TestNewIpcService(t *testing.T) {

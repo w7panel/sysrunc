@@ -330,6 +330,22 @@ func TestPreRegisterDoesNotReplaceRegisteredContainer(t *testing.T) {
 	}
 }
 
+func TestPreRegisterRetryKeepsOriginalNetworkNamespace(t *testing.T) {
+	s := NewSupervisor(context.Background(), "")
+	if err := s.PreRegister("one", "net:[123]"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PreRegister("one", "net:[123]"); err != nil {
+		t.Fatalf("same pre-registration retry: %v", err)
+	}
+	if err := s.PreRegister("one", "net:[456]"); err == nil {
+		t.Fatal("different network namespace was accepted")
+	}
+	if got := s.preRegs["one"]; got != "net:[123]" {
+		t.Fatalf("network namespace changed to %q", got)
+	}
+}
+
 func TestProcUUIDRunsOnlyForRegisteredContainer(t *testing.T) {
 	var input, output bytes.Buffer
 	encoder := json.NewEncoder(&input)

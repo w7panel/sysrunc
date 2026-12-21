@@ -36,6 +36,9 @@ type containerStateService struct {
 	// Map to store the association between container ids (string) and its
 	// corresponding container data structure.
 	idTable map[string]*container
+	// Original pre-registration arguments allow a lost RPC response to be
+	// retried without silently accepting a different network namespace.
+	preRegNetns map[string]string
 
 	// Map to keep track of containers sharing the same net-ns.
 	netnsTable map[domain.Inode][]*container
@@ -56,8 +59,9 @@ type containerStateService struct {
 func NewContainerStateService() domain.ContainerStateServiceIface {
 
 	newCss := &containerStateService{
-		idTable:    make(map[string]*container),
-		netnsTable: make(map[domain.Inode][]*container),
+		idTable:     make(map[string]*container),
+		preRegNetns: make(map[string]string),
+		netnsTable:  make(map[domain.Inode][]*container),
 	}
 
 	return newCss
@@ -109,7 +113,11 @@ func (css *containerStateService) ContainerPreRegister(id, netns string) error {
 	css.Lock()
 
 	// Ensure that new container's id is not already present.
-	if _, ok := css.idTable[id]; ok {
+	if existing, ok := css.idTable[id]; ok {
+		if originalNetns, known := css.preRegNetns[id]; known && originalNetns == netns && !existing.IsRegistrationCompleted() {
+			css.Unlock()
+			return nil
+		}
 		css.Unlock()
 		logrus.Errorf("Container pre-registration error: container %s already present",
 			formatter.ContainerID{id})
@@ -138,6 +146,10 @@ func (css *containerStateService) ContainerPreRegister(id, netns string) error {
 	}
 
 	css.idTable[cntr.id] = cntr
+	if css.preRegNetns == nil {
+		css.preRegNetns = make(map[string]string)
+	}
+	css.preRegNetns[cntr.id] = netns
 
 	css.Unlock()
 
@@ -296,6 +308,7 @@ func (css *containerStateService) ContainerUnregister(c domain.ContainerIface) e
 	}
 
 	delete(css.idTable, cntr.id)
+	delete(css.preRegNetns, cntr.id)
 	css.Unlock()
 
 	logrus.Infof("Container unregistration completed: id = %s",

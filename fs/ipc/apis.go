@@ -35,6 +35,8 @@ import (
 )
 
 type ipcService struct {
+	operationsMu  sync.Mutex
+	operations    map[string]*containerOperation
 	watchMu       sync.Mutex
 	watches       map[string]*containerExitWatch
 	grpcServer    *grpc.Server
@@ -105,6 +107,7 @@ func (ips *ipcService) Init() error {
 func ContainerPreRegister(ctx interface{}, data *grpc.ContainerData) error {
 
 	ipcService := ctx.(*ipcService)
+	defer ipcService.lockContainer(data.Id)()
 	if ipcService.workers != nil {
 		if err := ipcService.workers.PreRegister(data.Id, data.Netns); err != nil {
 			return err
@@ -125,6 +128,18 @@ func ContainerPreRegister(ctx interface{}, data *grpc.ContainerData) error {
 func ContainerRegister(ctx interface{}, data *grpc.ContainerData) error {
 
 	ipcService := ctx.(*ipcService)
+	defer ipcService.lockContainer(data.Id)()
+	// A lost RPC response must not create a second FUSE server. The remaining
+	// registration steps are safe to replay after a checkpoint or watch error.
+	registered := false
+	if data.InitPid > 0 && data.InitStartTime != 0 {
+		if current := ipcService.css.ContainerLookupById(data.Id); current != nil {
+			if err := checkProcessIdentity(current, data); err != nil {
+				return err
+			}
+			registered = current.IsRegistrationCompleted()
+		}
+	}
 
 	// Create temporary container struct to be passed as reference to containerDB,
 	// where the matching (real) container will be identified and then updated.
@@ -147,9 +162,10 @@ func ContainerRegister(ctx interface{}, data *grpc.ContainerData) error {
 		})
 	}
 
-	err := ipcService.css.ContainerRegister(cntr)
-	if err != nil {
-		return err
+	if !registered {
+		if err := ipcService.css.ContainerRegister(cntr); err != nil {
+			return err
+		}
 	}
 	if ipcService.workers != nil {
 		if err := ipcService.workers.Register(worker.Container{
@@ -182,6 +198,7 @@ func ContainerMount(ctx interface{}, data *grpc.ContainerData) error {
 }
 
 func (ips *ipcService) containerMount(ctx context.Context, data *grpc.ContainerData) error {
+	defer ips.lockContainer(data.Id)()
 	cntr := ips.css.ContainerLookupById(data.Id)
 	if cntr != nil {
 		if identified, ok := cntr.(domain.ResourceIdentityContainer); ok {
@@ -226,29 +243,35 @@ func (ips *ipcService) containerMount(ctx context.Context, data *grpc.ContainerD
 func ContainerUnregister(ctx interface{}, data *grpc.ContainerData) error {
 
 	ipcService := ctx.(*ipcService)
+	defer ipcService.lockContainer(data.Id)()
 
 	// Identify the container being unregistered.
 	cntr := ipcService.css.ContainerLookupById(data.Id)
 	if cntr == nil {
+		// Retrying an already completed teardown is harmless when the caller
+		// supplied the full process identity required by the lifecycle RPC.
+		if data.InitPid > 0 && data.InitStartTime != 0 {
+			return ipcService.checkpointState()
+		}
 		return grpcStatus.Errorf(
 			grpcCodes.NotFound,
 			"Container %s not found",
 			data.Id,
 		)
 	}
-	if data.InitPid > 0 && cntr.InitPid() != 0 && int32(cntr.InitPid()) != data.InitPid {
-		return grpcStatus.Errorf(grpcCodes.FailedPrecondition, "container %q PID changed before unregister", data.Id)
-	}
-	if identified, ok := cntr.(domain.ResourceIdentityContainer); ok && data.InitStartTime != 0 {
-		if startTime := identified.ResourceIdentity().InitStartTime; startTime != 0 && startTime != data.InitStartTime {
-			return grpcStatus.Errorf(grpcCodes.FailedPrecondition, "container %q process identity changed before unregister", data.Id)
-		}
+	if err := checkProcessIdentity(cntr, data); err != nil {
+		return err
 	}
 
-	return ipcService.unregisterContainer(cntr)
+	return ipcService.unregisterContainerLocked(cntr)
 }
 
 func (ipcService *ipcService) unregisterContainer(cntr domain.ContainerIface) error {
+	defer ipcService.lockContainer(cntr.ID())()
+	return ipcService.unregisterContainerLocked(cntr)
+}
+
+func (ipcService *ipcService) unregisterContainerLocked(cntr domain.ContainerIface) error {
 	err := ipcService.css.ContainerUnregister(cntr)
 	if err != nil {
 		return err
@@ -270,6 +293,19 @@ func (ipcService *ipcService) unregisterContainer(cntr domain.ContainerIface) er
 func ContainerUpdate(ctx interface{}, data *grpc.ContainerData) error {
 
 	ipcService := ctx.(*ipcService)
+	defer ipcService.lockContainer(data.Id)()
+	if data.InitPid > 0 && data.InitStartTime != 0 {
+		current := ipcService.css.ContainerLookupById(data.Id)
+		if current == nil || !current.IsRegistrationCompleted() {
+			return grpcStatus.Errorf(grpcCodes.FailedPrecondition, "container %q is not registered for update", data.Id)
+		}
+		if err := checkProcessIdentity(current, data); err != nil {
+			return err
+		}
+		if !current.Ctime().IsZero() && data.Ctime.Before(current.Ctime()) {
+			return grpcStatus.Errorf(grpcCodes.FailedPrecondition, "container %q update time moved backwards", data.Id)
+		}
+	}
 
 	// Create temporary container struct to be passed as reference to containerDB,
 	// where the matching (real) container will be identified and then updated.
@@ -303,3 +339,15 @@ func ContainerUpdate(ctx interface{}, data *grpc.ContainerData) error {
 }
 
 func (ips *ipcService) Stop() { ips.grpcServer.Stop() }
+
+func checkProcessIdentity(cntr domain.ContainerIface, data *grpc.ContainerData) error {
+	if data.InitPid > 0 && cntr.InitPid() != 0 && int32(cntr.InitPid()) != data.InitPid {
+		return grpcStatus.Errorf(grpcCodes.FailedPrecondition, "container %q PID changed", data.Id)
+	}
+	if identified, ok := cntr.(domain.ResourceIdentityContainer); ok && data.InitStartTime != 0 {
+		if startTime := identified.ResourceIdentity().InitStartTime; startTime != 0 && startTime != data.InitStartTime {
+			return grpcStatus.Errorf(grpcCodes.FailedPrecondition, "container %q process start time changed", data.Id)
+		}
+	}
+	return nil
+}

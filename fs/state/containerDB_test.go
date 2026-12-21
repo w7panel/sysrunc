@@ -34,6 +34,23 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+func TestPreRegisterRetryKeepsOriginalNetworkNamespace(t *testing.T) {
+	css := NewContainerStateService().(*containerStateService)
+	if err := css.ContainerPreRegister("retry", ""); err != nil {
+		t.Fatal(err)
+	}
+	original := css.idTable["retry"]
+	if err := css.ContainerPreRegister("retry", ""); err != nil {
+		t.Fatalf("same pre-registration retry: %v", err)
+	}
+	if css.idTable["retry"] != original {
+		t.Fatal("retry replaced the pending container")
+	}
+	if err := css.ContainerPreRegister("retry", "other"); err == nil {
+		t.Fatal("different network namespace was accepted")
+	}
+}
+
 // Sysrunc-fs global services for all state's pkg unit-tests.
 var ios domain.IOServiceIface
 var prs domain.ProcessServiceIface

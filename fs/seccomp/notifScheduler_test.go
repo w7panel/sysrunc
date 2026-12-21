@@ -3,9 +3,46 @@ package seccomp
 import (
 	"sync"
 	"testing"
+	"time"
 
 	libseccomp "github.com/seccomp/libseccomp-golang"
 )
+
+func TestNotifSchedulerMeasuresSlotBacklog(t *testing.T) {
+	scheduler := newNotifScheduler(1, newSeccompNotifPidTracker())
+	release := make(chan struct{})
+	started := make(chan struct{})
+	scheduler.Schedule(&sysRequest{Pid: 1}, 0, "c1", func(*sysRequest, int32, string) {
+		close(started)
+		<-release
+	})
+	<-started
+	queued := make(chan struct{})
+	go func() {
+		scheduler.Schedule(&sysRequest{Pid: 2}, 0, "c1", func(*sysRequest, int32, string) {})
+		close(queued)
+	}()
+	deadline := time.After(time.Second)
+	for scheduler.Metrics().Waiting == 0 {
+		select {
+		case <-deadline:
+			t.Fatal("notification did not wait for a slot")
+		default:
+			time.Sleep(time.Millisecond)
+		}
+	}
+	time.Sleep(20 * time.Millisecond)
+	close(release)
+	<-queued
+	scheduler.pending.Wait()
+	stats := scheduler.Metrics()
+	if stats.Waiting != 0 || stats.InFlight != 0 || stats.Scheduled != 2 || stats.MaxWaiting == 0 || stats.MaxWaitNanos < uint64(20*time.Millisecond) {
+		t.Fatalf("unexpected slot metrics: %+v", stats)
+	}
+	if stats.WaitBuckets[len(stats.WaitBuckets)-1] != 2 {
+		t.Fatalf("last slot wait bucket = %d, want 2", stats.WaitBuckets[len(stats.WaitBuckets)-1])
+	}
+}
 
 func TestNotifSchedulerCapsConcurrentProcessing(t *testing.T) {
 	scheduler := newNotifScheduler(2, newSeccompNotifPidTracker())

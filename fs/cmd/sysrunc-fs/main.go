@@ -543,6 +543,9 @@ func main() {
 			ctx.GlobalString("seccomp-fd-release"),
 		)
 		if recoveryState != nil {
+			recoveryState.notifMetrics = syscallMonitorService.NotificationMetrics
+		}
+		if recoveryState != nil {
 			for _, restored := range recoveryState.restored {
 				syscallMonitorService.PrepareProcSnapshots(restored.ID)
 			}

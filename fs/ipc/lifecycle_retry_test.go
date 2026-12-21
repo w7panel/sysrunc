@@ -1,0 +1,56 @@
+package ipc
+
+import (
+	"errors"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/w7panel/sysrunc/fs/domain"
+	"github.com/w7panel/sysrunc/fs/mocks"
+	"github.com/w7panel/sysrunc/fs/state"
+	grpc "github.com/w7panel/sysrunc/ipc/sysruncFsGrpc"
+	"golang.org/x/sys/unix"
+)
+
+type retryState struct {
+	*mocks.ContainerStateServiceIface
+	container domain.ContainerIface
+}
+
+func (s *retryState) DuplicateInitPidFd(string) (domain.ContainerIface, int, error) {
+	fd, err := unix.PidfdOpen(os.Getpid(), 0)
+	return s.container, fd, err
+}
+
+func TestRegisterRetryAfterCheckpointFailureDoesNotRecreateFuse(t *testing.T) {
+	base := state.NewContainerStateService()
+	cntr := base.ContainerCreate("retry", uint32(os.Getpid()), time.Now(), 0, 0, 0, 0, nil, nil, base)
+	cntr.(domain.ResourceIdentityContainer).SetResourceIdentity(domain.ResourceIdentity{InitStartTime: 123})
+	cntr.SetRegistrationCompleted()
+	mock := &mocks.ContainerStateServiceIface{}
+	css := &retryState{ContainerStateServiceIface: mock, container: cntr}
+	mock.On("ContainerLookupById", "retry").Return(cntr).Twice()
+	mock.On("ContainerCreate", "retry", uint32(os.Getpid()), cntr.Ctime(), uint32(0), uint32(0), uint32(0), uint32(0), []string(nil), []string(nil), css).Return(cntr).Twice()
+	ips := &ipcService{css: css}
+	checkpoints := 0
+	ips.SetCheckpoint(func() error {
+		checkpoints++
+		if checkpoints == 1 {
+			return errors.New("injected checkpoint failure")
+		}
+		return nil
+	})
+	data := &grpc.ContainerData{Id: "retry", InitPid: int32(os.Getpid()), InitStartTime: 123, Ctime: cntr.Ctime()}
+	if err := ContainerRegister(ips, data); err == nil {
+		t.Fatal("first registration should report checkpoint failure")
+	}
+	if err := ContainerRegister(ips, data); err != nil {
+		t.Fatalf("registration retry: %v", err)
+	}
+	ips.stopWatching(cntr)
+	if checkpoints != 2 {
+		t.Fatalf("checkpoint calls = %d, want 2", checkpoints)
+	}
+	mock.AssertExpectations(t)
+}

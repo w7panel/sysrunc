@@ -21,6 +21,7 @@ import (
 	"github.com/w7panel/sysrunc/fs/domain"
 	"github.com/w7panel/sysrunc/fs/fuse"
 	"github.com/w7panel/sysrunc/fs/recovery"
+	"github.com/w7panel/sysrunc/fs/seccomp"
 	"github.com/w7panel/sysrunc/fs/state"
 	"github.com/w7panel/sysrunc/fs/worker"
 	libutils "github.com/w7panel/sysrunc/libs/utils"
@@ -51,8 +52,9 @@ func readFSRestart(primary, legacy string, brokerRecovery bool) (*state.RestartS
 }
 
 type recoveryRunner struct {
-	workers *worker.Supervisor
-	events  interface {
+	workers      *worker.Supervisor
+	notifMetrics func() seccomp.NotificationMetrics
+	events       interface {
 		Read() (recovery.Fault, error)
 		Close() error
 	}
@@ -797,6 +799,20 @@ func (r *recoveryRunner) writeMetrics(w io.Writer) {
 	fmt.Fprintf(w, "sysrunc_fs_fallback_scan_duration_seconds_count %d\n", fallbackScanCount)
 	fmt.Fprintln(w, "# TYPE sysrunc_fs_fallback_scan_candidates gauge")
 	fmt.Fprintf(w, "sysrunc_fs_fallback_scan_candidates %d\n", fallbackScanCandidates)
+	if r.notifMetrics != nil {
+		notif := r.notifMetrics()
+		fmt.Fprintf(w, "sysrunc_fs_seccomp_notification_waiting %d\n", notif.Waiting)
+		fmt.Fprintf(w, "sysrunc_fs_seccomp_notification_in_flight %d\n", notif.InFlight)
+		fmt.Fprintf(w, "sysrunc_fs_seccomp_notification_max_waiting %d\n", notif.MaxWaiting)
+		fmt.Fprintln(w, "# TYPE sysrunc_fs_seccomp_notification_slot_wait_seconds histogram")
+		for i, bound := range seccomp.NotificationWaitBounds {
+			fmt.Fprintf(w, "sysrunc_fs_seccomp_notification_slot_wait_seconds_bucket{le=\"%g\"} %d\n", bound.Seconds(), notif.WaitBuckets[i])
+		}
+		fmt.Fprintf(w, "sysrunc_fs_seccomp_notification_slot_wait_seconds_bucket{le=\"+Inf\"} %d\n", notif.Scheduled)
+		fmt.Fprintf(w, "sysrunc_fs_seccomp_notification_slot_wait_seconds_sum %.9f\n", float64(notif.WaitNanos)/float64(time.Second))
+		fmt.Fprintf(w, "sysrunc_fs_seccomp_notification_slot_wait_seconds_count %d\n", notif.Scheduled)
+		fmt.Fprintf(w, "sysrunc_fs_seccomp_notification_slot_wait_seconds_max %.9f\n", float64(notif.MaxWaitNanos)/float64(time.Second))
+	}
 }
 
 func (r *recoveryRunner) writeMetricsTextfile(path string) error {

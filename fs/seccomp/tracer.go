@@ -193,6 +193,13 @@ func NewSyscallMonitorService() *SyscallMonitorService {
 	return &SyscallMonitorService{}
 }
 
+func (scs *SyscallMonitorService) NotificationMetrics() NotificationMetrics {
+	if scs.tracer == nil || scs.tracer.seccompNotifSched == nil {
+		return NotificationMetrics{}
+	}
+	return scs.tracer.seccompNotifSched.Metrics()
+}
+
 // PrepareProcSnapshots builds the common read-only proc backing files after a
 // container has registered. Other passthrough paths are populated on first use.
 func (scs *SyscallMonitorService) PrepareProcSnapshots(id string) {

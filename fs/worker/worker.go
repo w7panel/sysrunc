@@ -737,7 +737,10 @@ func (s *Supervisor) PreRegister(id, netns string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, exists := s.preRegs[id]; exists {
+	if original, exists := s.preRegs[id]; exists {
+		if original == netns {
+			return nil
+		}
 		return fmt.Errorf("container %s already pre-registered", id)
 	}
 	if _, exists := s.containers[id]; exists {
