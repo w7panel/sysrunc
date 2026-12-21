@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/w7panel/sysrunc/fs/state"
+	"github.com/w7panel/sysrunc/fs/internal/state"
 )
 
 func TestReadFSRestartMigratesLegacyCheckpoint(t *testing.T) {

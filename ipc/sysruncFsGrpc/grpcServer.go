@@ -25,8 +25,9 @@ import (
 	"path"
 	"time"
 
-	pb "github.com/w7panel/sysrunc/ipc/sysruncFsGrpc/protocol"
+	pb "github.com/w7panel/sysrunc/ipc/api/fs/v1"
 
+	"golang.org/x/sys/unix"
 	"google.golang.org/grpc"
 	grpcCodes "google.golang.org/grpc/codes"
 	"google.golang.org/grpc/reflection"
@@ -85,11 +86,53 @@ func (s *Server) Init() error {
 
 	// Register reflection service on gRPC server.
 	reflection.Register(grpcServer)
-	if err := grpcServer.Serve(lis); err != nil {
+	if err := grpcServer.Serve(rootPeerListener{Listener: lis}); err != nil {
 		log.Fatalf("failed to serve: %v", err)
 	}
 
 	return nil
+}
+
+// The socket is only writable by root. Check the kernel's peer credentials as
+// well, so a passed or inherited socket descriptor cannot bypass that policy.
+type rootPeerListener struct{ net.Listener }
+
+func (l rootPeerListener) Accept() (net.Conn, error) {
+	for {
+		conn, err := l.Listener.Accept()
+		if err != nil {
+			return nil, err
+		}
+		uid, err := unixPeerUID(conn)
+		if err == nil && uid == 0 {
+			return conn, nil
+		}
+		_ = conn.Close()
+	}
+}
+
+func unixPeerUID(conn net.Conn) (uint32, error) {
+	unixConn, ok := conn.(*net.UnixConn)
+	if !ok {
+		return 0, fmt.Errorf("FS RPC requires a Unix connection")
+	}
+	raw, err := unixConn.SyscallConn()
+	if err != nil {
+		return 0, err
+	}
+	var uid uint32
+	var socketErr error
+	if err := raw.Control(func(fd uintptr) {
+		cred, err := unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED)
+		if err != nil {
+			socketErr = err
+			return
+		}
+		uid = cred.Uid
+	}); err != nil {
+		return 0, err
+	}
+	return uid, socketErr
 }
 
 func (s *Server) GetAddr() string {

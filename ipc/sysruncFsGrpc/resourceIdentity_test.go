@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	"github.com/golang/protobuf/proto"
-	pb "github.com/w7panel/sysrunc/ipc/sysruncFsGrpc/protocol"
+	pb "github.com/w7panel/sysrunc/ipc/api/fs/v1"
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
 

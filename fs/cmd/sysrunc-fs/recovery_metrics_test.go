@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/w7panel/sysrunc/fs/seccomp"
+	"github.com/w7panel/sysrunc/fs/internal/seccomp"
 )
 
 func TestRecoveryMetricsIncludeSeccompQueue(t *testing.T) {

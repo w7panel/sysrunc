@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
-	"github.com/w7panel/sysrunc/fs/oci"
+	"github.com/w7panel/sysrunc/fs/internal/oci"
 )
 
 func TestWriteSeccompProfiles(t *testing.T) {

@@ -13,8 +13,8 @@ import (
 	"time"
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
-	"github.com/w7panel/sysrunc/fs/oci"
-	pb "github.com/w7panel/sysrunc/ipc/sysruncFsGrpc/protocol"
+	"github.com/w7panel/sysrunc/fs/internal/oci"
+	pb "github.com/w7panel/sysrunc/ipc/api/fs/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"

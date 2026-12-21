@@ -5,7 +5,7 @@ import (
 	"os"
 
 	systemd "github.com/coreos/go-systemd/daemon"
-	"github.com/w7panel/sysrunc/fs/seccomp"
+	"github.com/w7panel/sysrunc/fs/internal/seccomp"
 )
 
 func run(args []string) error {

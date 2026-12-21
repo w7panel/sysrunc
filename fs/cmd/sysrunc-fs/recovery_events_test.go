@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/w7panel/sysrunc/fs/recovery"
+	"github.com/w7panel/sysrunc/fs/internal/recovery"
 )
 
 type testFaultEvents struct {

@@ -5,7 +5,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/w7panel/sysrunc/fs/state"
+	"github.com/w7panel/sysrunc/fs/internal/state"
 )
 
 func TestRecoveryForgetsDeadCheckpointOwners(t *testing.T) {

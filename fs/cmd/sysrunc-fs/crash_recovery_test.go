@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/w7panel/sysrunc/fs/state"
+	"github.com/w7panel/sysrunc/fs/internal/state"
 )
 
 func TestDetachCrashedHostMountsRejectsUncheckpointedData(t *testing.T) {

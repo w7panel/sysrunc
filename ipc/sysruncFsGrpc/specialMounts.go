@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 
-	pb "github.com/w7panel/sysrunc/ipc/sysruncFsGrpc/protocol"
+	pb "github.com/w7panel/sysrunc/ipc/api/fs/v1"
 )
 
 type specialMountConfig struct {

@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
-	pb "github.com/w7panel/sysrunc/ipc/sysruncFsGrpc/protocol"
+	pb "github.com/w7panel/sysrunc/ipc/api/fs/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -110,7 +110,7 @@ func TestPrepareDefaultRuncSystemdVolume(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A restricted build environment may have no effective capabilities to
-	// carry into the prepared spec; capability content is tested in fs/oci.
+	// carry into the prepared spec; capability content is tested in fs/internal/oci.
 	if spec.Mounts[0].Type != "cgroup" || spec.Annotations["sysrunc.io/systemd-cgroup-prepared"] != "true" || spec.Hooks == nil || len(spec.Hooks.Prestart) != 1 || len(spec.Hooks.Poststart) != 0 || spec.Process.Capabilities == nil {
 		t.Fatalf("prepared default-runc systemd spec = %+v", spec)
 	}

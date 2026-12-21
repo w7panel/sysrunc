@@ -23,7 +23,7 @@ import (
 	"time"
 
 	"github.com/golang/protobuf/ptypes"
-	pb "github.com/w7panel/sysrunc/ipc/sysruncFsGrpc/protocol"
+	pb "github.com/w7panel/sysrunc/ipc/api/fs/v1"
 	"github.com/w7panel/sysrunc/libs/formatter"
 	"google.golang.org/grpc"
 
