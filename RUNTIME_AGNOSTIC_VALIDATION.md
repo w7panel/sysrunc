@@ -5394,4 +5394,6 @@ Pod 父 cgroup 的 0 ms 经过正向校验：一只 runc 直连 Pod 执行 1000 
 
 本地执行 `make test`、`make build`、`make chart` 及相关 `-race` 测试通过。218 上经 `default/w7panel-sysrunc-installer-hndqq` 进入宿主，在私有 mount/PID namespace 使用本分支构建的二进制：上游 `/usr/bin/sysrunc` 和 `/usr/local/bin/crun-1.30.1` 的 `TestOCIRealFuseIntegration` 完整 OCI 子用例均通过；两者的 `TestOCIRealFuseBrokerCrash` 均通过，原 OCI PID 保持、恢复成功 1、失败 0。新增的 `create` 阶段真实 RPC 重试在两种运行时均通过：重复 Mount 和只读阶段后仍为 14 个 FUSE 挂载。另在 218 宿主子 mount namespace 验证首次挂载、同源重试、异源占用拒绝和回滚。测试仅使用具名 `/tmp/sysrunc-refactor-218-run`，结束后已清理；共享宿主 FS/broker 均 active，broker FD Store 前后为 77，未安装本分支二进制。
 
-本地安装镜像 `ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:it-218-refactor-20261221-70afa4c` 已构建，镜像 ID 为 `sha256:088497182abeec3ae3b2ede7e2973890ab34730bc36caa5723b8d96663df1616`。该镜像尚未推送 CCR，也未用于 218 Helm release；因此上述隔离结果不代替新版本 K3s、Docker、systemd 和 L2 rootfs 集群验收。镜像构建后新增的提交 `03b44dc` 只添加真实 Mount 重试测试，运行时二进制未变。
+随后将 RPC 取消对 helper 的处理改为先发 `SIGTERM`，由 helper 检查取消并回滚本次挂载；15 秒内仍未退出才由父进程强制终止。在 218 宿主的隔离 mount namespace 中又运行了真实 re-exec helper 故障注入：首个特殊目录挂载成功后故意给出无效的第二项，helper 返回错误且首个挂载被撤销。该测试覆盖普通错误回滚；不把它当作内核不可中断调用期间的强制终止保证。修改后的最终二进制再次通过 runc/crun 完整 OCI 子用例及各自的 broker 崩溃恢复测试；原有 34 个 FS 注解 Pod 全部 Ready，重启数合计 16，broker FD Store 为 77。
+
+最终本地安装镜像 `ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:it-218-refactor-20261221-4d6d35d` 已构建，镜像 ID 为 `sha256:2292980cf633736db90723494c0119d273cb638c10feead520a060b18263226e`。该镜像尚未推送 CCR，也未用于 218 Helm release；因此上述隔离结果不代替新版本 K3s、Docker、systemd 和 L2 rootfs 集群验收。
