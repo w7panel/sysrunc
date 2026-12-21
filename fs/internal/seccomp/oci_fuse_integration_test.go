@@ -18,6 +18,8 @@ import (
 	"time"
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
+	"github.com/w7panel/sysrunc/fs/internal/oci"
+	grpc "github.com/w7panel/sysrunc/ipc/sysruncFsGrpc"
 	"golang.org/x/sys/unix"
 )
 
@@ -1037,6 +1039,22 @@ func testOCIRealFuseRuntimeWithIdle(t *testing.T, binDir, probe, runtimeEnv, sec
 		t.Fatalf("after %s: want 14 read-only FUSE mounts, got %d: %s", mode, count, mountinfo)
 	}
 	if mode == "create" {
+		startTime, err := oci.ProcessStartTime(state.Pid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mount := &grpc.ContainerData{Id: id, InitPid: int32(state.Pid), InitStartTime: startTime, FuseEnabled: true}
+		if err := grpc.SendContainerMount(mount); err != nil {
+			t.Fatalf("retry FUSE mount: %v", err)
+		}
+		mount.RootReadonly = true
+		if err := grpc.SendContainerMount(mount); err != nil {
+			t.Fatalf("retry read-only FUSE mount: %v", err)
+		}
+		retriedMounts, err := os.ReadFile(fmt.Sprintf("/proc/%d/mountinfo", state.Pid))
+		if err != nil || bytes.Count(retriedMounts, []byte(" - fuse sysruncfs ")) != 14 {
+			t.Fatalf("FUSE retry stacked mounts: count=%d err=%v", bytes.Count(retriedMounts, []byte(" - fuse sysruncfs ")), err)
+		}
 		if err := runLogged("start", id); err != nil {
 			t.Fatalf("start: %v", err)
 		}
