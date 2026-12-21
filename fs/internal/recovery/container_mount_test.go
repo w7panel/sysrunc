@@ -1,7 +1,9 @@
 package recovery
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,6 +25,12 @@ func TestMountRejectsReusedPID(t *testing.T) {
 }
 
 func TestContainerMountRetryAndRollback(t *testing.T) {
+	if os.Getenv("SYSRUNC_TEST_MOUNT_HELPER_CHILD") == "1" {
+		if err := RunContainerMountHelper(); err == nil || !strings.Contains(err.Error(), "invalid special mount plan") {
+			t.Fatalf("helper fault injection returned %v", err)
+		}
+		return
+	}
 	if os.Getenv("SYSRUNC_TEST_MOUNT_RETRY_CHILD") != "1" {
 		cmd := exec.Command(os.Args[0], "-test.run=^TestContainerMountRetryAndRollback$", "-test.v")
 		cmd.Env = append(os.Environ(), "SYSRUNC_TEST_MOUNT_RETRY_CHILD=1")
@@ -99,6 +107,44 @@ func TestContainerMountRetryAndRollback(t *testing.T) {
 	currentID, err := fuseDeviceMountID(current)
 	if err != nil || currentID != parentID {
 		t.Fatalf("rollback left mount: current=%d parent=%d err=%v", currentID, parentID, err)
+	}
+
+	// Run the real re-exec helper with a valid first mount followed by an
+	// invalid second entry. The error path must undo the first mount itself.
+	nsfd, err := unix.Open("/proc/self/ns/mnt", unix.O_RDONLY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pidfd, err := unix.PidfdOpen(os.Getpid(), 0)
+	if err != nil {
+		unix.Close(nsfd)
+		t.Fatal(err)
+	}
+	files := []*os.File{
+		os.NewFile(uintptr(nsfd), "mount namespace"),
+		os.NewFile(uintptr(rootfd), "container root"),
+		os.NewFile(uintptr(pidfd), "parent pidfd"),
+		os.NewFile(uintptr(clone("source")), "source mount"),
+	}
+	defer files[0].Close()
+	defer files[2].Close()
+	defer files[3].Close()
+	data, err := json.Marshal(containerMountPlan{SpecialPaths: []string{"/target", "relative"}, SpecialStartFD: 6})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestContainerMountRetryAndRollback$", "-test.v")
+	cmd.Env = append(os.Environ(), "SYSRUNC_TEST_MOUNT_HELPER_CHILD=1")
+	cmd.ExtraFiles = files
+	cmd.Stdin = bytes.NewReader(data)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("mount helper fault injection failed: %v\n%s", err, output)
+	}
+	after := open(filepath.Join(base, "target"))
+	defer unix.Close(after)
+	afterID, err := fuseDeviceMountID(after)
+	if err != nil || afterID != parentID {
+		t.Fatalf("helper left a partial mount: current=%d parent=%d err=%v", afterID, parentID, err)
 	}
 }
 
