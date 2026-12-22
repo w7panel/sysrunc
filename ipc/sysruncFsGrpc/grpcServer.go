@@ -40,6 +40,8 @@ import (
 
 const sysFsGrpcSockAddr = "/run/sysrunc/sysfs.sock"
 
+const ProtocolVersion uint32 = 1
+
 type Handlers struct {
 	PreRegister func(context.Context, *pb.PreRegisterRequest) error
 	Register    func(context.Context, *pb.RegisterRequest) error
@@ -136,7 +138,10 @@ func (s *Server) GetAddr() string {
 	return sysFsGrpcSockAddr
 }
 
-func runLifecycleCallback[T any](ctx context.Context, id string, cb func(context.Context, *T) error, req *T) (*pb.Response, error) {
+func runLifecycleCallback[T any](ctx context.Context, id string, version uint32, cb func(context.Context, *T) error, req *T) (*pb.Response, error) {
+	if version != ProtocolVersion {
+		return nil, grpcStatus.Errorf(grpcCodes.FailedPrecondition, "unsupported FS lifecycle protocol version %d", version)
+	}
 	if id == "" {
 		return nil, grpcStatus.Error(grpcCodes.InvalidArgument, "container id is required")
 	}
@@ -156,35 +161,35 @@ func (s *Server) PreRegister(ctx context.Context, req *pb.PreRegisterRequest) (*
 	if req == nil {
 		return nil, grpcStatus.Error(grpcCodes.InvalidArgument, "request is required")
 	}
-	return runLifecycleCallback(ctx, req.Id, s.handlers.PreRegister, req)
+	return runLifecycleCallback(ctx, req.Id, req.ProtocolVersion, s.handlers.PreRegister, req)
 }
 
 func (s *Server) Register(ctx context.Context, req *pb.RegisterRequest) (*pb.Response, error) {
 	if req == nil || req.InitPid <= 0 || req.InitStartTime == 0 || req.Ctime == nil {
 		return nil, grpcStatus.Error(grpcCodes.InvalidArgument, "container process identity is required")
 	}
-	return runLifecycleCallback(ctx, req.Id, s.handlers.Register, req)
+	return runLifecycleCallback(ctx, req.Id, req.ProtocolVersion, s.handlers.Register, req)
 }
 
 func (s *Server) Mount(ctx context.Context, req *pb.MountRequest) (*pb.Response, error) {
 	if req == nil || req.InitPid <= 0 || req.InitStartTime == 0 {
 		return nil, grpcStatus.Error(grpcCodes.InvalidArgument, "container mount identity is required")
 	}
-	return runLifecycleCallback(ctx, req.Id, s.handlers.Mount, req)
+	return runLifecycleCallback(ctx, req.Id, req.ProtocolVersion, s.handlers.Mount, req)
 }
 
 func (s *Server) Update(ctx context.Context, req *pb.UpdateRequest) (*pb.Response, error) {
 	if req == nil || req.InitPid <= 0 || req.InitStartTime == 0 || req.Ctime == nil {
 		return nil, grpcStatus.Error(grpcCodes.InvalidArgument, "container process identity and update time are required")
 	}
-	return runLifecycleCallback(ctx, req.Id, s.handlers.Update, req)
+	return runLifecycleCallback(ctx, req.Id, req.ProtocolVersion, s.handlers.Update, req)
 }
 
 func (s *Server) Unregister(ctx context.Context, req *pb.UnregisterRequest) (*pb.Response, error) {
 	if req == nil || req.InitPid <= 0 || req.InitStartTime == 0 {
 		return nil, grpcStatus.Error(grpcCodes.InvalidArgument, "container process identity is required")
 	}
-	return runLifecycleCallback(ctx, req.Id, s.handlers.Unregister, req)
+	return runLifecycleCallback(ctx, req.Id, req.ProtocolVersion, s.handlers.Unregister, req)
 }
 
 // Stop drains in-flight registrations before a restart checkpoint.

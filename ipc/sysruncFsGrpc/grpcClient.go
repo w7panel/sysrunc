@@ -75,6 +75,7 @@ func invokeLifecycle(ctx context.Context, conn *grpc.ClientConn, method string, 
 // is a blocking call that can potentially have a minor impact
 // on container's boot-up speed.
 func SendContainerPreRegistration(data *pb.PreRegisterRequest) (err error) {
+	data.ProtocolVersion = ProtocolVersion
 	// Set up the sysrunc-fs pipeline.
 	conn, err := connect()
 	if err != nil {
@@ -96,6 +97,7 @@ func SendContainerPreRegistration(data *pb.PreRegisterRequest) (err error) {
 
 // Registers container creation in sysrunc-fs.
 func SendContainerRegistration(data *pb.RegisterRequest) (err error) {
+	data.ProtocolVersion = ProtocolVersion
 	// Set up the sysrunc-fs pipeline.
 	conn, err := connect()
 	if err != nil {
@@ -117,6 +119,7 @@ func SendContainerRegistration(data *pb.RegisterRequest) (err error) {
 
 // Requests FS to attach its virtual files after the container rootfs is ready.
 func SendContainerMount(data *pb.MountRequest) error {
+	data.ProtocolVersion = ProtocolVersion
 	conn, err := connect()
 	if err != nil {
 		return fmt.Errorf("failed to connect with sysrunc-fs: %v", err)
@@ -132,6 +135,7 @@ func SendContainerMount(data *pb.MountRequest) error {
 
 // Unregisters container from sysrunc-fs.
 func SendContainerUnregistration(data *pb.UnregisterRequest) (err error) {
+	data.ProtocolVersion = ProtocolVersion
 	// Set up the sysrunc-fs pipeline.
 	conn, err := connect()
 	if err != nil {
@@ -154,6 +158,7 @@ func SendContainerUnregistration(data *pb.UnregisterRequest) (err error) {
 // creation-time attribute, but this function can serve more general purposes
 // in the future.
 func SendContainerUpdate(data *pb.UpdateRequest) (err error) {
+	data.ProtocolVersion = ProtocolVersion
 	// Set up the sysrunc-fs pipeline.
 	conn, err := connect()
 	if err != nil {

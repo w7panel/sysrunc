@@ -22,6 +22,7 @@ service SysruncLifecycleV1 {
 message PreRegisterRequest {
   string id = 1;
   string netns = 2;
+  uint32 protocol_version = 3;
 }
 
 message RegisterRequest {
@@ -38,6 +39,7 @@ message RegisterRequest {
   string cgroup_data = 11;
   string pidns = 12;
   bool ticker = 13;
+  uint32 protocol_version = 14;
 }
 
 message MountRequest {
@@ -48,6 +50,7 @@ message MountRequest {
   map<string, string> sysctl = 5;
   SpecialMountConfig special_mounts = 6;
   bool fuse_enabled = 7;
+  uint32 protocol_version = 8;
 }
 
 message SpecialMountConfig {
@@ -64,12 +67,14 @@ message UpdateRequest {
   int32 init_pid = 2;
   uint64 init_start_time = 3;
   google.protobuf.Timestamp ctime = 4;
+  uint32 protocol_version = 5;
 }
 
 message UnregisterRequest {
   string id = 1;
   int32 init_pid = 2;
   uint64 init_start_time = 3;
+  uint32 protocol_version = 4;
 }
 
 // Response message sent from sysrunc-fs to the runtime.
