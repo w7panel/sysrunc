@@ -5465,8 +5465,28 @@ flowchart LR
   broker -. FD Store .-> systemd
 ```
 
-- **目录与构建**：FS 实现移入 `fs/internal`，可执行入口保留 `fs/cmd`；admission/snapshotter 各自拥有入口和 internal。`domain` 承载内部接口，IPC 模块不反向依赖 FS。`libs/fsPolicy` 由 admission 和 adapter 共用，formatter 由 FS/IPC 共用，其他 Linux 工具依赖保留原模块，避免无收益的 import path 改写。`go.work` 的本地 replace 还承担历史伪版本解析和 bazil fork 定位，不能一概删除；不将其保留误报为已清零。
+- **目录与构建**：FS 实现移入 `fs/internal`，可执行入口保留 `fs/cmd`；admission/snapshotter 各自拥有入口和 internal。`domain` 承载内部接口，IPC 模块不反向依赖 FS。`libs/fsPolicy` 由 admission 和 adapter 共用，formatter 由 FS/IPC 共用，其他 Linux 工具依赖保留原模块，避免无收益的 import path 改写。`go.work` 的本地 replace 还承担历史伪版本解析和 bazil fork 定位，不能一概删除。本轮删除了被无版本 replace 覆盖的重复 bazil 精确版本条目；删除前后 `go list -m -json bazil.org/fuse` 输出完全相同，其余解析所需条目保留。
 - **RPC 与授权**：传输层使用五种专用请求、版本、类型化 special mounts；Unix socket 0600 且校验 SO_PEERCRED UID 0。调用者须为 FS 所在命名空间的可信 root；这不是面向不可信多租户的容器级授权 API。普通请求 20 秒，mount 有独立上限；按容器串行锁的等待可取消。
 - **幂等和提交**：PreRegister 以 ID/netns 标识预注册；注册后的操作以 `(ID, init PID, start time)` 标识资源代次，无需再添加不参与校验的随机键。Register 顺序为状态/FUSE、worker、proc snapshot、checkpoint、退出监听，checkpoint/监听失败允许同代次重试且不重建 FUSE。Update 拒绝时间倒退；Unregister 的有界 tombstone 只接受同代次重试，新预注册清除旧 tombstone。对应证据在 lifecycle 的 retry/identity/order 测试和 state 的注册回滚测试中。tombstone 不作为跨 daemon 重启的持久请求日志，资源已不存在时按 NotFound 处理。
-- **seccomp 与进程**：`listener_protocol.go` 接收 FD，`broker.go`/`fdStore.go` 保活，`notifScheduler.go` 调度，`tracer_handlers.go`/各 syscall 文件处理，`recovery.go` 恢复。独立 broker 入口、systemd unit、Makefile、镜像及安装路径已存在；没有另起通知执行进程。调度最多 128 个执行槽位，等待 1 秒后 EAGAIN。逐项审计发现 helper 执行阶段仍缺请求时限，另有截断 FD 消息可能泄漏的路径，正在补齐并单独验收；因此本节不宣称全部方案已完成。
+- **seccomp 与进程**：`listener_protocol.go` 接收 FD，`broker.go`/`fdStore.go` 保活，`notifScheduler.go` 调度，`tracer_handlers.go`/各 syscall 文件处理，`recovery.go` 恢复。独立 broker 入口、systemd unit、Makefile、镜像及安装路径已存在；没有另起通知执行进程。调度最多 128 个执行槽位，等待 1 秒后 EAGAIN。逐项审计发现 helper 执行阶段缺请求时限，另有截断 FD 消息可能泄漏的路径；后续 `b220c2d` 修复及其独立验收见下一节。
 - **Rust 决策**：原方案要求评估并以收益为迁移前提，没有要求上线 Rust。保持 Go；broker 原型仍需真实故障隔离、P99、CPU/RSS/FD 和维护成本的对照证据，不能仅凭改语言预期收益进入生产路线。
+
+
+### helper 执行时限与 FD 回收补齐（2026-12-22）
+
+提交 `b220c2d` 为 nsenter 整次请求（包括 bootstrap 和 SCM_RIGHTS/JSON 响应）设置 30 秒上限。超时使用 socket shutdown 唤醒阻塞读写，错误返回前终止已知 helper，后台 reaper 回收；异步 helper 只限制启动交接，不限制其正常后台生命周期。完成请求先停止并等待定时器，随后才关闭 socket，避免定时器操作复用后的 FD。正常完整响应与超时在边界竞争时，以已完成响应为准。该限制覆盖用户态 helper 交互，不承诺能立即终止处于内核不可中断睡眠的进程。
+
+同时修复两种 FD 泄漏：截断的 listener 消息必须先关闭内核已交付的 FD；helper 传来 FD 后若响应 JSON 缺失或损坏，必须关闭接收副本，只有成功的 openat2 响应才移交所有权。增加真实 Unix socket 超时、取消定时器、半响应 FD 回收及截断 SCM_RIGHTS 的自动化用例。`make test`、`make chart`、相关 nsenter/seccomp/IPC race 测试通过；构建完成。218 私有 mount/PID namespace 中用本轮二进制完成 runc/crun 各 26 个真实 FUSE 子用例、各一次 broker crash 恢复，全部通过；没有杀死共享 FS/broker。
+
+修复镜像 `ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:it-218-refactor-timeout-20261222` 已推送，远端 digest 为 `sha256:aa8a7905e2044773cbe7c968c43f364b88af6b5b312fc49fa5d6143abe500272`。外层 Helm revision 128、内层 revision 8 deployed；installer 的 imageID 匹配。外层 installer Ready、日志出现 `Done.`，宿主四项服务 active。内层 installer 在 K3s 重启后 Ready、status 命令成功，当前日志为空，未将内层 `Done.` 当作已观察证据。宿主和内层实际 FS SHA-256 为 `3173c5ad440453ebf9dcc89be312af2b89cc0475469373f0e9212b26fc97db41`，wrapper 为 `2f60ff9358d3ab65d31a784de821e2b144e9e151bcd5538ca63629f7021f82fb`。
+
+外层新建 runc/crun Pod 的 fresh runner 验收、HTTP 200 和 hostname 读取通过；UID 分别为 `c78332da-05d8-41cd-b88a-a074d870f27c`、`7f7cf50d-88fb-4b7b-864c-9fdd64a70acd`，稳定 30 秒后零重启，实际 handler、snapshotter、上游路径及哈希符合预期。两只探针已删除。Ubuntu 和 Rocky 现有 Docker Pod 中分别新建具名 nginx 子容器，systemd running、Docker active、bridge DNS、外部 HTTPS 200、发布端口 HTTP 200、14 个继承的 sysruncfs 挂载及虚拟读取均通过；首次发布端口探测早于 nginx 就绪，有限重试后成功。子容器已清理。
+
+外层专用 rootfs Pod 按安装器规则重建，新 UID `99b78fa7-fb54-47e5-af77-4c6721d2bcdd` 为 2/2 Ready、零重启，保留原 PVC 后旧 `/root/sysrunc-refactor-marker` 可读。内层升级恢复后只重建 rootfs 应用 Pod，PVC UID `f16d6580-15f3-4a35-a2a7-877bcbdddba7` 保持 Bound；新 Pod UID `9f9ff576-fb27-4d16-8031-77dd8677b5ba` 为 2/2 Ready、零重启，`/root/marker=inner-rootfs-218-20261218-a3f7`，真实 FUSE、Seccomp 2 通过，30 秒后身份不变。新内层 FS HTTP Pod UID `c5f021da-e710-426e-9574-ab1577741cae` 同样稳定零重启，1 CPU/512Mi 虚拟资源、本地 HTTP 和另一 Pod 经 Service 的响应通过。最初访问错把 Service 80 写成容器端口 8080；停止该 wget 后用实际 Service 端口通过，属于测试命令错误。临时内层 Pod/Service 已删除，PVC 保留。
+
+
+当前修复镜像的 runc/crun 各预热 5 轮、计时 100 轮、RSS 100 轮全部完成，[原始 CSV](skills/sysrunc-runtime-validation/data/refactor-timeout-candidate-218-20261222.csv)与上一节协议版数据比较：crun/runc 墙钟 P99 为 221.91→230.82/388.52→357.18 ms，CPU 中位数为 94.80→96.60/176.99→180.36 ms，RSS P95 为 11628→11564/12328→12840 KiB，六项性能门槛全部通过。正常负载 seccomp 槽位等待最大 96.319 µs，拒绝数 0。测试容器退出并等待 30 秒后，恢复预检为 80/80、problems=[]，broker FD Store 80、恢复失败数 0，四项宿主服务 active。
+
+本轮 34 个原有 FS Pod 的 UID、Ready、重启数逐项不变；另一个专用 rootfs Pod 按 installer 规则重建并通过持久化复核。性能 rootfs 已卸载，两个本轮具名宿主临时目录、预检脚本和旧 crun wrapper 备份已删除；所有临时 systemd 测试 unit 已停止，端口转发已结束，Docker 子容器无残留。保留外层和内层专用 PVC 及长期 rootfs 测试 Pod。
+
+工单实施项已逐项核对：模块/进程边界、五阶段 RPC 与显式版本、身份/重试/顺序约束、共享策略、通知调度/执行等待、FD 保活和故障回收、构建/安装、真实功能及性能门槛均有对应实现和证据。目录方案采用各模块内部 cmd/internal 的稳定边界；Rust 保留为有收益证据后才启动的评估路线。无需兼容升级的要求已按用户说明执行，未实现旧协议迁移层。上述结论限于该工单的 Go 重构和 runc/crun 验收范围，不扩展为历史 gVisor 等额外运行时的缺口已解决。
