@@ -19,9 +19,6 @@ func receiveListener(conn *net.UnixConn) (int32, string, int32, bool, error) {
 	if err != nil {
 		return 0, "", -1, false, err
 	}
-	if flags&(unix.MSG_TRUNC|unix.MSG_CTRUNC) != 0 {
-		return 0, "", -1, false, fmt.Errorf("truncated seccomp listener handoff")
-	}
 	msgs, err := unix.ParseSocketControlMessage(oob[:oobn])
 	if err != nil {
 		return 0, "", -1, false, err
@@ -36,6 +33,13 @@ func receiveListener(conn *net.UnixConn) (int32, string, int32, bool, error) {
 			return 0, "", -1, false, parseErr
 		}
 		fds = append(fds, parsed...)
+	}
+	// 截断消息仍可能安装部分 FD；先解析并关闭这些 FD，再拒绝交接。
+	if flags&(unix.MSG_TRUNC|unix.MSG_CTRUNC) != 0 {
+		for _, fd := range fds {
+			_ = unix.Close(fd)
+		}
+		return 0, "", -1, false, fmt.Errorf("truncated seccomp listener handoff")
 	}
 	if len(msgs) != 1 || len(fds) != 1 {
 		for _, fd := range fds {

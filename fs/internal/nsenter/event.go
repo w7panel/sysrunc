@@ -251,6 +251,11 @@ func (e *NSenterEvent) processResponse(pipe *os.File) error {
 	if err != nil {
 		return err
 	}
+	defer func() {
+		for _, fd := range fds {
+			_ = unix.Close(fd)
+		}
+	}()
 
 	// Now decode the JSON response
 	// Raw message payload to aid in decoding generic messages (see below
@@ -559,11 +564,12 @@ func (e *NSenterEvent) processResponse(pipe *os.File) error {
 		}
 
 		// Openat2() returns a file descriptor
-		if len(fds) == 0 {
+		if len(fds) != 1 {
 			return fmt.Errorf("expected valid file descriptor for openat2 response, got %v", fds)
 		}
 
 		p.Fd = fds[0]
+		fds = nil // 成功解码后才将 FD 所有权交给调用方。
 
 		// Insert the received fd into the response payload
 		e.ResMsg = &domain.NSenterMessage{
@@ -642,7 +648,7 @@ func (e *NSenterEvent) namespacePaths() ([]string, error) {
 // Sysrunc-fs nsenter requests are generated through this method. Handlers seeking to
 // access namespaced resources will call this method to dispatch an nsenter agent,
 // which will enter the container namespaces to perform the requested operations.
-func (e *NSenterEvent) SendRequest() error {
+func (e *NSenterEvent) SendRequest() (result error) {
 
 	logrus.Debug("Executing nsenterEvent's SendRequest() method")
 
@@ -665,9 +671,33 @@ func (e *NSenterEvent) SendRequest() error {
 		return errors.New("Error creating sysrunc-fs nsenter pipe")
 	}
 	e.parentPipe = parentPipe
+	defer childPipe.Close()
 	defer func() {
-		if !e.Async {
+		if !e.Async || result != nil {
 			e.parentPipe.Close()
+		}
+	}()
+	finish := boundRequestPipe(parentPipe, requestTimeout)
+	var command *exec.Cmd
+	commandWaitStarted := false
+	defer func() {
+		if err := finish(); err != nil && result != nil {
+			result = fmt.Errorf("nsenter request: %w", err)
+		}
+		if result != nil {
+			// 不等待可能卡在内核中的 helper；reaper 负责随后回收。
+			if e.Process != nil {
+				_ = e.Process.Kill()
+				if e.Async {
+					e.reaper.reapProcessAsync(e.Process)
+				}
+			}
+			if command != nil && command.Process != nil {
+				_ = command.Process.Kill()
+				if !commandWaitStarted {
+					e.reaper.reapProcessAsync(command.Process)
+				}
+			}
 		}
 	}()
 
@@ -708,6 +738,7 @@ func (e *NSenterEvent) SendRequest() error {
 		Stdout:      nil,
 		Stderr:      os.Stderr,
 	}
+	command = cmd
 
 	// Launch sysrunc-fs' first child process.
 	err = cmd.Start()
@@ -749,6 +780,7 @@ func (e *NSenterEvent) SendRequest() error {
 	// descriptors; waiting synchronously here would hold the reaper RLock and
 	// block both the reaper and new FUSE handlers.
 	go cmd.Process.Wait()
+	commandWaitStarted = true
 	go firstChildProcess.Wait()
 
 	// Sysrunc-fs' third child (grand-child) process remains and will enter the

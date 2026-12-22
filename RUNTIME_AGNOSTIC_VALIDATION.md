@@ -5427,3 +5427,46 @@ Pod 父 cgroup 的 0 ms 经过正向校验：一只 runc 直连 Pod 执行 1000 
 内层原 rootfs Pod 升级后 2/2 Ready，旧 `/root/marker` 为 `inner-rootfs-218-20261218-a3f7`，应用 `Seccomp: 2` 且 `/proc/cpuinfo` 为真实 `fuse sysruncfs`。仅删除该应用 Pod、保留 PVC 后，新 Pod UID `0c2eb04b-095e-4af7-b192-3d71202ccd87`，2/2 Ready、零重启，读回同一标记；PVC UID `f16d6580-15f3-4a35-a2a7-877bcbdddba7` 未变。内层 HTTP FS Pod 的 seccomp 与真实挂载正常，`127.0.0.1:8080` 返回 `sysrunc-inner-fs-ok`。K3s 重启期间该旧 Pod 的累计重启数增加，因此本次只以重启后的稳定观察判断新版本状态。
 
 同一 218 节点、BusyBox rootfs 和上游运行时对旧版与候选版各预热 5 轮、计时 100 轮、RSS 100 轮；原始数据为[旧版 CSV](skills/sysrunc-runtime-validation/data/refactor-rpc-baseline-218-20261222.csv)和[候选版 CSV](skills/sysrunc-runtime-validation/data/refactor-rpc-candidate-218-20261222.csv)。按[门槛](skills/sysrunc-runtime-validation/references/refactor-performance.md)比较，crun/runc 的墙钟 P99 分别为 251.95→220.95/404.83→404.64 ms，CPU 中位数为 106.44→91.93/187.59→173.22 ms，RSS P95 为 12768→11500/12772→13032 KiB，六项全部通过。正常负载的 seccomp 槽位等待最大约 84 µs，拒绝计数为零。结束后共享宿主恢复预检为 `80/80`、`problems=[]`，broker FD Store 80，四项服务 active；专用性能 rootfs 的 containerd overlay 已卸载，本轮三个具名 `/tmp/sysrunc-refactor-*` 目录已删除，临时性能 unit 为 inactive。
+
+
+### 协议版本补齐与逐项审计（2026-12-22）
+
+TAPD `1162789787001016491` 原方案的五阶段 RPC 还要求显式版本字段。提交 `d81864f` 为所有阶段加入 `protocol_version=1`，服务端拒绝版本 0 和未知版本；没有保留旧协议适配，符合本功能无需兼容升级的要求。取消请求测试同时检查 `context.Canceled`，避免被缺少版本字段的错误提前拦截而假阳性。
+
+镜像 `ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:it-218-refactor-protocol-20261222-d81864f` 的远端 digest 为 `sha256:96c3d8243a2f0f9fafda3b59bd1850b6d4e23b2ae9565b46725e2e64add7daa9`。外层 Helm revision 127、内层 revision 7 deployed。外层 installer Ready、日志出现 `Done.`，imageID 匹配；内层升级引起 K3s 重启，当前 installer 日志为空，以 release、安装状态、文件哈希和真实新 Pod 验证，未将缺失日志记为通过。宿主和内层 FS SHA-256 为 `e8ce92acdf019d9e52f577bc8f38bc77aac821fae30d63b8f83754a12e269bec`，wrapper 为 `eaf98597c84e5364f9439f93314c8b8691a5ec858eebf2ad9a02c5bbc1ff75b1`。
+
+新建 runc/crun Pod 的真实 CRI handler、snapshotter、上游路径和 wrapper 哈希均通过 runner 检查；seccomp、真实 FUSE、虚拟文件与 HTTP 200 通过，30 秒后 UID/重启数/启动时间不变。内层新 FS Pod UID `6d205823-561a-41f3-ad9b-57d25e39f949`，handler 为 `sysrunc`、snapshotter 为 `sysrunc`，实际 wrapper 来自 revision 7 的 release 目录，上游 `/bin/runc`。其真实 FUSE、Seccomp 2、1 CPU/512Mi 虚拟资源和 HTTP 响应通过，后续复核仍 Ready、零重启。
+
+外层 rootfs Pod UID `f0c67cff-feba-49f4-a5ef-a8a57b383b08`，2/2 Ready、零重启，保留 PVC 后读回原标记 `179e164d-371b-4a89-925c-d199851afa0f`。内层只删除 rootfs 应用 Pod，保留 UID 为 `f16d6580-15f3-4a35-a2a7-877bcbdddba7` 的 PVC；新 Pod UID `9ee7abbd-ffb8-4be7-9849-540ff2bb59d9`，2/2 Ready、零重启，重建后和稳定观察后均正常，读回 `/root/marker=inner-rootfs-218-20261218-a3f7`，真实 FUSE、Seccomp 2 生效。
+
+本轮在同一 218 节点用 BusyBox 1.36、runc/crun 各预热 5 轮、计时 100 轮、RSS 100 轮，新增[原始 CSV](skills/sysrunc-runtime-validation/data/refactor-protocol-candidate-218-20261222.csv)。以上一节升级前采集的 `8b0dfd0` 候选 CSV 为本次基线，crun/runc 墙钟 P99 为 220.95→221.91/404.64→388.52 ms，CPU 中位数为 91.93→94.80/173.22→176.99 ms，RSS P95 为 11500→11628/13032→12328 KiB，六项门槛通过。两个外层探针和内层 Pod/Service 已删除；性能 rootfs 已卸载，恢复预检回到 80/80、problems=[]，broker FD Store 80，四项服务 active。
+
+原 35 个 FS Pod 中，专用 rootfs Pod 按 installer 规则重建；另四个 sysctl 长期探针重启数各增加 1，但 UID 不变，前一实例恰好运行 86400 秒后以 exitCode 0、Completed 退出，与它们的 `sleep 86400` 命令一致。其余原 FS Pod 的 UID、Ready、重启数不变。不能把四个计划退出写成零重启，也不能归因为此次 RPC 变更。完整 Docker/systemd 和隔离 broker crash 矩阵仍引用上一节对应版本的结果，本节没有将旧矩阵标成新代码全量验收。
+
+#### 方案与实际边界
+
+按 `go list` 的实际包导入，顶层模块关系如下；箭头表示编译依赖，虚线表示跨进程协议。模块保留各自的 cmd/internal，未机械合并成单一根模块。
+
+```mermaid
+flowchart LR
+  admission --> policy[libs/fsPolicy]
+  admission --> containerdUtils[libs/containerdUtils]
+  adapter[fs/cmd/sysrunc-oci-*] --> oci[fs/internal/oci]
+  oci --> policy
+  oci --> rpc[ipc/sysruncFsGrpc + api/fs/v1]
+  lifecycle[fs/internal/lifecycle] --> rpc
+  lifecycle --> state[fs/internal/state]
+  lifecycle --> worker[fs/internal/worker]
+  lifecycle --> recovery[fs/internal/recovery]
+  lifecycle --> domain[fs/internal/domain]
+  rpc -. Unix gRPC .-> daemon[sysrunc-fs]
+  runtime[上游 OCI runtime] -. SCM_RIGHTS .-> seccomp[FS seccomp]
+  seccomp -. Unix packet + SCM_RIGHTS .-> broker[sysrunc-fd-broker]
+  broker -. FD Store .-> systemd
+```
+
+- **目录与构建**：FS 实现移入 `fs/internal`，可执行入口保留 `fs/cmd`；admission/snapshotter 各自拥有入口和 internal。`domain` 承载内部接口，IPC 模块不反向依赖 FS。`libs/fsPolicy` 由 admission 和 adapter 共用，formatter 由 FS/IPC 共用，其他 Linux 工具依赖保留原模块，避免无收益的 import path 改写。`go.work` 的本地 replace 还承担历史伪版本解析和 bazil fork 定位，不能一概删除；不将其保留误报为已清零。
+- **RPC 与授权**：传输层使用五种专用请求、版本、类型化 special mounts；Unix socket 0600 且校验 SO_PEERCRED UID 0。调用者须为 FS 所在命名空间的可信 root；这不是面向不可信多租户的容器级授权 API。普通请求 20 秒，mount 有独立上限；按容器串行锁的等待可取消。
+- **幂等和提交**：PreRegister 以 ID/netns 标识预注册；注册后的操作以 `(ID, init PID, start time)` 标识资源代次，无需再添加不参与校验的随机键。Register 顺序为状态/FUSE、worker、proc snapshot、checkpoint、退出监听，checkpoint/监听失败允许同代次重试且不重建 FUSE。Update 拒绝时间倒退；Unregister 的有界 tombstone 只接受同代次重试，新预注册清除旧 tombstone。对应证据在 lifecycle 的 retry/identity/order 测试和 state 的注册回滚测试中。tombstone 不作为跨 daemon 重启的持久请求日志，资源已不存在时按 NotFound 处理。
+- **seccomp 与进程**：`listener_protocol.go` 接收 FD，`broker.go`/`fdStore.go` 保活，`notifScheduler.go` 调度，`tracer_handlers.go`/各 syscall 文件处理，`recovery.go` 恢复。独立 broker 入口、systemd unit、Makefile、镜像及安装路径已存在；没有另起通知执行进程。调度最多 128 个执行槽位，等待 1 秒后 EAGAIN。逐项审计发现 helper 执行阶段仍缺请求时限，另有截断 FD 消息可能泄漏的路径，正在补齐并单独验收；因此本节不宣称全部方案已完成。
+- **Rust 决策**：原方案要求评估并以收益为迁移前提，没有要求上线 Rust。保持 Go；broker 原型仍需真实故障隔离、P99、CPU/RSS/FD 和维护成本的对照证据，不能仅凭改语言预期收益进入生产路线。

@@ -121,8 +121,8 @@ func TestLifecycleRejectsMissingProcessIdentityAndCancelledMount(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := server.Mount(ctx, &pb.MountRequest{Id: "c1", InitPid: 123, InitStartTime: 456}); err == nil {
-		t.Fatal("mount accepted a cancelled request")
+	if _, err := server.Mount(ctx, &pb.MountRequest{Id: "c1", InitPid: 123, InitStartTime: 456, ProtocolVersion: ProtocolVersion}); err != context.Canceled {
+		t.Fatalf("cancelled mount returned %v, want context.Canceled", err)
 	}
 	if called {
 		t.Fatal("callback ran for an invalid lifecycle request")
