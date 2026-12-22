@@ -31,9 +31,13 @@ def main():
     ap.add_argument("--rounds", type=int, default=30)
     ap.add_argument("--warmup", type=int, default=3)
     ap.add_argument("--youki", required=True)
+    ap.add_argument("--adapter", default="/usr/bin/sysrunc-oci-runtime")
     ap.add_argument("--modes", default="direct,adapter-plain")
     ap.add_argument("--runtimes", default="runc,crun,youki")
     args = ap.parse_args()
+    adapter = Path(args.adapter)
+    if not adapter.is_absolute() or not adapter.is_file() or not os.access(adapter, os.X_OK):
+        ap.error("--adapter 必须是可执行文件的绝对路径")
     work = Path(args.workdir)
     work.mkdir(parents=True, exist_ok=False)
     bundle = work / "bundle"
@@ -66,7 +70,7 @@ def main():
                         current["annotations"] = {"sysrunc.io/fs": "true"}
                     (bundle / "config.json").write_text(json.dumps(current))
                     container_id = f"sysrunc-perf-{name}-{mode}-{pass_name}-{index}"
-                    binary = runtimes[name] if mode == "direct" else "/usr/bin/sysrunc-oci-runtime"
+                    binary = runtimes[name] if mode == "direct" else str(adapter)
                     env = os.environ.copy()
                     env["SYSRUNC_OCI_RUNTIME"] = runtimes[name]
                     argv = [binary, "--root", str(state), "run", "--bundle", str(bundle), container_id]

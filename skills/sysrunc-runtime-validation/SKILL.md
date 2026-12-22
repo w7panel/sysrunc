@@ -13,6 +13,8 @@ description: 在 runtime-agnostic 实验分支验证宿主或 CKM 内不依赖�
 
 重复验收使用[限定范围的验收 runner](references/runner.md)：已有工作负载选 `smoke`；运行时或 FS 变更后选 `fresh`；rootfs/PVC 或恢复变更选 `persistence`；要求发布矩阵时选 `full`。明确配置一次性 Pod 名称、节点本地 CRI 命令、预期 handler/运行时及已有 PVC。runner 检查当前 sandbox、节点已安装二进制哈希、真实 FS 行为、应用断言和 Pod 身份稳定性。其 JSON 只证明实际执行的检查；需要时还应执行下文的目标、Docker 网络、恢复和已发布制品检查。`fresh` 和 `persistence` 必须观察至少 30 秒。
 
+RPC、seccomp 或进程边界重构还需按[重构性能验收门槛](references/refactor-performance.md)在同一节点对旧版与候选版采样，并保存原始数据；功能用例通过不能替代延迟、CPU、RSS 和 FD 回收检查。
+
 L0/L1 设置、安装及 handler 检查见[目标与运行时身份](references/targets.md)；systemd/Docker 见[工作负载检查](references/workloads.md)。在宿主测试 `hostUsers:false` 的 Ubuntu 26.04 systemd 时，使用[fixture](fixtures/systemd-ubuntu-26.yaml)和[检查脚本](scripts/check-systemd.sh)，并使用独立的测试名称和 PVC。218 新增 L0/L1 诊断优先使用独立 K3s Deployment，不创建新的 `Ckm` CR。重建 Pod 时保留其专用 PVC，比较内层 Pod 启动前后的宿主挂载传播。
 
 宿主默认 runc 下的 Oowy Ubuntu 22.04 和 Rocky Linux 10 使用[双镜像验收](references/oowy-default-runc.md)，覆盖未设置 `hostUsers` 和 `hostUsers:false`，且不设置 `runtimeClassName`。218 上新建的 FS、`hostUsers:false` systemd 与 `/proc` 资源测试使用[双镜像 fixture](fixtures/oowy-proc-systemd-userns-218.yaml)及对应 CPU/内存断言。复测用新 Pod 名称；旧的长期探针可能留下首次启动时的 systemd 失败单元，即使 FS 读取后来已恢复。
