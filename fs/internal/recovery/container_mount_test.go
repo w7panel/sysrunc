@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -41,6 +42,9 @@ func TestContainerMountRetryAndRollback(t *testing.T) {
 		}
 		return
 	}
+	// Mount namespaces are per-thread. Keep every mount operation in this
+	// re-exec process on the thread that unshares the namespace.
+	runtime.LockOSThread()
 	if err := unix.Unshare(unix.CLONE_NEWNS); err == unix.EPERM {
 		t.Skip("mount namespace requires CAP_SYS_ADMIN")
 	} else if err != nil {
