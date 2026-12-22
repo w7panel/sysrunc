@@ -19,6 +19,7 @@ import (
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
 	"github.com/w7panel/sysrunc/fs/internal/oci"
+	pb "github.com/w7panel/sysrunc/ipc/api/fs/v1"
 	grpc "github.com/w7panel/sysrunc/ipc/sysruncFsGrpc"
 	"golang.org/x/sys/unix"
 )
@@ -1043,7 +1044,7 @@ func testOCIRealFuseRuntimeWithIdle(t *testing.T, binDir, probe, runtimeEnv, sec
 		if err != nil {
 			t.Fatal(err)
 		}
-		mount := &grpc.ContainerData{Id: id, InitPid: int32(state.Pid), InitStartTime: startTime, FuseEnabled: true}
+		mount := &pb.MountRequest{Id: id, InitPid: int32(state.Pid), InitStartTime: startTime, FuseEnabled: true}
 		if err := grpc.SendContainerMount(mount); err != nil {
 			t.Fatalf("retry FUSE mount: %v", err)
 		}

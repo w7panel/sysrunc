@@ -411,7 +411,7 @@ func main() {
 		var fuseServerService = fuse.NewFuseServerService()
 		var containerStateService = state.NewContainerStateService()
 		var syscallMonitorService = seccomp.NewSyscallMonitorService()
-		var ipcService = ipc.NewIpcService()
+		var ipcService = lifecycle.NewIpcService()
 		var mountService = mount.NewMountService()
 		if ctx.Bool("session-recovery") {
 			if err := syscallMonitorService.EnableRecovery(); err != nil {

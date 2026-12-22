@@ -23,7 +23,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/golang/protobuf/ptypes"
 	pb "github.com/w7panel/sysrunc/ipc/api/fs/v1"
 	"github.com/w7panel/sysrunc/libs/formatter"
 	"google.golang.org/grpc"
@@ -36,29 +35,6 @@ var grpcTimeout time.Duration = 20 * time.Second
 var clientConn struct {
 	sync.Mutex
 	conn *grpc.ClientConn
-}
-
-// Container info passed by the client to the server across the grpc channel
-type ContainerData struct {
-	CgroupData    string
-	Pidns         string
-	InitStartTime uint64
-	Id            string
-	Netns         string
-	InitPid       int32
-	Hostname      string
-	Ctime         time.Time
-	UidFirst      int32
-	UidSize       int32
-	GidFirst      int32
-	GidSize       int32
-	ProcRoPaths   []string
-	ProcMaskPaths []string
-	Ticker        bool
-	RootReadonly  bool
-	Sysctl        map[string]string
-	SpecialMounts string
-	FuseEnabled   bool
 }
 
 func unixConnect(addr string, t time.Duration) (net.Conn, error) {
@@ -98,7 +74,7 @@ func invokeLifecycle(ctx context.Context, conn *grpc.ClientConn, method string, 
 // Pre-registers container creation in sysrunc-fs. Notice that this
 // is a blocking call that can potentially have a minor impact
 // on container's boot-up speed.
-func SendContainerPreRegistration(data *ContainerData) (err error) {
+func SendContainerPreRegistration(data *pb.PreRegisterRequest) (err error) {
 	// Set up the sysrunc-fs pipeline.
 	conn, err := connect()
 	if err != nil {
@@ -108,7 +84,7 @@ func SendContainerPreRegistration(data *ContainerData) (err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), grpcTimeout)
 	defer cancel()
 
-	err = invokeLifecycle(ctx, conn, "PreRegister", &pb.PreRegisterRequest{Id: data.Id, Netns: data.Netns}, &pb.Response{})
+	err = invokeLifecycle(ctx, conn, "PreRegister", data, &pb.Response{})
 	if err != nil {
 		logrus.Warningf("Container %s pre-registration error: %s",
 			formatter.ContainerID{data.Id}, err)
@@ -119,7 +95,7 @@ func SendContainerPreRegistration(data *ContainerData) (err error) {
 }
 
 // Registers container creation in sysrunc-fs.
-func SendContainerRegistration(data *ContainerData) (err error) {
+func SendContainerRegistration(data *pb.RegisterRequest) (err error) {
 	// Set up the sysrunc-fs pipeline.
 	conn, err := connect()
 	if err != nil {
@@ -129,16 +105,7 @@ func SendContainerRegistration(data *ContainerData) (err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), grpcTimeout)
 	defer cancel()
 
-	pbTime, err := ptypes.TimestampProto(data.Ctime)
-	if err != nil {
-		return fmt.Errorf("time conversion error: %w", err)
-	}
-	err = invokeLifecycle(ctx, conn, "Register", &pb.RegisterRequest{
-		Id: data.Id, InitPid: data.InitPid, InitStartTime: data.InitStartTime, Ctime: pbTime,
-		UidFirst: data.UidFirst, UidSize: data.UidSize, GidFirst: data.GidFirst, GidSize: data.GidSize,
-		ProcRoPaths: data.ProcRoPaths, ProcMaskPaths: data.ProcMaskPaths,
-		CgroupData: data.CgroupData, Pidns: data.Pidns, Ticker: data.Ticker,
-	}, &pb.Response{})
+	err = invokeLifecycle(ctx, conn, "Register", data, &pb.Response{})
 	if err != nil {
 		logrus.Warningf("Container %s registration error: %s",
 			formatter.ContainerID{data.Id}, err)
@@ -149,27 +116,22 @@ func SendContainerRegistration(data *ContainerData) (err error) {
 }
 
 // Requests FS to attach its virtual files after the container rootfs is ready.
-func SendContainerMount(data *ContainerData) error {
-	special, err := decodeSpecialMounts(data.SpecialMounts)
-	if err != nil {
-		return err
-	}
+func SendContainerMount(data *pb.MountRequest) error {
 	conn, err := connect()
 	if err != nil {
 		return fmt.Errorf("failed to connect with sysrunc-fs: %v", err)
 	}
 	timeout := grpcTimeout
-	if data.SpecialMounts != "" {
+	if data.SpecialMounts != nil {
 		timeout = 5 * time.Minute
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	return invokeLifecycle(ctx, conn, "Mount",
-		&pb.MountRequest{Id: data.Id, InitPid: data.InitPid, InitStartTime: data.InitStartTime, RootReadonly: data.RootReadonly, Sysctl: data.Sysctl, SpecialMounts: special, FuseEnabled: data.FuseEnabled}, &pb.Response{})
+	return invokeLifecycle(ctx, conn, "Mount", data, &pb.Response{})
 }
 
 // Unregisters container from sysrunc-fs.
-func SendContainerUnregistration(data *ContainerData) (err error) {
+func SendContainerUnregistration(data *pb.UnregisterRequest) (err error) {
 	// Set up the sysrunc-fs pipeline.
 	conn, err := connect()
 	if err != nil {
@@ -179,7 +141,7 @@ func SendContainerUnregistration(data *ContainerData) (err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), grpcTimeout)
 	defer cancel()
 
-	err = invokeLifecycle(ctx, conn, "Unregister", &pb.UnregisterRequest{Id: data.Id, InitPid: data.InitPid, InitStartTime: data.InitStartTime}, &pb.Response{})
+	err = invokeLifecycle(ctx, conn, "Unregister", data, &pb.Response{})
 	if err != nil {
 		return fmt.Errorf("failed to unregister container with sysrunc-fs: %v", err)
 	}
@@ -191,7 +153,7 @@ func SendContainerUnregistration(data *ContainerData) (err error) {
 // only utilizing this message for a particular case, update the container
 // creation-time attribute, but this function can serve more general purposes
 // in the future.
-func SendContainerUpdate(data *ContainerData) (err error) {
+func SendContainerUpdate(data *pb.UpdateRequest) (err error) {
 	// Set up the sysrunc-fs pipeline.
 	conn, err := connect()
 	if err != nil {
@@ -201,11 +163,7 @@ func SendContainerUpdate(data *ContainerData) (err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), grpcTimeout)
 	defer cancel()
 
-	pbTime, err := ptypes.TimestampProto(data.Ctime)
-	if err != nil {
-		return fmt.Errorf("time conversion error: %w", err)
-	}
-	err = invokeLifecycle(ctx, conn, "Update", &pb.UpdateRequest{Id: data.Id, InitPid: data.InitPid, InitStartTime: data.InitStartTime, Ctime: pbTime}, &pb.Response{})
+	err = invokeLifecycle(ctx, conn, "Update", data, &pb.Response{})
 	if err != nil {
 		logrus.Warningf("Container %s update error: %s",
 			formatter.ContainerID{data.Id}, err)

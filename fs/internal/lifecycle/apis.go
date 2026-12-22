@@ -14,7 +14,7 @@
 // limitations under the License.
 //
 
-package ipc
+package lifecycle
 
 import (
 	"context"
@@ -29,6 +29,7 @@ import (
 	"github.com/w7panel/sysrunc/fs/internal/handler/implementations"
 	"github.com/w7panel/sysrunc/fs/internal/recovery"
 	"github.com/w7panel/sysrunc/fs/internal/worker"
+	pb "github.com/w7panel/sysrunc/ipc/api/fs/v1"
 	grpc "github.com/w7panel/sysrunc/ipc/sysruncFsGrpc"
 	grpcCodes "google.golang.org/grpc/codes"
 	grpcStatus "google.golang.org/grpc/status"
@@ -106,18 +107,33 @@ func (ips *ipcService) Setup(
 
 	// Instantiate a grpcServer for inter-process communication.
 	ips.grpcServer = grpc.NewServer(grpc.Handlers{
-		PreRegister: func(ctx context.Context, data *grpc.ContainerData) error {
-			return ContainerPreRegister(lifecycleCall{ips, ctx}, data)
+		PreRegister: func(ctx context.Context, req *pb.PreRegisterRequest) error {
+			return ContainerPreRegister(lifecycleCall{ips, ctx}, &ContainerData{Id: req.Id, Netns: req.Netns})
 		},
-		Register: func(ctx context.Context, data *grpc.ContainerData) error {
-			return ContainerRegister(lifecycleCall{ips, ctx}, data)
+		Register: func(ctx context.Context, req *pb.RegisterRequest) error {
+			return ContainerRegister(lifecycleCall{ips, ctx}, &ContainerData{
+				Id: req.Id, InitPid: req.InitPid, InitStartTime: req.InitStartTime, Ctime: req.Ctime.AsTime(),
+				UidFirst: req.UidFirst, UidSize: req.UidSize, GidFirst: req.GidFirst, GidSize: req.GidSize,
+				ProcRoPaths: req.ProcRoPaths, ProcMaskPaths: req.ProcMaskPaths,
+				CgroupData: req.CgroupData, Pidns: req.Pidns, Ticker: req.Ticker,
+			})
 		},
-		Mount: func(ctx context.Context, data *grpc.ContainerData) error { return ips.containerMount(ctx, data) },
-		Unregister: func(ctx context.Context, data *grpc.ContainerData) error {
-			return ContainerUnregister(lifecycleCall{ips, ctx}, data)
+		Mount: func(ctx context.Context, req *pb.MountRequest) error {
+			special, err := grpc.EncodeSpecialMounts(req.SpecialMounts)
+			if err != nil {
+				return grpcStatus.Errorf(grpcCodes.InvalidArgument, "invalid special mounts: %v", err)
+			}
+			return ips.containerMount(ctx, &ContainerData{
+				Id: req.Id, InitPid: req.InitPid, InitStartTime: req.InitStartTime,
+				RootReadonly: req.RootReadonly, Sysctl: req.Sysctl,
+				SpecialMounts: special, FuseEnabled: req.FuseEnabled,
+			})
 		},
-		Update: func(ctx context.Context, data *grpc.ContainerData) error {
-			return ContainerUpdate(lifecycleCall{ips, ctx}, data)
+		Unregister: func(ctx context.Context, req *pb.UnregisterRequest) error {
+			return ContainerUnregister(lifecycleCall{ips, ctx}, &ContainerData{Id: req.Id, InitPid: req.InitPid, InitStartTime: req.InitStartTime})
+		},
+		Update: func(ctx context.Context, req *pb.UpdateRequest) error {
+			return ContainerUpdate(lifecycleCall{ips, ctx}, &ContainerData{Id: req.Id, InitPid: req.InitPid, InitStartTime: req.InitStartTime, Ctime: req.Ctime.AsTime()})
 		},
 	})
 
@@ -128,7 +144,7 @@ func (ips *ipcService) Init() error {
 	return ips.grpcServer.Init()
 }
 
-func ContainerPreRegister(ctx interface{}, data *grpc.ContainerData) error {
+func ContainerPreRegister(ctx interface{}, data *ContainerData) error {
 
 	ipcService, callCtx := lifecycleService(ctx)
 	unlock, err := ipcService.lockContainerContext(callCtx, data.Id)
@@ -154,7 +170,7 @@ func ContainerPreRegister(ctx interface{}, data *grpc.ContainerData) error {
 	return nil
 }
 
-func ContainerRegister(ctx interface{}, data *grpc.ContainerData) error {
+func ContainerRegister(ctx interface{}, data *ContainerData) error {
 
 	ipcService, callCtx := lifecycleService(ctx)
 	unlock, err := ipcService.lockContainerContext(callCtx, data.Id)
@@ -226,11 +242,11 @@ func ContainerRegister(ctx interface{}, data *grpc.ContainerData) error {
 	return nil
 }
 
-func ContainerMount(ctx interface{}, data *grpc.ContainerData) error {
+func ContainerMount(ctx interface{}, data *ContainerData) error {
 	return ctx.(*ipcService).containerMount(context.Background(), data)
 }
 
-func (ips *ipcService) containerMount(ctx context.Context, data *grpc.ContainerData) error {
+func (ips *ipcService) containerMount(ctx context.Context, data *ContainerData) error {
 	unlock, err := ips.lockContainerContext(ctx, data.Id)
 	if err != nil {
 		return err
@@ -277,7 +293,7 @@ func (ips *ipcService) containerMount(ctx context.Context, data *grpc.ContainerD
 	return nil
 }
 
-func ContainerUnregister(ctx interface{}, data *grpc.ContainerData) error {
+func ContainerUnregister(ctx interface{}, data *ContainerData) error {
 
 	ipcService, callCtx := lifecycleService(ctx)
 	unlock, err := ipcService.lockContainerContext(callCtx, data.Id)
@@ -333,7 +349,7 @@ func (ipcService *ipcService) unregisterContainerLocked(cntr domain.ContainerIfa
 	return nil
 }
 
-func ContainerUpdate(ctx interface{}, data *grpc.ContainerData) error {
+func ContainerUpdate(ctx interface{}, data *ContainerData) error {
 
 	ipcService, callCtx := lifecycleService(ctx)
 	unlock, err := ipcService.lockContainerContext(callCtx, data.Id)
@@ -387,7 +403,7 @@ func ContainerUpdate(ctx interface{}, data *grpc.ContainerData) error {
 
 func (ips *ipcService) Stop() { ips.grpcServer.Stop() }
 
-func checkProcessIdentity(cntr domain.ContainerIface, data *grpc.ContainerData) error {
+func checkProcessIdentity(cntr domain.ContainerIface, data *ContainerData) error {
 	if data.InitPid > 0 && cntr.InitPid() != 0 && int32(cntr.InitPid()) != data.InitPid {
 		return grpcStatus.Errorf(grpcCodes.FailedPrecondition, "container %q PID changed", data.Id)
 	}

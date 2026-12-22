@@ -14,7 +14,7 @@
 // limitations under the License.
 //
 
-package ipc_test
+package lifecycle_test
 
 import (
 	"errors"
@@ -26,7 +26,7 @@ import (
 
 	"github.com/sirupsen/logrus"
 	"github.com/w7panel/sysrunc/fs/internal/domain"
-	"github.com/w7panel/sysrunc/fs/internal/lifecycle"
+	ipc "github.com/w7panel/sysrunc/fs/internal/lifecycle"
 	"github.com/w7panel/sysrunc/fs/internal/mocks"
 	"github.com/w7panel/sysrunc/fs/internal/state"
 	grpc "github.com/w7panel/sysrunc/ipc/sysruncFsGrpc"
@@ -66,13 +66,13 @@ func TestLifecycleRejectsStaleProcessIdentity(t *testing.T) {
 		run  func() error
 	}{
 		{"register", func() error {
-			return ipc.ContainerRegister(ips, &grpc.ContainerData{Id: "same-id", InitPid: int32(os.Getpid()), InitStartTime: 124})
+			return ipc.ContainerRegister(ips, &ipc.ContainerData{Id: "same-id", InitPid: int32(os.Getpid()), InitStartTime: 124})
 		}},
 		{"update", func() error {
-			return ipc.ContainerUpdate(ips, &grpc.ContainerData{Id: "same-id", InitPid: int32(os.Getpid()), InitStartTime: 124, Ctime: time.Now()})
+			return ipc.ContainerUpdate(ips, &ipc.ContainerData{Id: "same-id", InitPid: int32(os.Getpid()), InitStartTime: 124, Ctime: time.Now()})
 		}},
 		{"unregister", func() error {
-			return ipc.ContainerUnregister(ips, &grpc.ContainerData{Id: "same-id", InitPid: int32(os.Getpid()), InitStartTime: 124})
+			return ipc.ContainerUnregister(ips, &ipc.ContainerData{Id: "same-id", InitPid: int32(os.Getpid()), InitStartTime: 124})
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -94,7 +94,7 @@ func TestLifecycleUpdateRejectsOutOfOrderTime(t *testing.T) {
 	css.On("ContainerLookupById", "c1").Return(cntr)
 	ips := ipc.NewIpcService()
 	ips.Setup(css, nil, nil, "/var/lib/sysruncfs")
-	err := ipc.ContainerUpdate(ips, &grpc.ContainerData{Id: "c1", InitPid: int32(os.Getpid()), InitStartTime: 123, Ctime: ctime.Add(-time.Second)})
+	err := ipc.ContainerUpdate(ips, &ipc.ContainerData{Id: "c1", InitPid: int32(os.Getpid()), InitStartTime: 123, Ctime: ctime.Add(-time.Second)})
 	if code := status.Code(err); code != codes.FailedPrecondition {
 		t.Fatalf("out-of-order update returned %v, want FailedPrecondition", code)
 	}
@@ -106,7 +106,7 @@ func TestLifecycleRejectsUnregisterWithoutPriorTeardown(t *testing.T) {
 	css.On("ContainerLookupById", "removed").Return(nil)
 	ips := ipc.NewIpcService()
 	ips.Setup(css, nil, nil, "/var/lib/sysruncfs")
-	if code := status.Code(ipc.ContainerUnregister(ips, &grpc.ContainerData{Id: "removed", InitPid: 123, InitStartTime: 456})); code != codes.NotFound {
+	if code := status.Code(ipc.ContainerUnregister(ips, &ipc.ContainerData{Id: "removed", InitPid: 123, InitStartTime: 456})); code != codes.NotFound {
 		t.Fatalf("unknown unregister returned %v, want NotFound", code)
 	}
 	css.AssertExpectations(t)
@@ -204,7 +204,7 @@ func Test_ipcService_Init(t *testing.T) {
 func TestContainerPreRegister(t *testing.T) {
 	type args struct {
 		ctx  interface{}
-		data *grpc.ContainerData
+		data *ipc.ContainerData
 	}
 
 	var ctx = ipc.NewIpcService()
@@ -212,7 +212,7 @@ func TestContainerPreRegister(t *testing.T) {
 
 	var a1 = args{
 		ctx: ctx,
-		data: &grpc.ContainerData{
+		data: &ipc.ContainerData{
 			Id:    "c1",
 			Netns: "",
 		},
@@ -277,7 +277,7 @@ func TestContainerPreRegister(t *testing.T) {
 func TestContainerRegister(t *testing.T) {
 	type args struct {
 		ctx  interface{}
-		data *grpc.ContainerData
+		data *ipc.ContainerData
 	}
 
 	var c1 domain.ContainerIface
@@ -287,7 +287,7 @@ func TestContainerRegister(t *testing.T) {
 
 	var a1 = args{
 		ctx: ctx,
-		data: &grpc.ContainerData{
+		data: &ipc.ContainerData{
 			Id: "c1",
 		},
 	}
@@ -376,7 +376,7 @@ func TestContainerRegister(t *testing.T) {
 func TestContainerUnregister(t *testing.T) {
 	type args struct {
 		ctx  interface{}
-		data *grpc.ContainerData
+		data *ipc.ContainerData
 	}
 
 	var c1 = state.NewContainerStateService().ContainerCreate(
@@ -397,7 +397,7 @@ func TestContainerUnregister(t *testing.T) {
 
 	var a1 = args{
 		ctx: ctx,
-		data: &grpc.ContainerData{
+		data: &ipc.ContainerData{
 			Id: "c1",
 		},
 	}
@@ -462,7 +462,7 @@ func TestContainerUnregister(t *testing.T) {
 func TestContainerUpdate(t *testing.T) {
 	type args struct {
 		ctx  interface{}
-		data *grpc.ContainerData
+		data *ipc.ContainerData
 	}
 
 	var c1 domain.ContainerIface
@@ -472,7 +472,7 @@ func TestContainerUpdate(t *testing.T) {
 
 	var a1 = args{
 		ctx: ctx,
-		data: &grpc.ContainerData{
+		data: &ipc.ContainerData{
 			Id: "c1",
 		},
 	}

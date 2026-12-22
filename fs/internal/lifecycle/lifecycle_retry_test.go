@@ -1,4 +1,4 @@
-package ipc
+package lifecycle
 
 import (
 	"context"
@@ -10,7 +10,6 @@ import (
 	"github.com/w7panel/sysrunc/fs/internal/domain"
 	"github.com/w7panel/sysrunc/fs/internal/mocks"
 	"github.com/w7panel/sysrunc/fs/internal/state"
-	grpc "github.com/w7panel/sysrunc/ipc/sysruncFsGrpc"
 	"golang.org/x/sys/unix"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -74,10 +73,10 @@ func TestUnregisterRetryRequiresMatchingTombstone(t *testing.T) {
 	css.On("ContainerLookupById", "removed").Return(nil).Twice()
 	ips := &ipcService{css: css}
 	ips.rememberUnregister(cntr)
-	if err := ContainerUnregister(ips, &grpc.ContainerData{Id: "removed", InitPid: 123, InitStartTime: 456}); err != nil {
+	if err := ContainerUnregister(ips, &ContainerData{Id: "removed", InitPid: 123, InitStartTime: 456}); err != nil {
 		t.Fatalf("matching retry: %v", err)
 	}
-	if code := status.Code(ContainerUnregister(ips, &grpc.ContainerData{Id: "removed", InitPid: 123, InitStartTime: 457})); code != codes.NotFound {
+	if code := status.Code(ContainerUnregister(ips, &ContainerData{Id: "removed", InitPid: 123, InitStartTime: 457})); code != codes.NotFound {
 		t.Fatalf("wrong process identity returned %v", code)
 	}
 	css.AssertExpectations(t)
@@ -89,7 +88,7 @@ func TestUnregisterCannotRemoveNewPreRegistration(t *testing.T) {
 	css := &mocks.ContainerStateServiceIface{}
 	css.On("ContainerLookupById", "reused").Return(pending)
 	ips := &ipcService{css: css}
-	if code := status.Code(ContainerUnregister(ips, &grpc.ContainerData{Id: "reused", InitPid: 123, InitStartTime: 456})); code != codes.FailedPrecondition {
+	if code := status.Code(ContainerUnregister(ips, &ContainerData{Id: "reused", InitPid: 123, InitStartTime: 456})); code != codes.FailedPrecondition {
 		t.Fatalf("unregister before process registration returned %v", code)
 	}
 	css.AssertExpectations(t)
@@ -118,7 +117,7 @@ func TestRegisterRetryAfterCheckpointFailureDoesNotRecreateFuse(t *testing.T) {
 		}
 		return nil
 	})
-	data := &grpc.ContainerData{Id: "retry", InitPid: int32(os.Getpid()), InitStartTime: 123, Ctime: cntr.Ctime()}
+	data := &ContainerData{Id: "retry", InitPid: int32(os.Getpid()), InitStartTime: 123, Ctime: cntr.Ctime()}
 	if err := ContainerRegister(ips, data); err == nil {
 		t.Fatal("first registration should report checkpoint failure")
 	}

@@ -1,10 +1,9 @@
-package ipc
+package lifecycle
 
 import (
 	"context"
 
 	"github.com/w7panel/sysrunc/fs/internal/domain"
-	grpc "github.com/w7panel/sysrunc/ipc/sysruncFsGrpc"
 )
 
 const maxUnregisterTombstones = 4096
@@ -95,7 +94,7 @@ func (ips *ipcService) rememberUnregister(cntr domain.ContainerIface) {
 	}
 }
 
-func (ips *ipcService) wasUnregistered(data *grpc.ContainerData) bool {
+func (ips *ipcService) wasUnregistered(data *ContainerData) bool {
 	if data.InitPid <= 0 || data.InitStartTime == 0 {
 		return false
 	}

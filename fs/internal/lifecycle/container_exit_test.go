@@ -1,4 +1,4 @@
-package ipc
+package lifecycle
 
 import (
 	"errors"
@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/w7panel/sysrunc/fs/internal/domain"
-	grpc "github.com/w7panel/sysrunc/ipc/sysruncFsGrpc"
 	libpidfd "github.com/w7panel/sysrunc/libs/pidfd"
 	"golang.org/x/sys/unix"
 	"google.golang.org/grpc/codes"
@@ -35,7 +34,7 @@ func TestUnregisterRejectsReusedProcessIdentity(t *testing.T) {
 	container := &exitTestContainer{pid: 123, identity: domain.ResourceIdentity{InitStartTime: 456}}
 	state := &exitTestState{container: container, unregistered: make(chan struct{}, 1)}
 	service := &ipcService{css: state}
-	if err := ContainerUnregister(service, &grpc.ContainerData{Id: container.ID(), InitPid: 123, InitStartTime: 457}); status.Code(err) != codes.FailedPrecondition {
+	if err := ContainerUnregister(service, &ContainerData{Id: container.ID(), InitPid: 123, InitStartTime: 457}); status.Code(err) != codes.FailedPrecondition {
 		t.Fatalf("stale unregister error = %v", err)
 	}
 	if state.ContainerLookupById(container.ID()) != container {
@@ -139,7 +138,7 @@ func TestContainerRegistrationStartsExitWatcher(t *testing.T) {
 	container := exitTestProcess(t)
 	state := &exitTestState{container: container, unregistered: make(chan struct{}, 1)}
 	service := &ipcService{css: state}
-	if err := ContainerRegister(service, &grpc.ContainerData{Id: container.ID(), InitPid: container.pid}); err != nil {
+	if err := ContainerRegister(service, &ContainerData{Id: container.ID(), InitPid: container.pid}); err != nil {
 		t.Fatal(err)
 	}
 	if err := unix.PidfdSendSignal(int(container.pidfd), unix.SIGKILL, nil, 0); err != nil {
@@ -181,7 +180,7 @@ func TestContainerExitWatcherStopsAfterExplicitUnregister(t *testing.T) {
 	if err := service.WatchContainerExit(container.ID()); err != nil {
 		t.Fatal(err)
 	}
-	if err := ContainerUnregister(service, &grpc.ContainerData{Id: container.ID()}); err != nil {
+	if err := ContainerUnregister(service, &ContainerData{Id: container.ID()}); err != nil {
 		t.Fatal(err)
 	}
 	waitExitCleanup(t, state.unregistered)

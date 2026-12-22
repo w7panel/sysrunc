@@ -16,7 +16,7 @@ type specialMountConfig struct {
 	Paths         []string `json:"paths"`
 }
 
-func decodeSpecialMounts(raw string) (*pb.SpecialMountConfig, error) {
+func DecodeSpecialMounts(raw string) (*pb.SpecialMountConfig, error) {
 	if raw == "" {
 		return nil, nil
 	}
@@ -31,7 +31,7 @@ func decodeSpecialMounts(raw string) (*pb.SpecialMountConfig, error) {
 	}, nil
 }
 
-func encodeSpecialMounts(config *pb.SpecialMountConfig) (string, error) {
+func EncodeSpecialMounts(config *pb.SpecialMountConfig) (string, error) {
 	if config == nil {
 		return "", nil
 	}

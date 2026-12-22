@@ -17,8 +17,8 @@ import (
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
 	"github.com/w7panel/sysrunc/fs/internal/process"
-	fsgrpc "github.com/w7panel/sysrunc/ipc/sysruncFsGrpc"
 	pb "github.com/w7panel/sysrunc/ipc/api/fs/v1"
+	fsgrpc "github.com/w7panel/sysrunc/ipc/sysruncFsGrpc"
 	"google.golang.org/grpc"
 )
 
@@ -77,20 +77,20 @@ func TestOCIRuntimeSeccompListenerIntegration(t *testing.T) {
 		eventsMu.Unlock()
 	}
 	handlers := fsgrpc.Handlers{
-		PreRegister: func(_ context.Context, data *fsgrpc.ContainerData) error {
+		PreRegister: func(_ context.Context, data *pb.PreRegisterRequest) error {
 			record(data.Id, "pre-register")
 			return nil
 		},
-		Register: func(_ context.Context, data *fsgrpc.ContainerData) error {
+		Register: func(_ context.Context, data *pb.RegisterRequest) error {
 			container.initPID.Store(uint32(data.InitPid))
 			container.registered.Store(true)
 			record(data.Id, "register")
 			return nil
 		},
-		Mount: func(_ context.Context, data *fsgrpc.ContainerData) error {
+		Mount: func(_ context.Context, data *pb.MountRequest) error {
 			if data.RootReadonly {
 				record(data.Id, "mount-readonly")
-			} else if data.SpecialMounts != "" {
+			} else if data.SpecialMounts != nil {
 				record(data.Id, "mount-special")
 			} else {
 				record(data.Id, "mount")

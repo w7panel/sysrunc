@@ -17,8 +17,8 @@ func TestContainerMountRPC(t *testing.T) {
 	listener := bufconn.Listen(4096)
 	server := grpc.NewServer()
 	called := false
-	handlers := Handlers{Mount: func(_ context.Context, data *ContainerData) error {
-		called = data.Id == "c1" && data.InitPid == 123 && data.Sysctl["net.ipv4.ip_forward"] == "1" && strings.Contains(data.SpecialMounts, "/var/lib/kubelet") && !data.FuseEnabled
+	handlers := Handlers{Mount: func(_ context.Context, data *pb.MountRequest) error {
+		called = data.Id == "c1" && data.InitPid == 123 && data.Sysctl["net.ipv4.ip_forward"] == "1" && data.SpecialMounts != nil && len(data.SpecialMounts.Paths) == 1 && data.SpecialMounts.Paths[0] == "/var/lib/kubelet" && !data.FuseEnabled
 		return nil
 	}}
 	pb.RegisterSysruncLifecycleV1Server(server, &Server{handlers: handlers})
@@ -44,10 +44,10 @@ func TestRegisterPreservesProcessIdentity(t *testing.T) {
 	want := &pb.RegisterRequest{Id: "c1", InitPid: 123, InitStartTime: 456,
 		Ctime: timestamppb.New(time.Unix(1234, 0)), CgroupData: "0::/test\n", Pidns: "pid:[42]"}
 	called := false
-	server := &Server{handlers: Handlers{Register: func(_ context.Context, data *ContainerData) error {
+	server := &Server{handlers: Handlers{Register: func(_ context.Context, data *pb.RegisterRequest) error {
 		called = true
 		if data.Id != want.Id || data.InitPid != want.InitPid || data.InitStartTime != want.InitStartTime ||
-			data.CgroupData != want.CgroupData || data.Pidns != want.Pidns || !data.Ctime.Equal(want.Ctime.AsTime()) {
+			data.CgroupData != want.CgroupData || data.Pidns != want.Pidns || !data.Ctime.AsTime().Equal(want.Ctime.AsTime()) {
 			t.Fatalf("registration identity changed: %#v", data)
 		}
 		return nil
@@ -63,8 +63,8 @@ func TestRegisterPreservesProcessIdentity(t *testing.T) {
 func TestLifecycleRejectsMissingProcessIdentityAndCancelledMount(t *testing.T) {
 	called := false
 	server := &Server{handlers: Handlers{
-		Register: func(context.Context, *ContainerData) error { called = true; return nil },
-		Mount:    func(context.Context, *ContainerData) error { called = true; return nil },
+		Register: func(context.Context, *pb.RegisterRequest) error { called = true; return nil },
+		Mount:    func(context.Context, *pb.MountRequest) error { called = true; return nil },
 	}}
 	if _, err := server.Register(context.Background(), &pb.RegisterRequest{Id: "c1", InitPid: 123}); err == nil {
 		t.Fatal("registration accepted missing process start time")
@@ -81,11 +81,11 @@ func TestLifecycleRejectsMissingProcessIdentityAndCancelledMount(t *testing.T) {
 
 func TestSpecialMountConfigPreservesHandoffIdentity(t *testing.T) {
 	raw := `{"containerName":"app","volumeName":"rootfs","layerPath":"containers/app","imageRoot":"/image","podUID":"pod-1","paths":["/var/lib/kubelet","/srv/data"]}`
-	config, err := decodeSpecialMounts(raw)
+	config, err := DecodeSpecialMounts(raw)
 	if err != nil {
 		t.Fatal(err)
 	}
-	encoded, err := encodeSpecialMounts(config)
+	encoded, err := EncodeSpecialMounts(config)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,4 +1,4 @@
-package ipc
+package lifecycle
 
 import (
 	"fmt"

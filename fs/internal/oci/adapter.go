@@ -10,8 +10,10 @@ import (
 	"time"
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
+	pb "github.com/w7panel/sysrunc/ipc/api/fs/v1"
 	grpc "github.com/w7panel/sysrunc/ipc/sysruncFsGrpc"
 	fsPolicy "github.com/w7panel/sysrunc/libs/fsPolicy"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 const (
@@ -51,7 +53,7 @@ func AllowFuseDevice(spec *specs.Spec) {
 func AddSeccompTraps(spec *specs.Spec) error { return fsPolicy.AddTraps(spec) }
 
 func PreRegister(spec *specs.Spec, id string) error {
-	data := &grpc.ContainerData{Id: id}
+	data := &pb.PreRegisterRequest{Id: id}
 	for _, ns := range spec.Linux.Namespaces {
 		if ns.Type == specs.NetworkNamespace && ns.Path != "" {
 			data.Netns = ns.Path
@@ -68,10 +70,10 @@ func Register(spec *specs.Spec, id string, pid int, startTime uint64) error {
 		}
 		uid, gid, size = int(spec.Linux.UIDMappings[0].HostID), int(spec.Linux.GIDMappings[0].HostID), int(spec.Linux.UIDMappings[0].Size)
 	}
-	data := &grpc.ContainerData{
-		Id: id, InitPid: int32(pid), InitStartTime: startTime, Hostname: spec.Hostname,
+	data := &pb.RegisterRequest{
+		Id: id, InitPid: int32(pid), InitStartTime: startTime,
 		UidFirst: int32(uid), UidSize: int32(size), GidFirst: int32(gid), GidSize: int32(size),
-		Ticker: spec.Annotations[TickerAnnotation] == "true", Ctime: time.Now().UTC(),
+		Ticker: spec.Annotations[TickerAnnotation] == "true", Ctime: timestamppb.New(time.Now().UTC()),
 	}
 	for _, path := range spec.Linux.ReadonlyPaths {
 		if strings.HasPrefix(path, "/proc") {
@@ -97,8 +99,12 @@ func Register(spec *specs.Spec, id string, pid int, startTime uint64) error {
 
 func Mount(spec *specs.Spec, id string, pid int) error {
 	fuseEnabled := Enabled(spec)
-	data := &grpc.ContainerData{Id: id, InitPid: int32(pid), FuseEnabled: fuseEnabled, SpecialMounts: SpecialMounts(spec)}
-	if !fuseEnabled && data.SpecialMounts == "" {
+	special, err := grpc.DecodeSpecialMounts(SpecialMounts(spec))
+	if err != nil {
+		return err
+	}
+	data := &pb.MountRequest{Id: id, InitPid: int32(pid), FuseEnabled: fuseEnabled, SpecialMounts: special}
+	if !fuseEnabled && special == nil {
 		return nil
 	}
 	startTime, err := ProcessStartTime(pid)
@@ -114,7 +120,7 @@ func Mount(spec *specs.Spec, id string, pid int) error {
 	}
 	if fuseEnabled && spec.Root != nil && spec.Root.Readonly {
 		data.RootReadonly = true
-		data.SpecialMounts = ""
+		data.SpecialMounts = nil
 		data.Sysctl = nil
 		return grpc.SendContainerMount(data)
 	}
@@ -122,7 +128,7 @@ func Mount(spec *specs.Spec, id string, pid int) error {
 }
 
 func Unregister(id string, pid int, startTime uint64) error {
-	return grpc.SendContainerUnregistration(&grpc.ContainerData{Id: id, InitPid: int32(pid), InitStartTime: startTime})
+	return grpc.SendContainerUnregistration(&pb.UnregisterRequest{Id: id, InitPid: int32(pid), InitStartTime: startTime})
 }
 
 // ProcessStartTime is field 22 in /proc/pid/stat. The parenthesized process
