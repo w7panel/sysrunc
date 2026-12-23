@@ -1,0 +1,62 @@
+{
+  "handler-plain": {
+    "rootMagic": "794c7630",
+    "cpuinfoMagic": "9fa0",
+    "cpuinfoDevice": "97517578",
+    "initSeccomp": "Seccomp:\t0",
+    "execSeccomp": "Seccomp:\t0",
+    "mounts": [
+      "84066 59342 0:24020 / / rw,relatime - overlay overlay rw,lowerdir=/var/lib/rancher/k3s/agent/containerd/io.containerd.snapshotter.v1.overlayfs/snapshots/172/fs,upperdir=/var/lib/rancher/k3s/agent/containerd/io.containerd.snapshotter.v1.overlayfs/snapshots/296/fs,workdir=/var/lib/rancher/k3s/agent/containerd/io.containerd.snapshotter.v1.overlayfs/snapshots/296/work,redirect_dir=nofollow,uuid=on,userxattr",
+      "84077 84076 0:30 / /sys/fs/cgroup ro,nosuid,nodev,noexec,relatime - cgroup2 cgroup rw"
+    ]
+  },
+  "handler-adapter": {
+    "rootMagic": "794c7630",
+    "cpuinfoMagic": "9fa0",
+    "cpuinfoDevice": "104857629",
+    "initSeccomp": "Seccomp:\t0",
+    "execSeccomp": "Seccomp:\t0",
+    "mounts": [
+      "83749 84781 0:25613 / / rw,relatime - overlay overlay rw,lowerdir=/var/lib/rancher/k3s/agent/containerd/io.containerd.snapshotter.v1.sysrunc/snapshots/7/fs,upperdir=/var/lib/rancher/k3s/agent/containerd/io.containerd.snapshotter.v1.sysrunc/snapshots/90/fs,workdir=/var/lib/rancher/k3s/agent/containerd/io.containerd.snapshotter.v1.sysrunc/snapshots/90/work,redirect_dir=nofollow,uuid=on,userxattr",
+      "84301 84263 0:30 / /sys/fs/cgroup ro,nosuid,nodev,noexec,relatime - cgroup2 cgroup rw"
+    ]
+  },
+  "handler-fs": {
+    "rootMagic": "794c7630",
+    "cpuinfoMagic": "65735546",
+    "cpuinfoDevice": "104857628",
+    "initSeccomp": "Seccomp:\t2",
+    "execSeccomp": "Seccomp:\t2",
+    "mounts": [
+      "84948 84282 0:13803 / / rw,relatime - overlay overlay rw,lowerdir=/var/lib/rancher/k3s/agent/containerd/io.containerd.snapshotter.v1.sysrunc/snapshots/7/fs,upperdir=/var/lib/rancher/k3s/agent/containerd/io.containerd.snapshotter.v1.sysrunc/snapshots/91/fs,workdir=/var/lib/rancher/k3s/agent/containerd/io.containerd.snapshotter.v1.sysrunc/snapshots/91/work,redirect_dir=nofollow,uuid=on,userxattr",
+      "84984 84983 0:30 / /sys/fs/cgroup ro,nosuid,nodev,noexec,relatime - cgroup2 cgroup rw",
+      "79351 84950 0:25628 /proc/cpuinfo /proc/cpuinfo rw,nosuid,nodev,relatime - fuse sysruncfs rw,user_id=0,group_id=0,default_permissions,allow_other",
+      "86467 84950 0:25628 /proc/meminfo /proc/meminfo rw,nosuid,nodev,relatime - fuse sysruncfs rw,user_id=0,group_id=0,default_permissions,allow_other"
+    ]
+  },
+  "handler-privileged": {
+    "rootMagic": "794c7630",
+    "cpuinfoMagic": "9fa0",
+    "cpuinfoDevice": "104857621",
+    "initSeccomp": "Seccomp:\t0",
+    "execSeccomp": "Seccomp:\t0",
+    "mounts": [
+      "84492 83747 0:24028 / / rw,relatime - overlay overlay rw,lowerdir=/var/lib/rancher/k3s/agent/containerd/io.containerd.snapshotter.v1.sysrunc/snapshots/7/fs,upperdir=/var/lib/rancher/k3s/agent/containerd/io.containerd.snapshotter.v1.sysrunc/snapshots/88/fs,workdir=/var/lib/rancher/k3s/agent/containerd/io.containerd.snapshotter.v1.sysrunc/snapshots/88/work,redirect_dir=nofollow,uuid=on,userxattr",
+      "84499 84498 0:30 / /sys/fs/cgroup rw,nosuid,nodev,noexec,relatime - cgroup2 cgroup rw",
+      "84605 84499 0:30 / /sys/fs/cgroup rw,nosuid,nodev,noexec,relatime - cgroup2 cgroup rw"
+    ]
+  },
+  "handler-systemd": {
+    "rootMagic": "794c7630",
+    "cpuinfoMagic": "65735546",
+    "cpuinfoDevice": "97517749",
+    "initSeccomp": "Seccomp:\t2",
+    "execSeccomp": "Seccomp:\t2",
+    "mounts": [
+      "85619 84690 0:24026 / / rw,relatime - overlay overlay rw,lowerdir=/var/lib/rancher/k3s/agent/containerd/io.containerd.snapshotter.v1.sysrunc/snapshots/21/fs:/var/lib/rancher/k3s/agent/containerd/io.containerd.snapshotter.v1.sysrunc/snapshots/20/fs:/var/lib/rancher/k3s/agent/containerd/io.containerd.snapshotter.v1.sysrunc/snapshots/19/fs:/var/lib/rancher/k3s/agent/containerd/io.containerd.snapshotter.v1.sysrunc/snapshots/18/fs:/var/lib/rancher/k3s/agent/containerd/io.containerd.snapshotter.v1.sysrunc/snapshots/17/fs:/var/lib/rancher/k3s/agent/containerd/io.containerd.snapshotter.v1.sysrunc/snapshots/16/fs,upperdir=/var/lib/rancher/k3s/agent/containerd/io.containerd.snapshotter.v1.sysrunc/snapshots/92/fs,workdir=/var/lib/rancher/k3s/agent/containerd/io.containerd.snapshotter.v1.sysrunc/snapshots/92/work,redirect_dir=nofollow,userxattr",
+      "86342 86259 0:30 / /sys/fs/cgroup rw,nosuid,nodev,noexec,relatime - cgroup2 cgroup rw",
+      "85362 85623 0:23989 /proc/cpuinfo /proc/cpuinfo rw,nosuid,nodev,relatime - fuse sysruncfs rw,user_id=0,group_id=0,default_permissions,allow_other",
+      "85364 85623 0:23989 /proc/meminfo /proc/meminfo rw,nosuid,nodev,relatime - fuse sysruncfs rw,user_id=0,group_id=0,default_permissions,allow_other"
+    ]
+  }
+}

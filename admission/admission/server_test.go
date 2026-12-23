@@ -3,6 +3,7 @@ package admission
 import (
 	"bytes"
 	"encoding/json"
+	appsv1 "k8s.io/api/apps/v1"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -56,7 +57,7 @@ func TestServer_doesNotPatchHostUsersForSysruncFSPod(t *testing.T) {
 func TestServer_acceptsWorkloadWithoutDiskAnnotations(t *testing.T) {
 	// Given
 	server := NewServer(NewMutator(Config{SandboxImage: "registry.example/pause:9.9"}))
-	req := httptest.NewRequest(http.MethodPost, "/mutate", bytes.NewReader(admissionReviewBody(t, "deployments", serverTestPod())))
+	req := httptest.NewRequest(http.MethodPost, "/mutate", bytes.NewReader(admissionReviewBody(t, "deployments", deploymentFromPod(serverTestPod()))))
 	rec := httptest.NewRecorder()
 
 	// When
@@ -150,4 +151,9 @@ func serverTestPod() *corev1.Pod {
 			Volumes:          []corev1.Volume{{Name: "rootfs", VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: "rootfs-pvc"}}}},
 		},
 	}
+}
+
+// 使用真实 Deployment 模板结构，避免将 Pod 错当作 workload。
+func deploymentFromPod(pod *corev1.Pod) *appsv1.Deployment {
+	return &appsv1.Deployment{ObjectMeta: pod.ObjectMeta, Spec: appsv1.DeploymentSpec{Template: corev1.PodTemplateSpec{ObjectMeta: pod.ObjectMeta, Spec: pod.Spec}}}
 }

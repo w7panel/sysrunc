@@ -1,0 +1,46 @@
+{
+  "apiVersion": "v1",
+  "kind": "Pod",
+  "metadata": {
+    "name": "handler-docker",
+    "namespace": "default",
+    "annotations": {}
+  },
+  "spec": {
+    "runtimeClassName": "sysrunc",
+    "containers": [
+      {
+        "name": "docker",
+        "image": "docker:27-dind",
+        "args": [
+          "--host=unix:///var/run/docker.sock",
+          "--storage-driver=vfs",
+          "--iptables=false",
+          "--bridge=none"
+        ],
+        "securityContext": {
+          "privileged": true
+        },
+        "resources": {
+          "limits": {
+            "cpu": "2",
+            "memory": "2Gi"
+          }
+        },
+        "readinessProbe": {
+          "exec": {
+            "command": [
+              "docker",
+              "info"
+            ]
+          },
+          "initialDelaySeconds": 5,
+          "periodSeconds": 5
+        },
+        "command": [
+          "dockerd"
+        ]
+      }
+    ]
+  }
+}

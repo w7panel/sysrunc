@@ -96,5 +96,5 @@ innerSysrunc:
     installer:
       image:
         repository: ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc
-        tag: it-218-adapter-seccomp-v2-20261223
+        tag: it-218-independent-handler-v6-20261223
         pullPolicy: Always

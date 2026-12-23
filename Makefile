@@ -30,6 +30,8 @@ build: build-oci-adapter
 # is made at invocation time through SYSRUNC_OCI_RUNTIME.
 build-oci-adapter:
 	mkdir -p $(BIN_DIR)
+	cd fs && CGO_ENABLED=0 go build -trimpath -o ../$(BIN_DIR)/sysrunc-runtime-config ./cmd/sysrunc-runtime-config
+	mkdir -p $(BIN_DIR)
 	cd fs && CGO_ENABLED=0 go build -trimpath -o ../$(BIN_DIR)/sysrunc-oci-runtime ./cmd/sysrunc-oci-runtime
 	cd fs && CGO_ENABLED=0 go build -trimpath -o ../$(BIN_DIR)/sysrunc-oci-prep ./cmd/sysrunc-oci-prep
 	cd fs && CGO_ENABLED=0 go build -trimpath -o ../$(BIN_DIR)/sysrunc-oci-hook ./cmd/sysrunc-oci-hook

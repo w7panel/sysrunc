@@ -63,8 +63,6 @@ func main() {
 	bootstrapWebhook := flag.Bool("bootstrap-webhook", false, "bootstrap webhook certificates and Kubernetes webhook configuration")
 	allowInsecureHTTP := flag.Bool("allow-insecure-http", false, "allow plaintext HTTP without TLS; development only")
 	containerdConfigDir := flag.String("containerd-config-dir", "", "containerd config directory used to detect sandbox image")
-	defaultRuncAdapter := flag.Bool("default-runc-adapter", false, "allow Sysrunc annotations on Pods without a RuntimeClass")
-	defaultRuncRootfs := flag.Bool("default-runc-rootfs", false, "allow rootfs rw-layer on the default runc snapshotter")
 	additionalRuntimeClasses := flag.String("additional-runtime-classes", "", "comma-separated OCI adapter RuntimeClass names allowed to use Sysrunc annotations")
 	namespace := flag.String("namespace", defaultNamespace(), "namespace for webhook-owned runtime resources")
 	serviceName := flag.String("service-name", "sysrunc-admission", "Kubernetes Service name for webhook callbacks")
@@ -86,7 +84,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	mutatorConfig := admission.Config{SandboxImage: sandboxImage, DefaultRuncAdapter: *defaultRuncAdapter, DefaultRuncRootfs: *defaultRuncRootfs, AdditionalRuntimeClasses: strings.Split(*additionalRuntimeClasses, ",")}
+	mutatorConfig := admission.Config{SandboxImage: sandboxImage, AdditionalRuntimeClasses: strings.Split(*additionalRuntimeClasses, ",")}
 	if inCluster, err := rest.InClusterConfig(); err == nil {
 		coreClient, err := corev1client.NewForConfig(inCluster)
 		if err != nil {

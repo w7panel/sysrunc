@@ -2,6 +2,44 @@
 
 Branch: `experiment/runtime-agnostic-fs`
 
+## 2026-12-23：独立 handler、宿主与内层验收
+
+本次实现保留源 `runc` 和 `default_runtime_name`，只新增或更新独立 `sysrunc` handler。FS/rootfs 必须显式指定受支持的 RuntimeClass；Pod 和工作负载模板都不再自动补类。旧默认接管开关为 true 时拒绝安装。
+
+路径选择依次使用显式 `ociAdapter.upstreamRuntimePath`、源 `options.BinaryName`、目标 containerd 进程 PATH。`sysrunc-runtime-config` 在节点视图内执行同一 containerd 二进制的 `config dump`，支持 v2/v3/v4 配置，并使用该版本自身的 imports 规则。标准 containerd 完整配置输出会物化导入并移除 imports，原文件备份保留；K3s 仅替换模板中 Sysrunc 的表。目标进程必须与调用者使用同一节点根目录，避免 hostPID 可见的内层 containerd 被误选；存在多个同节点候选时失败，不猜测。普通 containerd 从进程参数读取配置路径，K3s 内置进程 argv 被重写时由安装脚本提供其配置路径。
+
+### 制品与环境
+
+- Chart：`sysrunc 0.1.13`；独立 K3s Chart：`sysrunc-k3s 0.1.5`。
+- 候选镜像：`ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:it-218-independent-handler-v6-20261223`。
+- manifest digest：`sha256:6851a8cb9ce474b905adf55e1c6e0fef386294e2a949524d0e680338e6db3bd9`。
+- 218 外层具名 release：`default/sysrunc-handler-1223`，Deployment/PVC：`sysrunc-handler-1223-k3s`。本次测试关闭面板、cert-manager、Higress，启用内层 Sysrunc；测试环境及 PVC 保留。
+- 内层 installer 的 imageID、安装目录的五个二进制及实际运行 FS 进程均与候选镜像匹配，见 [制品](skills/sysrunc-runtime-validation/data/independent-handler-218-20261223/artifact.json)和[安装记录](skills/sysrunc-runtime-validation/data/independent-handler-218-20261223/inner-installation.json)。镜像在工作区提交前构建，嵌入的基础 revision 为 `e0a1858`；以 digest 和二进制哈希标识本次候选。
+
+### 结果
+
+| 检查 | 结果与范围 |
+| --- | --- |
+| 本地回归 | 全部产品模块及保留库的 Go 测试通过；安装脚本 31 项通过；host/nested Helm 校验通过，两个旧开关在两种安装模式下均拒绝 |
+| 宿主默认运行时 | 在 218 宿主私有 mount/PID namespace 启动隔离 containerd，用正式配置工具新增 handler；原生默认 runc 配置保持原语义（空数组和 null 规范化后相等），普通 CRI 容器无 FS 挂载 |
+| 宿主 FS/rootfs | 候选镜像对应二进制的 runc、crun 共 48 个 standard/nested-system/rootfs 用例通过；CRI 新建容器分别读取真实 FUSE 成功。见 [宿主原始日志](skills/sysrunc-runtime-validation/data/independent-handler-218-20261223/host-final.txt) |
+| 共享宿主保护 | 原默认 runc 仍指向旧 adapter，新工具明确拒绝直接迁移。共享宿主没有升级、没有重启 FS；50 个原有相关 Pod 的 UID/Ready/重启数未变化，服务保持 active |
+| 内层默认运行时 | 安装前后有效 `runc` 配置和默认名称完全一致；无 RuntimeClass 的普通 Pod 使用默认 handler，其他具名用例使用 sysrunc。见 [安装前](skills/sysrunc-runtime-validation/data/independent-handler-218-20261223/before.json)、[安装后](skills/sysrunc-runtime-validation/data/independent-handler-218-20261223/after.json)、[sandbox 身份](skills/sysrunc-runtime-validation/data/independent-handler-218-20261223/inner-sandboxes.json) |
+| 无 rootfs 分流 | 普通、adapter、FS、特权、systemd 五种用例的根目录均为内核 overlay；FS/systemd 的 cpuinfo 为有效 sysruncfs，设备号匹配，PID 1 与 exec 均为 Seccomp 2；其他三种 cpuinfo 为原生 procfs |
+| Admission | 无类的 FS/rootfs Pod 被拒；无类的 FS Deployment 被拒；false 注解允许通过且未补类 |
+| rootfs 持久化 | `handler-rootfs` 使用独立 PVC；在 `/root/handler-marker` 写入标记后重建 Deployment Pod，新 UID 读取原标记成功，PVC 未删除 |
+| systemd | `handler-systemd` PID 1 为 systemd，状态 running，失败单元为零；journald、SSH、basic/multi-user target 活跃，cgroup2 委派可写 |
+| Docker | `handler-docker` 使用显式 sysrunc、privileged、无 FS/rootfs，独立 dockerd 27.5.1、vfs 存储；拉取 busybox 并以 `--network=none` 运行子容器，读取 procfs 且输出 NESTED_DOCKER_OK。仅监听 Unix socket；此项不声称验证 bridge/DNS 或 Docker 数据持久化 |
+| 稳定性 | 最终新建的 7 个内层测试 Pod 连续 82 秒保持 UID、Ready 和重启数不变，重启数均为零 |
+
+宿主验证使用隔离 containerd，不能据此宣称共享宿主完整 Helm 升级已通过；旧默认接管仍有存活依赖，正式迁移需单独处理这些工作负载。原始数据集中在 [independent-handler-218-20261223](skills/sysrunc-runtime-validation/data/independent-handler-218-20261223/)。
+
+### 冗余代码清理
+
+基于产品与测试的 `go list -deps -test` 以及全仓引用检查，删除 `ipc/unix/pollServer.go`、tracer 中对应无用字段及无调用的 `SendContainerUpdate` 客户端封装；保留 RPC 协议和服务端。FS 增量构建改为追踪整个 ipc 目录。
+
+删除 `libs/dockerUtils`、`fileMonitor`、`idMap`、`idShiftUtils`、`mount`、`overlayUtils`、`pidmonitor` 的无依赖模块代码，清理 `go.work` 和模块声明；保留许可证及 `mount/OSS_DISCLOSURE.md`。删除 utils 的 env/fs 无调用文件和 slices 中无调用函数，保留 `StringSliceContains`；删除失效的 enumgen 生成指令。仍被 FS 调用的 linuxUtils、协议生成代码和 formatter 未删除。
+
 ## Goal and adapter
 
 The target is to use Sysrunc FS with multiple upstream OCI runtimes without

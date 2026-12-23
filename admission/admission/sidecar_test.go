@@ -101,7 +101,7 @@ func TestServer_ignoresWorkloadWithoutDiskAnnotations(t *testing.T) {
 			VolumeMounts: []corev1.VolumeMount{{Name: "extra", MountPath: "/extra"}},
 		},
 	}
-	request := httptest.NewRequest(http.MethodPost, "/mutate", bytes.NewReader(admissionReviewBody(t, "deployments", pod)))
+	request := httptest.NewRequest(http.MethodPost, "/mutate", bytes.NewReader(admissionReviewBody(t, "deployments", deploymentFromPod(pod))))
 	recorder := httptest.NewRecorder()
 
 	// When

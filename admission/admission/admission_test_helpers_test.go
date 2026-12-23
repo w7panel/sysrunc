@@ -2,6 +2,8 @@ package admission_test
 
 import (
 	"encoding/json"
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
 	"testing"
 
 	admissionv1 "k8s.io/api/admission/v1"
@@ -50,4 +52,9 @@ func assertAdmissionAllowed(t *testing.T, raw []byte) {
 	require.NoError(t, json.Unmarshal(raw, &review))
 	require.NotNil(t, review.Response)
 	require.True(t, review.Response.Allowed)
+}
+
+// 使用真实 Deployment 模板结构，避免将 Pod 错当作 workload。
+func deploymentFromPod(pod *corev1.Pod) *appsv1.Deployment {
+	return &appsv1.Deployment{ObjectMeta: pod.ObjectMeta, Spec: appsv1.DeploymentSpec{Template: corev1.PodTemplateSpec{ObjectMeta: pod.ObjectMeta, Spec: pod.Spec}}}
 }

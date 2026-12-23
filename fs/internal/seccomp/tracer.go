@@ -333,7 +333,6 @@ type syscallTracer struct {
 	recoveryMu            sync.RWMutex
 	quiescing             bool
 	srv                   *unixIpc.Server                   // unix server listening to seccomp-notifs
-	pollsrv               *unixIpc.PollServer               // unix pollserver for non-blocking i/o on seccomp-fd
 	syscalls              map[seccompArchSyscallPair]string // hashmap of supported syscalls, indexed by seccomp architecture and syscall id
 	memParser             memParser                         // memParser to utilize for tracee interactions
 	seccompSessionCMap    map[string][]seccompSession       // tracks all seccomp sessions associated with a given container

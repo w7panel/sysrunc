@@ -52,6 +52,9 @@ func (m *Mutator) MutateWorkload(ctx context.Context, raw []byte, resourceName, 
 			template.Annotations[key] = value
 		}
 	}
+	if hasManagedAnnotations(template.Annotations) && (template.Spec.RuntimeClassName == nil || !m.isManagedRuntime(*template.Spec.RuntimeClassName)) {
+		return nil, fmt.Errorf("Sysrunc annotations require an explicit supported runtimeClassName (for example sysrunc)")
+	}
 	if strings.TrimSpace(template.Annotations[AnnotationRootfsDiskSize]) == "" && strings.TrimSpace(template.Annotations[AnnotationRootfsDiskStorage]) == "" {
 		return []byte("[]"), nil
 	}
@@ -60,9 +63,6 @@ func (m *Mutator) MutateWorkload(ctx context.Context, raw []byte, resourceName, 
 	}
 	if namespace == "" {
 		return nil, fmt.Errorf("namespace is required for system disk")
-	}
-	if template.Spec.RuntimeClassName != nil && !m.isManagedRuntime(*template.Spec.RuntimeClassName) {
-		return nil, fmt.Errorf("system disk requires sysrunc RuntimeClass")
 	}
 	if m.pvcs == nil {
 		return nil, fmt.Errorf("PVC client unavailable")
@@ -77,14 +77,6 @@ func (m *Mutator) MutateWorkload(ctx context.Context, raw []byte, resourceName, 
 	}
 	workload.Metadata.Annotations[AnnotationRootfsDiskVolume] = name
 	workload.Metadata.Annotations[AnnotationRootfsDiskSize] = template.Annotations[AnnotationRootfsDiskSize]
-	if template.Spec.RuntimeClassName == nil {
-		if !(m.defaultRuncAdapter && m.defaultRuncRootfs) {
-			runtime := RuntimeClassSysrunc
-			template.Spec.RuntimeClassName = &runtime
-		}
-	} else if !m.isManagedRuntime(*template.Spec.RuntimeClassName) {
-		return nil, fmt.Errorf("system disk requires sysrunc RuntimeClass")
-	}
 	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Annotations: template.Annotations}, Spec: template.Spec}
 	if err := applyDiskPodAnnotations(pod); err != nil {
 		return nil, err

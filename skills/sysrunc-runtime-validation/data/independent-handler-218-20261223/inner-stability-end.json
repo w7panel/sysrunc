@@ -1,0 +1,71 @@
+{
+  "timestamp": 1798024325.9773886,
+  "seconds": 82.05664324760437,
+  "pods": {
+    "handler-adapter": {
+      "uid": "44226a73-f798-42f0-aaf8-7bd0d809791a",
+      "ready": [
+        true
+      ],
+      "restarts": [
+        0
+      ]
+    },
+    "handler-docker": {
+      "uid": "3b8795df-d310-426b-965b-3487e509cfd2",
+      "ready": [
+        true
+      ],
+      "restarts": [
+        0
+      ]
+    },
+    "handler-fs": {
+      "uid": "f691cfee-908e-4855-810e-ded585fef39f",
+      "ready": [
+        true
+      ],
+      "restarts": [
+        0
+      ]
+    },
+    "handler-plain": {
+      "uid": "a0f003e4-1ca3-4547-8407-bb43cfa4b818",
+      "ready": [
+        true
+      ],
+      "restarts": [
+        0
+      ]
+    },
+    "handler-privileged": {
+      "uid": "601bead2-c102-4121-b4f2-c5ea1f918380",
+      "ready": [
+        true
+      ],
+      "restarts": [
+        0
+      ]
+    },
+    "handler-rootfs-7b4478d8bd-lvv29": {
+      "uid": "bbd42f14-bb1c-4cca-a675-5adef70258b9",
+      "ready": [
+        true,
+        true
+      ],
+      "restarts": [
+        0,
+        0
+      ]
+    },
+    "handler-systemd": {
+      "uid": "6c97261b-f9b4-4357-9056-a71db0b563cb",
+      "ready": [
+        true
+      ],
+      "restarts": [
+        0
+      ]
+    }
+  }
+}

@@ -51,7 +51,6 @@ const (
 	OCI_STRING
 )
 
-//go:generate go run enumgen/gen.go
 type Cap int
 
 // POSIX-draft defined capabilities and Linux extensions.

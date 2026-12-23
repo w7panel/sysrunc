@@ -3,7 +3,7 @@
 ## 分支
 
 - `main` 是发布分支。默认 CRI handler 使用项目内置、基于 runc 的 Sysrunc 运行时；发布和生产变更放在此分支。
-- `experiment/runtime-agnostic-fs` 探索让 Sysrunc FS 不再依赖修改版 runc。可选 OCI adapter 负责准备 bundle、协调 FS 挂载，再调用未修改的上游 OCI 运行时，例如 runc 或 crun。仍然需要 OCI 运行时；目标是摆脱对特定 runc fork 的依赖。`ociAdapter.upstreamRuntimePath` 留空时，宿主使用镜像内构建的上游 runc，内层使用 K3s 的 runc。此分支已删除 `runc/` 源码目录。已验证行为和剩余缺口见 `RUNTIME_AGNOSTIC_VALIDATION.md`。
+- `experiment/runtime-agnostic-fs` 探索让 Sysrunc FS 不再依赖修改版 runc。可选 OCI adapter 负责准备 bundle、协调 FS 挂载，再调用未修改的上游 OCI 运行时，例如 runc 或 crun。仍然需要 OCI 运行时；目标是摆脱对特定 runc fork 的依赖。仅配置独立 `sysrunc` handler，保留默认 handler；工作负载必须显式指定 `runtimeClassName: sysrunc`。`ociAdapter.upstreamRuntimePath` 留空时，继承源 `runc.options.BinaryName`，缺省则使用目标 containerd 进程的 PATH 解析 runc；不使用安装器 PATH 或猜测固定路径。此分支已删除 `runc/` 源码目录。已验证行为和剩余缺口见 `RUNTIME_AGNOSTIC_VALIDATION.md`。
 
 ## 分支验收 skill
 

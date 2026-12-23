@@ -1,5 +1,5 @@
 {{- $nested := eq (include "sysrunc.installMode" .) "nested" }}
-{{- $upstreamRuntime := .Values.ociAdapter.upstreamRuntimePath | default (ternary "/bin/runc" "/usr/bin/sysrunc" $nested) }}
+{{- $upstreamRuntime := .Values.ociAdapter.upstreamRuntimePath | default "" }}
 {{- $action := .Values.installer.action | default "install" }}
 {{- if not (has $action (list "install" "cleanup")) }}
 {{- fail "installer.action must be install or cleanup" }}
@@ -10,11 +10,8 @@
 {{- if and (eq $action "cleanup") (hasKey (.Values.nodeSelector | default dict) "sysrunc-runtime") }}
 {{- fail "installer.action=cleanup cannot use a nodeSelector on the sysrunc-runtime label, which cleanup removes" }}
 {{- end }}
-{{- if and .Values.ociAdapter.defaultRuncSystemd (or $nested (not (hasPrefix "/" $upstreamRuntime))) }}
-{{- fail "ociAdapter.defaultRuncSystemd requires host mode and an absolute ociAdapter.upstreamRuntimePath" }}
-{{- end }}
-{{- if and .Values.ociAdapter.defaultRuncRootfs (or (not .Values.ociAdapter.defaultRuncSystemd) (not .Values.snapshotter.enabled) (not .Values.admission.enabled)) }}
-{{- fail "ociAdapter.defaultRuncRootfs requires ociAdapter.defaultRuncSystemd, snapshotter.enabled, and admission.enabled" }}
+{{- if or .Values.ociAdapter.defaultRuncSystemd .Values.ociAdapter.defaultRuncRootfs }}
+{{- fail "default runc takeover was removed; restore the original handler and explicitly set runtimeClassName: sysrunc" }}
 {{- end }}
 {{- if or .Values.installer.enabled $nested }}
 ---
@@ -74,14 +71,6 @@ spec:
           value: {{ if $nested }}nested{{ else }}host{{ end }}
         - name: SYSRUNC_OCI_UPSTREAM_RUNTIME
           value: {{ $upstreamRuntime | quote }}
-        {{- if .Values.ociAdapter.defaultRuncSystemd }}
-        - name: SYSRUNC_DEFAULT_RUNC_SYSTEMD
-          value: "true"
-        {{- end }}
-        {{- if .Values.ociAdapter.defaultRuncRootfs }}
-        - name: SYSRUNC_DEFAULT_RUNC_ROOTFS
-          value: "true"
-        {{- end }}
         {{- if not $nested }}
         - name: SYSRUNC_SNAPSHOTTER_ENABLED
           value: {{ .Values.snapshotter.enabled | quote }}

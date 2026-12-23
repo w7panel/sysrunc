@@ -1,0 +1,14 @@
+{
+  "image": "ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:it-218-independent-handler-v6-20261223",
+  "repoDigests": [
+    "ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc@sha256:6851a8cb9ce474b905adf55e1c6e0fef386294e2a949524d0e680338e6db3bd9"
+  ],
+  "sha256": {
+    "sysrunc-fs": "88bfd5968ed52a202e1732684d6f31f5e66cb193cd2d0f92700e5d46aece9756",
+    "sysrunc-oci-runtime": "d5c2c4c3afd46629d913f1ac0567f033c1c0ddf428b3e455e5bcd1359742ac6f",
+    "sysrunc-oci-prep": "39c2f80693d32d45dcf426cbc3c2fe65663f8392685ab9a1efab5611504d8b22",
+    "sysrunc-oci-hook": "c3c694fb0e12522b8a60e0831637140b16b61589fd1ba67709e57afffad07dde",
+    "sysrunc-runtime-config": "eb561aa25dd0fc25bff60adfacb065ac00d8161a47f4e7a84f04ab5a57c9a1bd"
+  },
+  "hostStagedBinariesMatch": true
+}

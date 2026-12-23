@@ -7,7 +7,11 @@ description: 在 runtime-agnostic 实验分支验证宿主或 CKM 内不依赖�
 
 验证实际处理工作负载的运行时、真实 FS 行为和应用行为。L0/L1 表示测试位置，systemd/Docker 表示工作负载类型；只执行本次任务涉及的组合，并分别报告结果。218 上新建的内层 K3s 测试使用带 20Gi `disk-default` PVC 的[独立 Deployment](fixtures/standalone-k3s-disk-218.yaml)和[验收说明](references/standalone-k3s.md)。它不依赖 `Ckm` 或 k3k `Cluster` 资源，控制器不会附加变更或轮换测试 Pod。本 skill 中历史 CKM 结果只证明对应的具名 CKM，不能作为独立 Deployment 的证据。
 
-本 skill 适用于 FS 管理 OCI adapter 的实验。`charts/sysrunc/values.yaml` 的 `ociAdapter.upstreamRuntimePath` 指定上游运行时的绝对路径。留空时，宿主使用镜像内构建的上游 runc `/usr/bin/sysrunc`，内层 K3s 使用 `/bin/runc`。wrapper、准备工具及 hook 位于 `fs/cmd/sysrunc-oci-*`。RuntimeClass 名称、Ready Pod 或 FS socket 单独存在，都不能证明工作负载使用了未修改的 runc/crun。内层 rootfs 验收使用[独立 fixture](fixtures/standalone-inner-rootfs-218.yaml)：内层 Pod 省略 `hostUsers`，创建专用 PVC，验证注入 sidecar、应用 Ready，并在**仅重建内层应用 Pod、保留 PVC**后从镜像 rootfs 的 `/root/marker` 读回原标记。普通 PVC 的显式挂载测试不能替代此项；操作和 218 结果见[独立 K3s 验收说明](references/standalone-k3s.md)。
+本 skill 适用于 FS 管理 OCI adapter 的实验。`charts/sysrunc/values.yaml` 的 `ociAdapter.upstreamRuntimePath` 指定上游运行时的绝对路径。留空时继承源 `runc.options.BinaryName`；未指定 BinaryName 时，通过目标 containerd 进程的 PATH 解析 runc，不能使用 installer PATH 或固定路径。安装只新增独立 `sysrunc` handler，保留源 runc 和默认 handler。新工作负载启用 FS/rootfs 时必须显式指定 `runtimeClassName: sysrunc`；下文旧默认接管结果仅作历史记录。安装前后保存并比较源 handler；旧默认接管配置需先恢复，禁止在仍有依赖的共享节点直接迁移。wrapper、准备工具及 hook 位于 `fs/cmd/sysrunc-oci-*`。RuntimeClass 名称、Ready Pod 或 FS socket 单独存在，都不能证明工作负载使用了未修改的 runc/crun。内层 rootfs 验收使用[独立 fixture](fixtures/standalone-inner-rootfs-218.yaml)：内层 Pod 省略 `hostUsers`，创建专用 PVC，验证注入 sidecar、应用 Ready，并在**仅重建内层应用 Pod、保留 PVC**后从镜像 rootfs 的 `/root/marker` 读回原标记。普通 PVC 的显式挂载测试不能替代此项；操作和 218 结果见[独立 K3s 验收说明](references/standalone-k3s.md)。
+
+## 独立 handler 的现行验收
+
+新增或改动安装逻辑时，先记录源 runc 和默认名称，再在独立环境安装候选。宿主存在旧默认接管依赖时，用私有 mount/PID namespace 的隔离 containerd 测试配置工具和真实 CRI，同时验证共享配置被明确拒绝迁移。最新 218 宿主、独立 K3s、FS/rootfs、systemd/Docker 与冗余清理结果见 `RUNTIME_AGNOSTIC_VALIDATION.md` 的 2026-12-23 独立 handler 小节。测试镜像需与实际进程哈希对应。
 
 ## 当前 seccomp 配置入口
 

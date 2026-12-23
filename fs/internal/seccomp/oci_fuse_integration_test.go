@@ -256,7 +256,7 @@ func TestOCIRealFuseIntegration(t *testing.T) {
 	} else if !filepath.IsAbs(prebuiltDir) {
 		t.Fatal("SYSRUNC_OCI_TEST_BIN_DIR must be an absolute path")
 	}
-	for _, name := range []string{"sysrunc-fs", "sysrunc-oci-runtime", "sysrunc-oci-prep", "sysrunc-oci-hook"} {
+	for _, name := range []string{"sysrunc-fs", "sysrunc-oci-runtime", "sysrunc-oci-prep", "sysrunc-oci-hook", "sysrunc-runtime-config"} {
 		path := filepath.Join(binDir, name)
 		if prebuiltDir != "" {
 			info, err := os.Stat(path)

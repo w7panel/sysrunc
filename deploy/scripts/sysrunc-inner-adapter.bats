@@ -9,7 +9,7 @@ setup() {
   active_config="$BATS_TEST_TMPDIR/active-config.toml"
   mkdir -p "$image_bins" "$agent_dir"
   for name in sysrunc sysrunc-fs sysrunc-fd-broker sysrunc-snapshotter fusermount3 fuse-overlayfs rsync \
-    sysrunc-oci-runtime sysrunc-oci-prep sysrunc-oci-hook; do
+    sysrunc-runtime-config sysrunc-oci-runtime sysrunc-oci-prep sysrunc-oci-hook; do
     printf '#!/bin/sh\n' >"$image_bins/$name"
     chmod +x "$image_bins/$name"
   done
@@ -37,8 +37,21 @@ setup() {
 [plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.sysrunc.options]
   BinaryName = "$node_bin_dir/sysrunc-oci-runtime"
 EOF
-  active_has_lite
+  active_has_adapter
+  sed -i "s/\"/'/g" "$active_config"
+  active_has_adapter
 
-  upstream_runtime=""
-  ! active_has_lite
+  sed -i 's@sysrunc-oci-runtime@runc@g' "$active_config"
+  ! active_has_adapter
+}
+
+@test "内层启动收到已解析的上游路径" {
+  upstream_runtime=/vendor/bin/runc
+  stage_payload
+  find_target() { return 0; }
+  in_node() {
+    [ "$SYSRUNC_OCI_UPSTREAM_RUNTIME" = /vendor/bin/runc ]
+    [ "$SYSRUNC_INNER_BIN_DIR" = "$node_bin_dir" ]
+  }
+  launch_runtime true
 }

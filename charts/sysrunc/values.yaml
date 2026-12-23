@@ -7,17 +7,10 @@ installMode: auto
 runtimeClassName: sysrunc
 # Enable after the old chart relinquishes ownership of its RuntimeClasses.
 
-# Empty selects the unmodified upstream runc built with this image on the host
-# (/usr/bin/sysrunc), or K3s' /bin/runc when nested. Set an absolute path to
-# use another OCI runtime through the FS-owned adapter.
+# 留空时继承源 runc handler 的 BinaryName，或按 containerd 进程 PATH 解析。
+# 可指定节点上的绝对路径；不自动回退到镜像携带的 runc。
 ociAdapter:
   upstreamRuntimePath: ""
-  # Host K3s only. Route the default CRI runc handler through the adapter so
-  # systemd image volumes can be corrected before the unchanged runc runs.
-  defaultRuncSystemd: false
-  # Also route the default handler through the Sysrunc snapshotter for annotated
-  # rootfs rw-layers. This changes image snapshot storage for new default Pods.
-  defaultRuncRootfs: false
 
 installer:
   enabled: true

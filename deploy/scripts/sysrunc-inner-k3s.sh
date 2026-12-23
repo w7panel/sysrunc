@@ -182,22 +182,10 @@ if [ "${1:-}" = "--stop-daemons" ]; then
 	exit 0
 fi
 
-runtime_binary=$bin_dir/sysrunc
-default_runtime_binary_line=
+runtime_binary=$bin_dir/sysrunc-oci-runtime
 upstream_runtime=${SYSRUNC_OCI_UPSTREAM_RUNTIME:-}
-if [ -n "$upstream_runtime" ]; then
-	case "$upstream_runtime" in
-		/*) ;;
-		*) die "SYSRUNC_OCI_UPSTREAM_RUNTIME must be an absolute path" ;;
-	esac
-	[ -x "$upstream_runtime" ] || die "upstream OCI runtime is not executable: $upstream_runtime"
-	[ "$(cat "$bin_dir/sysrunc-oci-runtime.runtime" 2>/dev/null)" = "$upstream_runtime" ] ||
-		die "OCI adapter runtime selection is missing from release"
-	runtime_binary=$bin_dir/sysrunc-oci-runtime
-	# Privileged L1 sandboxes need the adapter's nested sysfs bind fallback.
-	# They retain overlayfs and the unchanged upstream OCI runtime.
-	default_runtime_binary_line="  BinaryName = \"$runtime_binary\""
-fi
+[ -n "$upstream_runtime" ] || die "source runtime must be resolved before staging the release"
+[ "$(cat "$bin_dir/sysrunc-oci-runtime.runtime" 2>/dev/null)" = "$upstream_runtime" ] || die "OCI adapter runtime selection is missing from release"
 
 snapshotter_is_live() {
 	# The socket and snapshotter RPC remain valid when the agent Pod is
@@ -373,71 +361,11 @@ if ! grep -q '^ID=' "$host_root/etc/os-release" 2>/dev/null; then
 	echo 'ID=k3s' >"$host_root/usr/lib/os-release"
 fi
 rm -f "$bin_dir/sysrunc-nested" "$bin_dir/sysrunc.real"
-cat >"$config_template" <<EOF
-# Managed by Sysrunc nested runtime. Remove only after the L1 Sysrunc chart is uninstalled.
-version = 3
-imports = ["/var/lib/rancher/k3s/agent/etc/containerd/config-v3.toml.d/*.toml"]
-root = "/var/lib/rancher/k3s/agent/containerd"
-state = "/run/k3s/containerd"
+"$bin_dir/sysrunc-runtime-config" --config /var/lib/rancher/k3s/agent/etc/containerd/config.toml \
+  --upstream "$upstream_runtime" --wrapper "$runtime_binary" --snapshotter-socket "$snapshotter_socket" \
+  --format handler --template "$config_template" >"$config_template.tmp" || die "cannot render independent sysrunc handler"
+mv "$config_template.tmp" "$config_template"
 
-[proxy_plugins."sysrunc"]
-  type = "snapshot"
-  address = "$snapshotter_socket"
-  capabilities = ["remap-ids"]
-
-[grpc]
-  address = "/run/k3s/containerd/containerd.sock"
-
-[plugins.'io.containerd.internal.v1.opt']
-  path = "/var/lib/rancher/k3s/agent/containerd"
-
-[plugins.'io.containerd.grpc.v1.cri']
-  stream_server_address = "127.0.0.1"
-  stream_server_port = "10010"
-
-[plugins.'io.containerd.cri.v1.runtime']
-  enable_selinux = false
-
-{{- if or .NodeConfig.AgentConfig.CNIBinDir .NodeConfig.AgentConfig.CNIConfDir }}
-[plugins.'io.containerd.cri.v1.runtime'.cni]
-  {{ with .NodeConfig.AgentConfig.CNIBinDir }}bin_dirs = [{{ printf "%q" . }}]{{ end }}
-  {{ with .NodeConfig.AgentConfig.CNIConfDir }}conf_dir = {{ printf "%q" . }}{{ end }}
-{{ end }}
-
-[plugins.'io.containerd.cri.v1.images']
-  snapshotter = "overlayfs"
-  sandbox_image = "$pause_image"
-  disable_snapshot_annotations = false
-  use_local_image_pull = true
-
-# CRI uses this mapping to report the sysrunc snapshotter filesystem path in
-# writable-layer stats. Without it, fresh K3s nodes return an empty mountpoint.
-[plugins.'io.containerd.cri.v1.images'.runtime_platforms.sysrunc]
-  snapshotter = "sysrunc"
-
-[plugins.'io.containerd.cri.v1.images'.pinned_images]
-  sandbox = "$pause_image"
-
-[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.runc]
-  runtime_type = "io.containerd.runc.v2"
-  snapshotter = "overlayfs"
-
-[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.runc.options]
-  SystemdCgroup = false
-$default_runtime_binary_line
-
-[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.sysrunc]
-  runtime_type = "io.containerd.runc.v2"
-  snapshotter = "sysrunc"
-  pod_annotations = ["sysrunc.io/rootfs-rw-layer", "sysrunc.io/rootfs-specialmounts", "sysrunc.io/fs", "sysrunc.io/ticker"]
-
-[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.sysrunc.options]
-  SystemdCgroup = false
-  BinaryName = "$runtime_binary"
-
-[plugins.'io.containerd.cri.v1.images'.registry]
-  config_path = "/var/lib/rancher/k3s/agent/etc/containerd/certs.d"
-EOF
 
 # The Chart agent first prepares the filesystem and template, then restarts
 # K3s. Until that restart, containerd cannot serve the new proxy snapshotter.

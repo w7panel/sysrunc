@@ -1,0 +1,8 @@
+{
+  "installerPod": "sysrunc-installer-w9z57",
+  "imageID": "ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc@sha256:6851a8cb9ce474b905adf55e1c6e0fef386294e2a949524d0e680338e6db3bd9",
+  "release": "216be08e72cba3123d7aa701dc94ff7a89c1670f06d4ae1c2e6600634b242270",
+  "upstream": "/bin/runc",
+  "binariesMatch": true,
+  "runningFS": "88bfd5968ed52a202e1732684d6f31f5e66cb193cd2d0f92700e5d46aece9756  /proc/4873/exe\n88bfd5968ed52a202e1732684d6f31f5e66cb193cd2d0f92700e5d46aece9756  /proc/4927/exe\n88bfd5968ed52a202e1732684d6f31f5e66cb193cd2d0f92700e5d46aece9756  /proc/4928/exe\n88bfd5968ed52a202e1732684d6f31f5e66cb193cd2d0f92700e5d46aece9756  /proc/4929/exe\n"
+}

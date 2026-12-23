@@ -152,28 +152,3 @@ func SendContainerUnregistration(data *pb.UnregisterRequest) (err error) {
 
 	return nil
 }
-
-// Sends a container-update message to sysrunc-fs. At this point, we are
-// only utilizing this message for a particular case, update the container
-// creation-time attribute, but this function can serve more general purposes
-// in the future.
-func SendContainerUpdate(data *pb.UpdateRequest) (err error) {
-	data.ProtocolVersion = ProtocolVersion
-	// Set up the sysrunc-fs pipeline.
-	conn, err := connect()
-	if err != nil {
-		return fmt.Errorf("failed to connect with sysrunc-fs: %v", err)
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), grpcTimeout)
-	defer cancel()
-
-	err = invokeLifecycle(ctx, conn, "Update", data, &pb.Response{})
-	if err != nil {
-		logrus.Warningf("Container %s update error: %s",
-			formatter.ContainerID{data.Id}, err)
-		return fmt.Errorf("failed to send container-update message to sysrunc-fs: %w", err)
-	}
-
-	return nil
-}

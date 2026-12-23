@@ -20,6 +20,10 @@ func TestWorkloadCreatesDiskAndInjectsTemplate(t *testing.T) {
 		AnnotationRootfsDiskSize: "1Gi", AnnotationRootfsDiskStorage: "local-path",
 	}}}
 	d.Spec.Template.Spec.Containers = []corev1.Container{{Name: "nginx", Image: "nginx"}}
+	runtime := RuntimeClassSysrunc
+	if d.Spec.Template.Spec.RuntimeClassName == nil {
+		d.Spec.Template.Spec.RuntimeClassName = &runtime
+	}
 	raw, err := json.Marshal(d)
 	require.NoError(t, err)
 	patch, err := m.MutateWorkload(context.Background(), raw, "deployments", "default", false)
@@ -39,26 +43,15 @@ func TestWorkloadCreatesDiskAndInjectsTemplate(t *testing.T) {
 	require.Contains(t, annotations[AnnotationRootfsRwLayer], "rootfs/nginx")
 }
 
-func TestWorkloadKeepsDefaultRuntimeForDiskWithDefaultRuncRootfs(t *testing.T) {
+func TestWorkloadRejectsDiskWithoutRuntimeBeforeCreatingPVC(t *testing.T) {
 	client := fake.NewSimpleClientset()
-	m := NewMutator(Config{PVCs: client.CoreV1(), DefaultRuncAdapter: true, DefaultRuncRootfs: true})
-	d := appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default", Annotations: map[string]string{
-		AnnotationRootfsDiskSize: "1Gi", AnnotationRootfsDiskStorage: "local-path",
-	}}}
-	d.Spec.Template.Spec.Containers = []corev1.Container{{Name: "nginx", Image: "nginx"}}
+	m := NewMutator(Config{PVCs: client.CoreV1()})
+	d := appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default", Annotations: map[string]string{AnnotationRootfsDiskSize: "1Gi"}}}
 	raw, err := json.Marshal(d)
 	require.NoError(t, err)
-
-	patch, err := m.MutateWorkload(context.Background(), raw, "deployments", "default", false)
-
-	require.NoError(t, err)
-	var operations []jsonPatch
-	require.NoError(t, json.Unmarshal(patch, &operations))
-	require.Len(t, operations, 2)
-	template := operations[0].Value.(map[string]any)
-	require.NotContains(t, template["spec"].(map[string]any), "runtimeClassName")
-	annotations := template["metadata"].(map[string]any)["annotations"].(map[string]any)
-	require.Contains(t, annotations, AnnotationRootfsRwLayer)
+	_, err = m.MutateWorkload(context.Background(), raw, "deployments", "default", false)
+	require.ErrorContains(t, err, "require an explicit supported runtimeClassName")
+	require.Empty(t, client.Actions())
 }
 
 func TestWorkloadKeepsCrunAdapterRuntimeForDisk(t *testing.T) {
@@ -70,6 +63,10 @@ func TestWorkloadKeepsCrunAdapterRuntimeForDisk(t *testing.T) {
 	}}}
 	d.Spec.Template.Spec.RuntimeClassName = &runtimeClass
 	d.Spec.Template.Spec.Containers = []corev1.Container{{Name: "nginx", Image: "nginx"}}
+	runtime := RuntimeClassSysrunc
+	if d.Spec.Template.Spec.RuntimeClassName == nil {
+		d.Spec.Template.Spec.RuntimeClassName = &runtime
+	}
 	raw, err := json.Marshal(d)
 	require.NoError(t, err)
 
@@ -86,6 +83,10 @@ func TestWorkloadRejectsShrink(t *testing.T) {
 	client := fake.NewSimpleClientset(&corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: "disk-fixed", Namespace: "default"}, Spec: corev1.PersistentVolumeClaimSpec{StorageClassName: &storage, Resources: corev1.VolumeResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("2Gi")}}}})
 	m := NewMutator(Config{PVCs: client.CoreV1()})
 	d := appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default", Annotations: map[string]string{AnnotationRootfsDiskSize: "1Gi", AnnotationRootfsDiskStorage: storage, AnnotationRootfsDiskVolume: "disk-fixed"}}}
+	runtime := RuntimeClassSysrunc
+	if d.Spec.Template.Spec.RuntimeClassName == nil {
+		d.Spec.Template.Spec.RuntimeClassName = &runtime
+	}
 	raw, err := json.Marshal(d)
 	require.NoError(t, err)
 	_, err = m.MutateWorkload(context.Background(), raw, "deployments", "default", false)
@@ -103,6 +104,10 @@ func TestWorkloadExpandsDiskWhenTopLevelSizeChanges(t *testing.T) {
 		AnnotationRootfsDiskSize: "1Gi", AnnotationRootfsDiskStorage: storage, AnnotationRootfsDiskVolume: "disk-fixed",
 	}
 	d.Spec.Template.Spec.Containers = []corev1.Container{{Name: "nginx", Image: "nginx"}}
+	runtime := RuntimeClassSysrunc
+	if d.Spec.Template.Spec.RuntimeClassName == nil {
+		d.Spec.Template.Spec.RuntimeClassName = &runtime
+	}
 	raw, err := json.Marshal(d)
 	require.NoError(t, err)
 	patch, err := m.MutateWorkload(context.Background(), raw, "deployments", "default", false)
@@ -115,4 +120,16 @@ func TestWorkloadExpandsDiskWhenTopLevelSizeChanges(t *testing.T) {
 	template := operations[0].Value.(map[string]any)
 	annotations := template["metadata"].(map[string]any)["annotations"].(map[string]any)
 	require.Equal(t, "2Gi", annotations[AnnotationRootfsDiskSize])
+}
+
+func TestWorkloadRejectsFSWithoutRuntime(t *testing.T) {
+	client := fake.NewSimpleClientset()
+	m := NewMutator(Config{PVCs: client.CoreV1()})
+	d := appsv1.Deployment{}
+	d.Spec.Template.Annotations = map[string]string{AnnotationFS: "true"}
+	raw, err := json.Marshal(d)
+	require.NoError(t, err)
+	_, err = m.MutateWorkload(context.Background(), raw, "deployments", "default", false)
+	require.ErrorContains(t, err, "require an explicit supported runtimeClassName")
+	require.Empty(t, client.Actions())
 }

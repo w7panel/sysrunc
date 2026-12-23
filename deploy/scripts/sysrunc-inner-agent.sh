@@ -64,20 +64,19 @@ in_node() {
   nsenter -m -n -p -C -r -t "$target_pid" -- "$@"
 }
 
-active_has_lite() {
+active_has_adapter() {
   [ -f "$active_config" ] || return 1
   grep -Fq 'runtimes.sysrunc]' "$active_config" || return 1
-  expected_runtime=$node_bin_dir/sysrunc
-  [ -z "$upstream_runtime" ] || expected_runtime=$node_bin_dir/sysrunc-oci-runtime
-  grep -Fq "BinaryName = \"$expected_runtime\"" "$active_config" || return 1
-  grep -Fq 'snapshotter = "sysrunc"' "$active_config" || return 1
+  expected_runtime=$node_bin_dir/sysrunc-oci-runtime
+  grep -Fq -e "BinaryName = \"$expected_runtime\"" -e "BinaryName = '$expected_runtime'" "$active_config" || return 1
+  grep -Fq -e 'snapshotter = "sysrunc"' -e "snapshotter = 'sysrunc'" "$active_config" || return 1
 }
 
 status() {
   [ -r "$agent_dir/current" ] || return 1
   release=$(cat "$agent_dir/current")
   node_bin_dir=$node_agent_dir/releases/$release/bin/generic
-  active_has_lite || return 1
+  active_has_adapter || return 1
   find_target || return 1
   in_node /bin/sh -ec '
 		test -S /run/sysrunc/sysfs.sock
@@ -101,7 +100,7 @@ stage_payload() {
   [ -x "$image_bins/sysrunc" ] || die "missing sysrunc in image"
   [ -x "$image_bins/sysrunc-fs" ] || die "missing sysrunc-fs in image"
   [ -x "$image_bins/sysrunc-fd-broker" ] || die "missing sysrunc-fd-broker in image"
-  for name in sysrunc-oci-runtime sysrunc-oci-prep sysrunc-oci-hook; do
+  for name in sysrunc-runtime-config sysrunc-oci-runtime sysrunc-oci-prep sysrunc-oci-hook; do
     [ -x "$image_bins/$name" ] || die "missing $name in image"
   done
   [ -x "$image_bins/sysrunc-snapshotter" ] || die "missing sysrunc-snapshotter in image"
@@ -114,7 +113,7 @@ stage_payload() {
   # A content-derived release directory leaves running executables intact
   # while a new image is installed. The config names the exact release.
   release=$({ sha256sum "$image_bins/sysrunc" "$image_bins/sysrunc-fs" "$image_bins/sysrunc-fd-broker" "$image_bins/sysrunc-snapshotter" "$image_bins/fusermount3" "$image_bins/fuse-overlayfs" \
-    "$image_bins/sysrunc-oci-runtime" "$image_bins/sysrunc-oci-prep" "$image_bins/sysrunc-oci-hook" "$image_bins/rsync" "$image_script"; \
+    "$image_bins/sysrunc-runtime-config" "$image_bins/sysrunc-oci-runtime" "$image_bins/sysrunc-oci-prep" "$image_bins/sysrunc-oci-hook" "$image_bins/rsync" "$image_script"; \
     printf 'upstream=%s\n' "$upstream_runtime"; } | sha256sum | cut -d ' ' -f 1)
   node_bin_dir=$node_agent_dir/releases/$release/bin/generic
   release_dir=$agent_dir/releases/$release
@@ -156,6 +155,7 @@ save_original() {
 
 launch_runtime() {
   find_target || return 1
+  SYSRUNC_OCI_UPSTREAM_RUNTIME="$upstream_runtime" \
   SYSRUNC_INNER_BIN_DIR="$node_bin_dir" \
   SYSRUNC_HELPER_DIR=/bin/aux \
   SYSRUNC_INNER_START_DAEMONS=true \
@@ -196,6 +196,11 @@ install_once() {
     *[![:print:]]*) die "SYSRUNC_OCI_UPSTREAM_RUNTIME must be one printable path" ;;
   esac
   mkdir -p "$agent_dir"
+  find_target || return 1
+  cp "$image_bins/sysrunc-runtime-config" "$agent_dir/sysrunc-runtime-config.tmp"
+  chmod 0755 "$agent_dir/sysrunc-runtime-config.tmp"
+  mv "$agent_dir/sysrunc-runtime-config.tmp" "$agent_dir/sysrunc-runtime-config"
+  upstream_runtime=$(in_node "$node_agent_dir/sysrunc-runtime-config" --config "$node_data/agent/etc/containerd/config.toml" --upstream "$upstream_runtime") || return 1
   stage_payload
   save_original
   if status; then
@@ -204,16 +209,16 @@ install_once() {
   fi
   before=
   [ ! -f "$template" ] || before=$(sha256sum "$template" | cut -d ' ' -f 1)
-  launch_runtime true
+  launch_runtime true || return 1
   after=$(sha256sum "$template" | cut -d ' ' -f 1)
-  if active_has_lite; then
-    launch_runtime false
+  if active_has_adapter; then
+    launch_runtime false || return 1
   fi
   if status; then
     rm -f "$pending" "$agent_dir/restart-required"
     return 0
   fi
-  if [ "$before" != "$after" ] || { [ ! -f "$pending" ] && ! active_has_lite; }; then
+  if [ "$before" != "$after" ] || { [ ! -f "$pending" ] && ! active_has_adapter; }; then
     request_restart
   else
     log "desired template installed; waiting for K3s, FS state channel, and snapshotter"

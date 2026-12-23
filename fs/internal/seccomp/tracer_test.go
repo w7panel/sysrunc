@@ -52,14 +52,12 @@ func Test_syscallTracer_createErrorResponse(t *testing.T) {
 	type fields struct {
 		sms      *SyscallMonitorService
 		srv      *unixIpc.Server
-		pollsrv  *unixIpc.PollServer
 		syscalls map[seccompArchSyscallPair]string
 	}
 
 	var f1 = &fields{
 		sms:      nil,
 		srv:      nil,
-		pollsrv:  nil,
 		syscalls: nil,
 	}
 
@@ -95,7 +93,6 @@ func Test_syscallTracer_createErrorResponse(t *testing.T) {
 			tracer := &syscallTracer{
 				service:  tt.fields.sms,
 				srv:      tt.fields.srv,
-				pollsrv:  tt.fields.pollsrv,
 				syscalls: tt.fields.syscalls,
 			}
 			if got := tracer.createErrorResponse(tt.args.id, tt.args.err); !reflect.DeepEqual(got, tt.want) {

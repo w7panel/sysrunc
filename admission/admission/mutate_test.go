@@ -65,7 +65,7 @@ func TestMutator_allowsConfiguredAdapterRuntime(t *testing.T) {
 	other := "unmanaged"
 	pod.Spec.RuntimeClassName = &other
 	_, err = mutator.Mutate(context.Background(), pod)
-	require.ErrorContains(t, err, "requires the sysrunc or default runtime")
+	require.ErrorContains(t, err, "require an explicit supported runtimeClassName")
 }
 
 func TestMutator_keepsSpecialMountConfigScopedToAnnotationEntry(t *testing.T) {
@@ -275,7 +275,7 @@ func TestMutator_injectsSidecar_whenPodNameIsEmpty(t *testing.T) {
 func TestServer_acceptsWorkloadWithoutDiskAnnotations(t *testing.T) {
 	// Given
 	server := admission.NewServer(newTestMutator())
-	request := httptest.NewRequest(http.MethodPost, "/mutate", bytes.NewReader(admissionReviewBody(t, "deployments", validRootfsPod())))
+	request := httptest.NewRequest(http.MethodPost, "/mutate", bytes.NewReader(admissionReviewBody(t, "deployments", deploymentFromPod(validRootfsPod()))))
 	recorder := httptest.NewRecorder()
 
 	// When
@@ -292,7 +292,7 @@ func TestServer_rejectsRootfsConfigurationWithOtherRuntimeClass(t *testing.T) {
 		configurePod func(*corev1.Pod)
 		message      string
 	}{
-		{name: "wrong runtime", configurePod: func(pod *corev1.Pod) { runtime := "runc"; pod.Spec.RuntimeClassName = &runtime }, message: "requires the sysrunc or default runtime"},
+		{name: "wrong runtime", configurePod: func(pod *corev1.Pod) { runtime := "runc"; pod.Spec.RuntimeClassName = &runtime }, message: "require an explicit supported runtimeClassName"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			pod := validRootfsPod()
@@ -352,32 +352,23 @@ func TestMutator_rejectsRootfsAnnotationWhenRuntimeClassIsNotSysbox(t *testing.T
 
 	_, err := mutator.Mutate(context.Background(), pod)
 
-	require.ErrorContains(t, err, "requires the sysrunc or default runtime")
+	require.ErrorContains(t, err, "require an explicit supported runtimeClassName")
 }
 
-func TestMutator_injectsRootfsSidecarWithoutRuntimeClass(t *testing.T) {
-	pod := validRootfsPod()
-	pod.Spec.RuntimeClassName = nil
-
-	mutated, err := newDefaultRuncTestMutator().Mutate(context.Background(), pod)
-
-	require.NoError(t, err)
-	require.Nil(t, mutated.Spec.RuntimeClassName)
-	require.Len(t, mutated.Spec.Containers, 3)
-	require.Equal(t, admission.SidecarContainerName, mutated.Spec.Containers[0].Name)
-}
-
-func TestMutator_defaultAdapterDoesNotInjectProfile(t *testing.T) {
+func TestMutator_rejectsRootfsWithoutRuntimeClass(t *testing.T) {
 	pod := validRootfsPod()
 	pod.Spec.RuntimeClassName = nil
 	pod.Annotations[admission.AnnotationFS] = "true"
+	_, err := newTestMutator().Mutate(context.Background(), pod)
+	require.ErrorContains(t, err, "explicit supported runtimeClassName")
+}
 
-	mutated, err := newDefaultRuncTestMutator().Mutate(context.Background(), pod)
-
-	require.NoError(t, err)
-	require.Nil(t, mutated.Spec.RuntimeClassName)
-	require.Nil(t, mutated.Spec.Containers[1].SecurityContext)
-	require.Nil(t, mutated.Spec.Containers[0].SecurityContext)
+func TestMutator_rejectsFSRootfsWithoutRuntimeClass(t *testing.T) {
+	pod := validRootfsPod()
+	pod.Spec.RuntimeClassName = nil
+	pod.Annotations[admission.AnnotationFS] = "true"
+	_, err := newTestMutator().Mutate(context.Background(), pod)
+	require.ErrorContains(t, err, "explicit supported runtimeClassName")
 }
 
 func TestMutator_rejectsDefaultRuntimeAnnotationsWithoutAdapter(t *testing.T) {
@@ -388,7 +379,7 @@ func TestMutator_rejectsDefaultRuntimeAnnotationsWithoutAdapter(t *testing.T) {
 
 	_, err := newTestMutator().Mutate(context.Background(), pod)
 
-	require.ErrorContains(t, err, "require the default runc OCI adapter")
+	require.ErrorContains(t, err, "require an explicit supported runtimeClassName")
 }
 
 func TestMutator_rejectsSysruncAnnotationsOnOtherRuntime(t *testing.T) {
@@ -398,9 +389,9 @@ func TestMutator_rejectsSysruncAnnotationsOnOtherRuntime(t *testing.T) {
 	otherRuntime := "sysbox-runc"
 	pod.Spec.RuntimeClassName = &otherRuntime
 
-	_, err := newDefaultRuncTestMutator().Mutate(context.Background(), pod)
+	_, err := newTestMutator().Mutate(context.Background(), pod)
 
-	require.ErrorContains(t, err, "Sysrunc annotations require the sysrunc or default runtime")
+	require.ErrorContains(t, err, "Sysrunc annotations require an explicit supported runtimeClassName")
 }
 
 func TestMutator_rejectsIncompleteSystemDiskOnDirectPod(t *testing.T) {
@@ -410,7 +401,7 @@ func TestMutator_rejectsIncompleteSystemDiskOnDirectPod(t *testing.T) {
 	pod.Annotations[admission.AnnotationRootfsDiskSize] = "1Gi"
 	pod.Annotations[admission.AnnotationRootfsDiskStorage] = "local-path"
 
-	_, err := newDefaultRuncTestMutator().Mutate(context.Background(), pod)
+	_, err := newTestMutator().Mutate(context.Background(), pod)
 
 	require.ErrorContains(t, err, "sysrunc.io/rootfs-disk-volume is required on Pod templates")
 }
@@ -431,7 +422,7 @@ func TestMutator_leavesOtherRuntimeWithoutSysruncAnnotationsUnchanged(t *testing
 	otherRuntime := "sysbox-runc"
 	pod.Spec.RuntimeClassName = &otherRuntime
 
-	mutated, err := newDefaultRuncTestMutator().Mutate(context.Background(), pod)
+	mutated, err := newTestMutator().Mutate(context.Background(), pod)
 
 	require.NoError(t, err)
 	require.Equal(t, pod, mutated)
@@ -440,11 +431,11 @@ func TestMutator_leavesOtherRuntimeWithoutSysruncAnnotationsUnchanged(t *testing
 func TestMutator_rejectsDefaultRuntimeRootfsWithoutSnapshotter(t *testing.T) {
 	pod := validRootfsPod()
 	pod.Spec.RuntimeClassName = nil
-	mutator := admission.NewMutator(admission.Config{SandboxImage: testSandboxImage, DefaultRuncAdapter: true})
+	mutator := admission.NewMutator(admission.Config{SandboxImage: testSandboxImage})
 
 	_, err := mutator.Mutate(context.Background(), pod)
 
-	require.ErrorContains(t, err, "requires the default runc snapshotter")
+	require.ErrorContains(t, err, "require an explicit supported runtimeClassName")
 }
 
 func TestMutator_disabledRootfsAnnotationCreatesNoSidecar(t *testing.T) {
@@ -471,10 +462,6 @@ func TestMutator_leavesUnconfiguredDefaultRuntimePodUnchanged(t *testing.T) {
 
 func newTestMutator() *admission.Mutator {
 	return admission.NewMutator(admission.Config{SandboxImage: testSandboxImage})
-}
-
-func newDefaultRuncTestMutator() *admission.Mutator {
-	return admission.NewMutator(admission.Config{SandboxImage: testSandboxImage, DefaultRuncAdapter: true, DefaultRuncRootfs: true})
 }
 
 func validRootfsPod() *corev1.Pod {
