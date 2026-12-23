@@ -1,0 +1,15 @@
+active
+active
+active
+active
+/var/lib/rancher/k3s/data/18fd43a317b2366d41914bc17e9effe1cf7af9d12a97fcf5ec8909cb9cc4fdeb/bin/runc
+88bfd5968ed52a202e1732684d6f31f5e66cb193cd2d0f92700e5d46aece9756  /usr/bin/sysrunc-fs
+d5c2c4c3afd46629d913f1ac0567f033c1c0ddf428b3e455e5bcd1359742ac6f  /usr/bin/sysrunc-oci-runtime
+39c2f80693d32d45dcf426cbc3c2fe65663f8392685ab9a1efab5611504d8b22  /usr/bin/sysrunc-oci-prep
+c3c694fb0e12522b8a60e0831637140b16b61589fd1ba67709e57afffad07dde  /usr/bin/sysrunc-oci-hook
+eb561aa25dd0fc25bff60adfacb065ac00d8161a47f4e7a84f04ab5a57c9a1bd  /usr/bin/sysrunc-runtime-config
+MainPID=1148952
+NFileDescriptorStore=0
+
+MainPID=1148744
+NFileDescriptorStore=89

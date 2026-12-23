@@ -1,0 +1,639 @@
+{
+  "apiVersion": "v1",
+  "kind": "List",
+  "items": [
+    {
+      "apiVersion": "v1",
+      "kind": "PersistentVolumeClaim",
+      "metadata": {
+        "name": "sysrunc-host-rootfs-1223",
+        "namespace": "default",
+        "labels": {
+          "sysrunc-validation": "host-1223"
+        }
+      },
+      "spec": {
+        "accessModes": [
+          "ReadWriteOnce"
+        ],
+        "storageClassName": "disk-default",
+        "resources": {
+          "requests": {
+            "storage": "2Gi"
+          }
+        }
+      }
+    },
+    {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "metadata": {
+        "name": "sysrunc-host-plain-1223",
+        "namespace": "default",
+        "labels": {
+          "app": "sysrunc-host-plain-1223",
+          "sysrunc-validation": "host-1223"
+        }
+      },
+      "spec": {
+        "replicas": 1,
+        "strategy": {
+          "type": "Recreate"
+        },
+        "selector": {
+          "matchLabels": {
+            "app": "sysrunc-host-plain-1223"
+          }
+        },
+        "template": {
+          "metadata": {
+            "labels": {
+              "app": "sysrunc-host-plain-1223",
+              "sysrunc-validation": "host-1223"
+            },
+            "annotations": {}
+          },
+          "spec": {
+            "containers": [
+              {
+                "name": "app",
+                "image": "registry.cdn.w7.cc/library/busybox:1.36",
+                "command": [
+                  "sh",
+                  "-c",
+                  "sleep 360000"
+                ],
+                "resources": {
+                  "limits": {
+                    "cpu": "1",
+                    "memory": "256Mi"
+                  }
+                },
+                "imagePullPolicy": "IfNotPresent",
+                "readinessProbe": {
+                  "exec": {
+                    "command": [
+                      "sh",
+                      "-ec",
+                      "test -r /proc/cpuinfo"
+                    ]
+                  },
+                  "periodSeconds": 5
+                }
+              }
+            ],
+            "terminationGracePeriodSeconds": 10,
+            "hostUsers": false
+          }
+        }
+      }
+    },
+    {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "metadata": {
+        "name": "sysrunc-host-adapter-1223",
+        "namespace": "default",
+        "labels": {
+          "app": "sysrunc-host-adapter-1223",
+          "sysrunc-validation": "host-1223"
+        }
+      },
+      "spec": {
+        "replicas": 1,
+        "strategy": {
+          "type": "Recreate"
+        },
+        "selector": {
+          "matchLabels": {
+            "app": "sysrunc-host-adapter-1223"
+          }
+        },
+        "template": {
+          "metadata": {
+            "labels": {
+              "app": "sysrunc-host-adapter-1223",
+              "sysrunc-validation": "host-1223"
+            },
+            "annotations": {}
+          },
+          "spec": {
+            "containers": [
+              {
+                "name": "app",
+                "image": "registry.cdn.w7.cc/library/busybox:1.36",
+                "command": [
+                  "sh",
+                  "-c",
+                  "sleep 360000"
+                ],
+                "resources": {
+                  "limits": {
+                    "cpu": "1",
+                    "memory": "256Mi"
+                  }
+                },
+                "imagePullPolicy": "IfNotPresent",
+                "readinessProbe": {
+                  "exec": {
+                    "command": [
+                      "sh",
+                      "-ec",
+                      "test -r /proc/cpuinfo"
+                    ]
+                  },
+                  "periodSeconds": 5
+                }
+              }
+            ],
+            "runtimeClassName": "sysrunc",
+            "terminationGracePeriodSeconds": 10,
+            "hostUsers": false
+          }
+        }
+      }
+    },
+    {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "metadata": {
+        "name": "sysrunc-host-fs-1223",
+        "namespace": "default",
+        "labels": {
+          "app": "sysrunc-host-fs-1223",
+          "sysrunc-validation": "host-1223"
+        }
+      },
+      "spec": {
+        "replicas": 1,
+        "strategy": {
+          "type": "Recreate"
+        },
+        "selector": {
+          "matchLabels": {
+            "app": "sysrunc-host-fs-1223"
+          }
+        },
+        "template": {
+          "metadata": {
+            "labels": {
+              "app": "sysrunc-host-fs-1223",
+              "sysrunc-validation": "host-1223"
+            },
+            "annotations": {
+              "sysrunc.io/fs": "true"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "name": "app",
+                "image": "registry.cdn.w7.cc/library/busybox:1.36",
+                "command": [
+                  "sh",
+                  "-c",
+                  "sleep 360000"
+                ],
+                "resources": {
+                  "limits": {
+                    "cpu": "1",
+                    "memory": "256Mi"
+                  }
+                },
+                "imagePullPolicy": "IfNotPresent",
+                "readinessProbe": {
+                  "exec": {
+                    "command": [
+                      "sh",
+                      "-ec",
+                      "test -r /proc/cpuinfo"
+                    ]
+                  },
+                  "periodSeconds": 5
+                }
+              }
+            ],
+            "runtimeClassName": "sysrunc",
+            "terminationGracePeriodSeconds": 10,
+            "hostUsers": false
+          }
+        }
+      }
+    },
+    {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "metadata": {
+        "name": "sysrunc-host-privileged-1223",
+        "namespace": "default",
+        "labels": {
+          "app": "sysrunc-host-privileged-1223",
+          "sysrunc-validation": "host-1223"
+        }
+      },
+      "spec": {
+        "replicas": 1,
+        "strategy": {
+          "type": "Recreate"
+        },
+        "selector": {
+          "matchLabels": {
+            "app": "sysrunc-host-privileged-1223"
+          }
+        },
+        "template": {
+          "metadata": {
+            "labels": {
+              "app": "sysrunc-host-privileged-1223",
+              "sysrunc-validation": "host-1223"
+            },
+            "annotations": {}
+          },
+          "spec": {
+            "containers": [
+              {
+                "name": "app",
+                "image": "registry.cdn.w7.cc/library/busybox:1.36",
+                "command": [
+                  "sh",
+                  "-c",
+                  "sleep 360000"
+                ],
+                "resources": {
+                  "limits": {
+                    "cpu": "1",
+                    "memory": "256Mi"
+                  }
+                },
+                "securityContext": {
+                  "privileged": true
+                },
+                "imagePullPolicy": "IfNotPresent",
+                "readinessProbe": {
+                  "exec": {
+                    "command": [
+                      "sh",
+                      "-ec",
+                      "test -r /proc/cpuinfo"
+                    ]
+                  },
+                  "periodSeconds": 5
+                }
+              }
+            ],
+            "runtimeClassName": "sysrunc",
+            "terminationGracePeriodSeconds": 10
+          }
+        }
+      }
+    },
+    {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "metadata": {
+        "name": "sysrunc-host-systemd-1223",
+        "namespace": "default",
+        "labels": {
+          "app": "sysrunc-host-systemd-1223",
+          "sysrunc-validation": "host-1223"
+        }
+      },
+      "spec": {
+        "replicas": 1,
+        "strategy": {
+          "type": "Recreate"
+        },
+        "selector": {
+          "matchLabels": {
+            "app": "sysrunc-host-systemd-1223"
+          }
+        },
+        "template": {
+          "metadata": {
+            "labels": {
+              "app": "sysrunc-host-systemd-1223",
+              "sysrunc-validation": "host-1223"
+            },
+            "annotations": {
+              "sysrunc.io/fs": "true"
+            }
+          },
+          "spec": {
+            "runtimeClassName": "sysrunc",
+            "containers": [
+              {
+                "name": "app",
+                "image": "registry.cdn.w7.cc/oowy/systemd:ubuntu-22.04",
+                "command": [
+                  "/bin/sh",
+                  "-ec",
+                  "ssh-keygen -A; exec /sbin/init"
+                ],
+                "resources": {
+                  "limits": {
+                    "cpu": "2",
+                    "memory": "2Gi"
+                  }
+                },
+                "imagePullPolicy": "IfNotPresent",
+                "readinessProbe": {
+                  "exec": {
+                    "command": [
+                      "sh",
+                      "-ec",
+                      "test -r /proc/cpuinfo"
+                    ]
+                  },
+                  "periodSeconds": 5
+                }
+              }
+            ],
+            "terminationGracePeriodSeconds": 10,
+            "hostUsers": false
+          }
+        }
+      }
+    },
+    {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "metadata": {
+        "name": "sysrunc-host-docker-1223",
+        "namespace": "default",
+        "labels": {
+          "app": "sysrunc-host-docker-1223",
+          "sysrunc-validation": "host-1223"
+        }
+      },
+      "spec": {
+        "replicas": 1,
+        "strategy": {
+          "type": "Recreate"
+        },
+        "selector": {
+          "matchLabels": {
+            "app": "sysrunc-host-docker-1223"
+          }
+        },
+        "template": {
+          "metadata": {
+            "labels": {
+              "app": "sysrunc-host-docker-1223",
+              "sysrunc-validation": "host-1223"
+            },
+            "annotations": {}
+          },
+          "spec": {
+            "runtimeClassName": "sysrunc",
+            "containers": [
+              {
+                "name": "docker",
+                "image": "registry.cdn.w7.cc/library/docker:27-dind",
+                "args": [
+                  "--host=unix:///var/run/docker.sock",
+                  "--storage-driver=vfs",
+                  "--iptables=false",
+                  "--bridge=none"
+                ],
+                "securityContext": {
+                  "privileged": true
+                },
+                "resources": {
+                  "limits": {
+                    "cpu": "2",
+                    "memory": "2Gi"
+                  }
+                },
+                "readinessProbe": {
+                  "exec": {
+                    "command": [
+                      "docker",
+                      "info"
+                    ]
+                  },
+                  "initialDelaySeconds": 5,
+                  "periodSeconds": 5
+                },
+                "command": [
+                  "dockerd"
+                ],
+                "imagePullPolicy": "IfNotPresent"
+              }
+            ],
+            "terminationGracePeriodSeconds": 10
+          }
+        }
+      }
+    },
+    {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "metadata": {
+        "name": "sysrunc-host-rootfs-false-1223",
+        "namespace": "default",
+        "labels": {
+          "app": "sysrunc-host-rootfs-false-1223",
+          "sysrunc-validation": "host-1223"
+        }
+      },
+      "spec": {
+        "replicas": 1,
+        "strategy": {
+          "type": "Recreate"
+        },
+        "selector": {
+          "matchLabels": {
+            "app": "sysrunc-host-rootfs-false-1223"
+          }
+        },
+        "template": {
+          "metadata": {
+            "labels": {
+              "app": "sysrunc-host-rootfs-false-1223",
+              "sysrunc-validation": "host-1223"
+            },
+            "annotations": {
+              "sysrunc.io/rootfs-rw-layer": "false"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "name": "app",
+                "image": "registry.cdn.w7.cc/library/busybox:1.36",
+                "command": [
+                  "sh",
+                  "-c",
+                  "sleep 360000"
+                ],
+                "resources": {
+                  "limits": {
+                    "cpu": "1",
+                    "memory": "256Mi"
+                  }
+                },
+                "imagePullPolicy": "IfNotPresent",
+                "readinessProbe": {
+                  "exec": {
+                    "command": [
+                      "sh",
+                      "-ec",
+                      "test -r /proc/cpuinfo"
+                    ]
+                  },
+                  "periodSeconds": 5
+                }
+              }
+            ],
+            "runtimeClassName": "sysrunc",
+            "terminationGracePeriodSeconds": 10,
+            "hostUsers": false
+          }
+        }
+      }
+    },
+    {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "metadata": {
+        "name": "sysrunc-host-rocky-1223",
+        "namespace": "default",
+        "labels": {
+          "app": "sysrunc-host-rocky-1223",
+          "sysrunc-validation": "host-1223"
+        }
+      },
+      "spec": {
+        "replicas": 1,
+        "strategy": {
+          "type": "Recreate"
+        },
+        "selector": {
+          "matchLabels": {
+            "app": "sysrunc-host-rocky-1223"
+          }
+        },
+        "template": {
+          "metadata": {
+            "labels": {
+              "app": "sysrunc-host-rocky-1223",
+              "sysrunc-validation": "host-1223"
+            },
+            "annotations": {
+              "sysrunc.io/fs": "true"
+            }
+          },
+          "spec": {
+            "runtimeClassName": "sysrunc",
+            "containers": [
+              {
+                "name": "app",
+                "image": "registry.cdn.w7.cc/oowy/systemd:rockylinux-10",
+                "command": [
+                  "/bin/sh",
+                  "-ec",
+                  "ssh-keygen -A; exec /sbin/init"
+                ],
+                "resources": {
+                  "limits": {
+                    "cpu": "2",
+                    "memory": "2Gi"
+                  }
+                },
+                "imagePullPolicy": "IfNotPresent",
+                "readinessProbe": {
+                  "exec": {
+                    "command": [
+                      "sh",
+                      "-ec",
+                      "test -r /proc/cpuinfo"
+                    ]
+                  },
+                  "periodSeconds": 5
+                }
+              }
+            ],
+            "terminationGracePeriodSeconds": 10,
+            "hostUsers": false
+          }
+        }
+      }
+    },
+    {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "metadata": {
+        "name": "sysrunc-host-rootfs-1223",
+        "namespace": "default",
+        "labels": {
+          "app": "sysrunc-host-rootfs-1223",
+          "sysrunc-validation": "host-1223"
+        }
+      },
+      "spec": {
+        "replicas": 1,
+        "strategy": {
+          "type": "Recreate"
+        },
+        "selector": {
+          "matchLabels": {
+            "app": "sysrunc-host-rootfs-1223"
+          }
+        },
+        "template": {
+          "metadata": {
+            "labels": {
+              "app": "sysrunc-host-rootfs-1223",
+              "sysrunc-validation": "host-1223"
+            },
+            "annotations": {
+              "sysrunc.io/fs": "true",
+              "sysrunc.io/rootfs-rw-layer": "[{\"name\": \"app\", \"volumeName\": \"rootfs\", \"path\": \"rootfs/manual-host-1223\"}]"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "name": "app",
+                "image": "registry.cdn.w7.cc/library/busybox:1.36",
+                "command": [
+                  "sh",
+                  "-ec",
+                  "mkdir -p /root; exec sleep 360000"
+                ],
+                "resources": {
+                  "limits": {
+                    "cpu": "1",
+                    "memory": "256Mi"
+                  }
+                },
+                "imagePullPolicy": "IfNotPresent",
+                "readinessProbe": {
+                  "exec": {
+                    "command": [
+                      "sh",
+                      "-ec",
+                      "test -r /proc/cpuinfo"
+                    ]
+                  },
+                  "periodSeconds": 5
+                }
+              }
+            ],
+            "runtimeClassName": "sysrunc",
+            "volumes": [
+              {
+                "name": "rootfs",
+                "persistentVolumeClaim": {
+                  "claimName": "sysrunc-host-rootfs-1223"
+                }
+              }
+            ],
+            "terminationGracePeriodSeconds": 10,
+            "hostUsers": false
+          }
+        }
+      }
+    }
+  ]
+}

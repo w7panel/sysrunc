@@ -1,0 +1,100 @@
+[
+  {
+    "name": "sysrunc-host-rootfs-1223-7484f5dbc7-nswq7",
+    "uid": "e2d715b3-e9ae-42a0-ae03-8043dbb5353d",
+    "id": "ca6b3efa569e39eb3e8dc694615a791015465ab079e4c89f5f6e84fb69312c31",
+    "runtimeHandler": "sysrunc",
+    "runtimeOptions": {
+      "binary_name": "/usr/bin/sysrunc-oci-runtime",
+      "systemd_cgroup": true
+    },
+    "snapshotter": "sysrunc"
+  },
+  {
+    "name": "sysrunc-host-rootfs-false-1223-5fb468d754-pddcr",
+    "uid": "d4585ee9-4625-41a7-9c60-2d89cbf61ee9",
+    "id": "4777df697412e2df36aaa59560cfa5adaf9e44cc1ce8b778ef38cd93a311c2b9",
+    "runtimeHandler": "sysrunc",
+    "runtimeOptions": {
+      "binary_name": "/usr/bin/sysrunc-oci-runtime",
+      "systemd_cgroup": true
+    },
+    "snapshotter": "sysrunc"
+  },
+  {
+    "name": "sysrunc-host-rocky-1223-8c96494f4-mpdzc",
+    "uid": "b84d2003-ae61-4c32-987a-b3fe0b223fcd",
+    "id": "6ee420155f3c33f916b704dcfc446079fb55e7c9781fc3fbf07455d682bb4972",
+    "runtimeHandler": "sysrunc",
+    "runtimeOptions": {
+      "binary_name": "/usr/bin/sysrunc-oci-runtime",
+      "systemd_cgroup": true
+    },
+    "snapshotter": "sysrunc"
+  },
+  {
+    "name": "sysrunc-host-docker-1223-5b46984c8d-nhff8",
+    "uid": "fb7887eb-d463-4261-96b5-553050f4328d",
+    "id": "a88222de6fa0234a2a33ab008e615a56914b9e0ee90dbe0a7c41912d39cd06ca",
+    "runtimeHandler": "sysrunc",
+    "runtimeOptions": {
+      "binary_name": "/usr/bin/sysrunc-oci-runtime",
+      "systemd_cgroup": true
+    },
+    "snapshotter": "sysrunc"
+  },
+  {
+    "name": "sysrunc-host-systemd-1223-6bf59ffd8c-8st9g",
+    "uid": "2a7b1fdf-de26-42a5-9f19-610db29a7fa3",
+    "id": "73789cb51d04ccffada9b9bd3fd5f542c02f2a0e5a57e5101facbeb8c284248d",
+    "runtimeHandler": "sysrunc",
+    "runtimeOptions": {
+      "binary_name": "/usr/bin/sysrunc-oci-runtime",
+      "systemd_cgroup": true
+    },
+    "snapshotter": "sysrunc"
+  },
+  {
+    "name": "sysrunc-host-privileged-1223-6896b56569-468gb",
+    "uid": "b6fd50cf-9526-43aa-bc04-c07345ceddff",
+    "id": "11158bc007d9692dacd5d0c2925d8131262cd9fa58f5b7d91e18dbccbffe25fd",
+    "runtimeHandler": "sysrunc",
+    "runtimeOptions": {
+      "binary_name": "/usr/bin/sysrunc-oci-runtime",
+      "systemd_cgroup": true
+    },
+    "snapshotter": "sysrunc"
+  },
+  {
+    "name": "sysrunc-host-fs-1223-79b5c59c57-kqlxd",
+    "uid": "76795eb5-8a89-40cb-a802-58d1db6b0326",
+    "id": "bc7bc1f75deee116db3303f30e440844274517cb516d814313b6ded4c392395c",
+    "runtimeHandler": "sysrunc",
+    "runtimeOptions": {
+      "binary_name": "/usr/bin/sysrunc-oci-runtime",
+      "systemd_cgroup": true
+    },
+    "snapshotter": "sysrunc"
+  },
+  {
+    "name": "sysrunc-host-adapter-1223-7ff69d977f-7k5kr",
+    "uid": "2d347859-2922-412d-8bff-9ed6bdcb304c",
+    "id": "44adcc4abce4c4abaedb143487b2559a9bc62be793f412a6b662bc63011057e0",
+    "runtimeHandler": "sysrunc",
+    "runtimeOptions": {
+      "binary_name": "/usr/bin/sysrunc-oci-runtime",
+      "systemd_cgroup": true
+    },
+    "snapshotter": "sysrunc"
+  },
+  {
+    "name": "sysrunc-host-plain-1223-745f65db8d-w9pgm",
+    "uid": "55c4d808-e411-41c5-95fa-1ed8a16193ce",
+    "id": "70c76b2b03b6f2468fe96bf215d28132c8358f1f120fdc3358bf2559b1d76445",
+    "runtimeHandler": "",
+    "runtimeOptions": {
+      "systemd_cgroup": true
+    },
+    "snapshotter": "overlayfs"
+  }
+]

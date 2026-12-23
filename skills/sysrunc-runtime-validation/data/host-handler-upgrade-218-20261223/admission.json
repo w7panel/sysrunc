@@ -1,0 +1,24 @@
+[
+  {
+    "annotations": {
+      "sysrunc.io/fs": "true"
+    },
+    "allowed": false,
+    "stderr": "Error from server: error when creating \"STDIN\": admission webhook \"pod.sysrunc.io\" denied the request: Sysrunc annotations require an explicit supported runtimeClassName (for example sysrunc)\n"
+  },
+  {
+    "annotations": {
+      "sysrunc.io/rootfs-rw-layer": "true"
+    },
+    "allowed": false,
+    "stderr": "Error from server: error when creating \"STDIN\": admission webhook \"pod.sysrunc.io\" denied the request: Sysrunc annotations require an explicit supported runtimeClassName (for example sysrunc)\n"
+  },
+  {
+    "annotations": {
+      "sysrunc.io/fs": "false",
+      "sysrunc.io/rootfs-rw-layer": "false"
+    },
+    "allowed": true,
+    "stderr": ""
+  }
+]

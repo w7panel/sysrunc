@@ -1,0 +1,34 @@
+{
+  "sysrunc-host-adapter-1223-7ff69d977f-7k5kr": {
+    "upperdir": "/var/lib/rancher/k3s/agent/containerd/io.containerd.snapshotter.v1.sysrunc/snapshots/139035/fs",
+    "fuseOverlayPIDs": []
+  },
+  "sysrunc-host-docker-1223-5b46984c8d-nhff8": {
+    "upperdir": "/var/lib/rancher/k3s/agent/containerd/io.containerd.snapshotter.v1.sysrunc/snapshots/139054/fs",
+    "fuseOverlayPIDs": []
+  },
+  "sysrunc-host-fs-1223-79b5c59c57-kqlxd": {
+    "upperdir": "/var/lib/rancher/k3s/agent/containerd/io.containerd.snapshotter.v1.sysrunc/snapshots/139031/fs",
+    "fuseOverlayPIDs": []
+  },
+  "sysrunc-host-plain-1223-745f65db8d-w9pgm": {
+    "upperdir": "/var/lib/rancher/k3s/agent/containerd/io.containerd.snapshotter.v1.overlayfs/snapshots/1252701/fs",
+    "fuseOverlayPIDs": []
+  },
+  "sysrunc-host-privileged-1223-6896b56569-468gb": {
+    "upperdir": "/var/lib/rancher/k3s/agent/containerd/io.containerd.snapshotter.v1.sysrunc/snapshots/139033/fs",
+    "fuseOverlayPIDs": []
+  },
+  "sysrunc-host-rocky-1223-8c96494f4-mpdzc": {
+    "upperdir": "/var/lib/rancher/k3s/agent/containerd/io.containerd.snapshotter.v1.sysrunc/snapshots/139030/fs",
+    "fuseOverlayPIDs": []
+  },
+  "sysrunc-host-rootfs-false-1223-5fb468d754-pddcr": {
+    "upperdir": "/var/lib/rancher/k3s/agent/containerd/io.containerd.snapshotter.v1.sysrunc/snapshots/139034/fs",
+    "fuseOverlayPIDs": []
+  },
+  "sysrunc-host-systemd-1223-6bf59ffd8c-8st9g": {
+    "upperdir": "/var/lib/rancher/k3s/agent/containerd/io.containerd.snapshotter.v1.sysrunc/snapshots/139029/fs",
+    "fuseOverlayPIDs": []
+  }
+}

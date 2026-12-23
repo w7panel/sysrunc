@@ -1,0 +1,134 @@
+{
+  "sysrunc-host-adapter-1223-7ff69d977f-7k5kr": {
+    "uid": "2d347859-2922-412d-8bff-9ed6bdcb304c",
+    "ready": true,
+    "containers": [
+      {
+        "name": "app",
+        "containerID": "containerd://255ae474fb0be57b21871d7a806b89dc116d72f9b236d1b90127d9994f11f80e",
+        "restartCount": 1,
+        "ready": true
+      }
+    ],
+    "runtimeClass": "sysrunc",
+    "hostUsers": false
+  },
+  "sysrunc-host-docker-1223-5b46984c8d-nhff8": {
+    "uid": "fb7887eb-d463-4261-96b5-553050f4328d",
+    "ready": true,
+    "containers": [
+      {
+        "name": "docker",
+        "containerID": "containerd://9bef278e921933e6d0d070aa4b803972ecd9f6c3d17bcac1d581edce071ca0b2",
+        "restartCount": 0,
+        "ready": true
+      }
+    ],
+    "runtimeClass": "sysrunc",
+    "hostUsers": null
+  },
+  "sysrunc-host-fs-1223-79b5c59c57-kqlxd": {
+    "uid": "76795eb5-8a89-40cb-a802-58d1db6b0326",
+    "ready": true,
+    "containers": [
+      {
+        "name": "app",
+        "containerID": "containerd://1924059984d8b3174d54f05392678fe5399d74ccf49010b34a19935dffc5c6ed",
+        "restartCount": 0,
+        "ready": true
+      }
+    ],
+    "runtimeClass": "sysrunc",
+    "hostUsers": false
+  },
+  "sysrunc-host-plain-1223-745f65db8d-w9pgm": {
+    "uid": "55c4d808-e411-41c5-95fa-1ed8a16193ce",
+    "ready": true,
+    "containers": [
+      {
+        "name": "app",
+        "containerID": "containerd://1991cb9227676bc6ab987f6881f7b0adc354cf71f5d0906e03672794dee5cc3b",
+        "restartCount": 0,
+        "ready": true
+      }
+    ],
+    "runtimeClass": null,
+    "hostUsers": false
+  },
+  "sysrunc-host-privileged-1223-6896b56569-468gb": {
+    "uid": "b6fd50cf-9526-43aa-bc04-c07345ceddff",
+    "ready": true,
+    "containers": [
+      {
+        "name": "app",
+        "containerID": "containerd://d22c1bb2b78810ad9b0600a7ca99ac48fcbdf50e7cbd92e34259339932b70438",
+        "restartCount": 0,
+        "ready": true
+      }
+    ],
+    "runtimeClass": "sysrunc",
+    "hostUsers": null
+  },
+  "sysrunc-host-rocky-1223-8c96494f4-mpdzc": {
+    "uid": "b84d2003-ae61-4c32-987a-b3fe0b223fcd",
+    "ready": true,
+    "containers": [
+      {
+        "name": "app",
+        "containerID": "containerd://258ffbfeaf5c44ed9ea4cf498417dd480666c7d71ef0dd20d3632b7cd70b1a35",
+        "restartCount": 0,
+        "ready": true
+      }
+    ],
+    "runtimeClass": "sysrunc",
+    "hostUsers": false
+  },
+  "sysrunc-host-rootfs-1223-7484f5dbc7-nswq7": {
+    "uid": "e2d715b3-e9ae-42a0-ae03-8043dbb5353d",
+    "ready": true,
+    "containers": [
+      {
+        "name": "app",
+        "containerID": "containerd://a77c106fc3ec5767a825378ab2ac4b32c4c949a0785a0fa4b03cef7b613ed7f9",
+        "restartCount": 0,
+        "ready": true
+      },
+      {
+        "name": "sysrunc-rootfs",
+        "containerID": "containerd://95cef0cd9526dae4561b14f705eb2d3bf73909b0763f2343303866cd3eda7660",
+        "restartCount": 0,
+        "ready": true
+      }
+    ],
+    "runtimeClass": "sysrunc",
+    "hostUsers": false
+  },
+  "sysrunc-host-rootfs-false-1223-5fb468d754-pddcr": {
+    "uid": "d4585ee9-4625-41a7-9c60-2d89cbf61ee9",
+    "ready": true,
+    "containers": [
+      {
+        "name": "app",
+        "containerID": "containerd://8f91af534f6df5e5c363fa9ccab4213d0d6b0c2c34a06f34911f0d3249fd5545",
+        "restartCount": 0,
+        "ready": true
+      }
+    ],
+    "runtimeClass": "sysrunc",
+    "hostUsers": false
+  },
+  "sysrunc-host-systemd-1223-6bf59ffd8c-8st9g": {
+    "uid": "2a7b1fdf-de26-42a5-9f19-610db29a7fa3",
+    "ready": true,
+    "containers": [
+      {
+        "name": "app",
+        "containerID": "containerd://7abcbc2ecbf42abf24b26eca78987ca8c29bb6d2418e1b2ac5ae16857bc10392",
+        "restartCount": 0,
+        "ready": true
+      }
+    ],
+    "runtimeClass": "sysrunc",
+    "hostUsers": false
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "pod": "sysrunc-host-rootfs-1223-7484f5dbc7-nswq7",
+  "uid": "e2d715b3-e9ae-42a0-ae03-8043dbb5353d",
+  "pvcUID": "b19fb260-2204-489e-8662-d3863417a5c4",
+  "pv": "pvc-b19fb260-2204-489e-8662-d3863417a5c4",
+  "marker": "host-independent-handler-v6-20261223"
+}

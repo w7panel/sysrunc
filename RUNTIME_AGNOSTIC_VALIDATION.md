@@ -2,6 +2,48 @@
 
 Branch: `experiment/runtime-agnostic-fs`
 
+## 2026-12-23：218 共享宿主升级及 default 人工验收环境
+
+按用户授权升级外层 218 的 `default/w7panel-sysrunc`，Helm revision **131**，Chart **0.1.13**。使用下节同一 v6 候选镜像，installer imageID 为 `sha256:6851a8cb9ce474b905adf55e1c6e0fef386294e2a949524d0e680338e6db3bd9`；五个宿主二进制及运行中 FS 进程哈希匹配，安装完成标记和 `Done.` 已核对。Sysrunc、FS、broker、snapshotter 四项服务均 active。
+
+### 迁移与默认运行时
+
+- 升级前备份资源清单、Helm 值及节点配置，节点备份为 `/root/sysrunc-host-upgrade-1223`。27 只依赖旧默认 adapter 的裸 Pod（含无 FS 的 systemd）和 2 个 Deployment 迁移为显式 `runtimeClassName: sysrunc`；另有 2 只原本显式指定的裸 Pod。安装器刷新后恢复全部 29 只裸 Pod 的原名称及 PVC。
+- 依据 `.orig` 对照，仅移除当前模板和生成配置中旧接管标记对应的 `runc.snapshotter`、`pod_annotations`、`options.BinaryName`，保留其余节点配置。有效默认 handler 仍为 `runc`，原生 runc 不再经过 adapter。`crun`、`sysbox-runc`、`sysbox-runc-lite`、`sysrunc-crun` 配置与升级前一致。
+- 独立 `sysrunc` handler 使用 `/usr/bin/sysrunc-oci-runtime`。上游按目标 containerd PATH 解析到 K3s 数据目录下的 **runc 1.4.2**；未使用固定 `/usr/local/bin` 或 `/bin` 假设。默认 Pod 的当前 sandbox 无 adapter BinaryName，其余 8 组明确使用 Sysrunc adapter。
+- 241 个原有 PVC 的 UID 全部保留。12 只未选择刷新的 crun FS Pod 保持 UID，升级后虚拟文件读取成功。最终 checkpoint 为 89 个容器、89 个挂载路径、`problems=[]`，broker 保留 89 个 listener。
+
+### 保留的外层 default 工作负载
+
+以下均为 Deployment；[可重复使用的清单](skills/sysrunc-runtime-validation/fixtures/manual-host-handler-218.json)标记 `sysrunc-validation=host-1223`。普通、FS、systemd、rootfs 用例设置 `hostUsers:false`；特权和 Docker 用例不设置 userns。
+
+| Deployment | 验收结果 |
+| --- | --- |
+| `sysrunc-host-plain-1223` | 无 RuntimeClass、原生默认 runc，根目录 overlay、原生 procfs |
+| `sysrunc-host-adapter-1223` | 显式 sysrunc，无 FS/rootfs，根目录 overlay、原生 procfs |
+| `sysrunc-host-rootfs-false-1223` | 显式关闭 rootfs，根目录 overlay、原生 procfs |
+| `sysrunc-host-fs-1223` | 无持久 rootfs，根目录 overlay；有效 sysruncfs 设备号匹配，单核 CPU 视图，PID 1/exec 为 Seccomp 2 |
+| `sysrunc-host-privileged-1223` | 特权、无 FS/rootfs，根目录 overlay、原生 procfs |
+| `sysrunc-host-systemd-1223` | Ubuntu 22.04 systemd running、失败单元零；journald、SSH、multi-user target active，cgroup2 可写；根目录 overlay |
+| `sysrunc-host-rocky-1223` | Rocky Linux 10 同上；使用 sshd，根目录 overlay |
+| `sysrunc-host-docker-1223` | Docker 27.5.1、vfs、仅监听 Unix socket；拉取 busybox 并运行 `--network=none` 子容器输出 `NESTED_DOCKER_OK`；根目录 overlay |
+| `sysrunc-host-rootfs-1223` | FS 加持久 rootfs；使用同名 2Gi `disk-default` PVC，写入 `/root/handler-marker` 后仅重建 Pod，新 UID 读回 `host-independent-handler-v6-20261223`，PVC UID 不变 |
+
+8 组无持久 rootfs 用例均确认没有对应 upperdir 的 `fuse-overlayfs` 进程；共享节点上其他持久 rootfs 的 FUSE 进程仍保留。所有 FS 用例检查有效挂载、CPU 限额视图及 PID 1/exec seccomp。无类 FS/rootfs admission dry-run 被拒，false 注解被接受且没有补 RuntimeClass。最终 9 组全部 Ready，在 **93 秒**观察窗口内 UID、Ready 和重启数不变。原有独立内层 K3s 的 7 组用例也全部 Ready；外层刷新使内层容器重启一次。
+
+### 升级期间的中断与范围
+
+除应用配置所需的 K3s 重启外，19:30:59 出现 API handler 超时、cloud-controller-manager lease 续约失败，K3s 退出并自动重启一次，19:31:47 恢复。日志证明直接退出原因是 leader election 丢失，尚未定位导致超时的资源瓶颈，不能据此断言与本次批量刷新无关。最终 K3s `NRestarts=1` 未继续增长；adapter 验收 Pod 在恢复期间重启一次，最终稳定窗口无新增重启。此次升级并非零中断。
+
+本轮 Docker 验收覆盖 Unix socket、拉取和无网络子容器，不声称验证 bridge/DNS 或 Docker 数据持久化。全部验收 Deployment/PVC 保留供人工核对。原始证据见 [host-handler-upgrade-218-20261223](skills/sysrunc-runtime-validation/data/host-handler-upgrade-218-20261223/)。下节“共享宿主未升级”描述的是本次迁移之前的隔离验证阶段。
+
+人工查看：
+
+```sh
+kubectl --kubeconfig ~/.kube/218.config -n default get deploy,pod,pvc -l sysrunc-validation=host-1223
+kubectl --kubeconfig ~/.kube/218.config -n default exec deployment/sysrunc-host-rootfs-1223 -c app -- cat /root/handler-marker
+```
+
 ## 2026-12-23：独立 handler、宿主与内层验收
 
 本次实现保留源 `runc` 和 `default_runtime_name`，只新增或更新独立 `sysrunc` handler。FS/rootfs 必须显式指定受支持的 RuntimeClass；Pod 和工作负载模板都不再自动补类。旧默认接管开关为 true 时拒绝安装。
