@@ -1,0 +1,52 @@
+{{- if and .Values.innerSysrunc.enabled (ne .Values.innerSysrunc.values.installMode "nested") }}
+{{- fail "innerSysrunc.values.installMode 必须为 nested" }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "sysrunc-k3s.name" . }}-bootstrap
+  labels:
+    {{- include "sysrunc-k3s.labels" . | nindent 4 }}
+data:
+  registries.yaml: |
+    {{- toYaml .Values.registries | nindent 4 }}
+  {{- if .Values.certManager.enabled }}
+  cert-manager.yaml: |
+    {{- .Files.Get "files/manifests/cert-manager.yaml" | nindent 4 }}
+  {{- end }}
+  {{- if .Values.higress.enabled }}
+  higress.yaml: |
+    {{- .Files.Get "files/manifests/higress.yaml" | nindent 4 }}
+  {{- end }}
+  {{- if .Values.w7panelOffline.enabled }}
+  w7panel-offline.yaml: |
+    apiVersion: helm.cattle.io/v1
+    kind: HelmChart
+    metadata:
+      name: w7panel-offline
+      namespace: kube-system
+    spec:
+      chart: {{ .Values.w7panelOffline.chart | quote }}
+      version: {{ .Values.w7panelOffline.version | quote }}
+      targetNamespace: {{ .Values.w7panelOffline.targetNamespace | quote }}
+      createNamespace: {{ .Values.w7panelOffline.createNamespace }}
+      set:
+        {{- toYaml .Values.w7panelOffline.set | nindent 8 }}
+  {{- end }}
+  {{- if .Values.innerSysrunc.enabled }}
+  {{- $chart := required "缺少 files/sysrunc.tgz；先执行 package.sh" (.Files.Get "files/sysrunc.tgz") }}
+  sysrunc.yaml: |
+    apiVersion: helm.cattle.io/v1
+    kind: HelmChart
+    metadata:
+      name: sysrunc
+      namespace: kube-system
+    spec:
+      targetNamespace: kube-system
+      createNamespace: false
+      timeout: 15m
+      failurePolicy: reinstall
+      chartContent: {{ $chart | b64enc | quote }}
+      valuesContent: |
+        {{- toYaml .Values.innerSysrunc.values | nindent 8 }}
+  {{- end }}

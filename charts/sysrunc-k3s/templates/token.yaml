@@ -1,0 +1,17 @@
+{{- if not .Values.token.existingSecret }}
+{{- $name := include "sysrunc-k3s.token" . }}
+{{- $existing := lookup "v1" "Secret" .Release.Namespace $name }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "sysrunc-k3s.labels" . | nindent 4 }}
+  {{- if .Values.token.retain }}
+  annotations:
+    helm.sh/resource-policy: keep
+  {{- end }}
+type: Opaque
+data:
+  {{ .Values.token.key }}: {{ if $existing }}{{ required "现有 token Secret 缺少指定 key" (index $existing.data .Values.token.key) | quote }}{{ else }}{{ randAlphaNum 48 | b64enc | quote }}{{ end }}
+{{- end }}

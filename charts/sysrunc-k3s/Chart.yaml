@@ -1,0 +1,7 @@
+apiVersion: v2
+name: sysrunc-k3s
+description: 带持久 rootfs 的独立 K3s 环境，默认安装 cert-manager、Higress 与 w7panel-offline
+type: application
+version: 0.1.4
+appVersion: "v1.35.6-k3s1"
+kubeVersion: ">=1.33.0-0"

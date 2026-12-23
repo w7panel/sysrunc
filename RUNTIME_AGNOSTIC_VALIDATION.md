@@ -5584,3 +5584,39 @@ FS 安装特殊挂载时，对 `/var/lib/kubelet` 先执行递归 `MS_SLAVE`，�
 这组采样检查 adapter 启动路径是否退化，不测 Admission webhook 延迟，也不能据此将共享节点墙钟变化归因于取消 Pod 注入。原始数据为 [旧版 CSV](skills/sysrunc-runtime-validation/data/adapter-seccomp-old-218-20261223.csv) 和 [候选 CSV](skills/sysrunc-runtime-validation/data/adapter-seccomp-new-218-20261223.csv)，哈希与比较结果已补入同节 JSON。
 
 性能测试的专用 rootfs 挂载已卸载；结束超过 30 秒后，broker FD Store 为 92，checkpoint/已知挂载均为 92，恢复预检 `problems=[]`，宿主四项服务 active。没有新增常驻 adapter 进程；保留的常驻进程来自人工检查用 Deployment 和原有 FS/broker/snapshotter。
+
+
+## 2026-12-23：无持久 rootfs、无特殊目录的验收复测
+
+按 `skills/sysrunc-runtime-validation/SKILL.md` 在 218 复测。源码为 `3fc4d26`，本轮未改产品代码、未安装或升级组件。宿主仍为 Helm revision 130 的 `it-218-overlay-default-20261223`；独立 K3s `default/sysrunc-overlay-k3s-1223` 内为 revision 3 的 `it-218-adapter-seccomp-v2-20261223`。二者的 installer imageID、实际 adapter 路径、上游路径和哈希分别保存在[本次数据](skills/sysrunc-runtime-validation/data/no-rootfs-retest-218-20261223.json)，不能把内层新版 seccomp 结论当作共享宿主已升级。
+
+- 新建 6 个 `default/sysrunc-no-rootfs-{plain,false,fsfalse}-{host,userns}-1223` Pod：分别无注解、`rootfs-rw-layer=false`、再显式 `fs=false`，覆盖省略 `hostUsers` 和 `hostUsers:false`。使用 skill runner 的 `fresh`，6/6 通过，35 秒内 UID、应用启动时间、重启数和运行时身份不变，重启数为零。
+- 逐一核对当前 CRI sandbox、adapter 和上游哈希：实际使用默认 handler 的 `/usr/bin/sysrunc-oci-runtime`、上游 `/usr/bin/sysrunc` 及 `sysrunc` snapshotter。实际根挂载为内核 `overlay`；按 container ID 检查对应 `fuse-overlayfs` 进程为空；容器无 FUSE 挂载、无特殊目录挂载、无 FS seccomp listener、无 rootfs sidecar、无 PVC。读取真实 OCI bundle 和 `/proc/self/mountinfo`，不以共享 daemon 是否存在判断。
+- 6 组根目录写入/读取、镜像 `VOLUME` 初始文件、集群 DNS、本地 HTTP 及跨 Pod HTTP 全部通过。
+- 仅重建本次新建的 `sysrunc-no-rootfs-plain-userns-1223`：UID 改变，写入 `/root/no-rootfs-recreate-marker` 的临时文件消失，镜像 `VOLUME` 初始文件仍可读，根挂载仍为 `overlay`；重建后再次稳定观察至少 35 秒，重启数为零。BusyBox `stat` 将 overlay 名称显示为 `UNKNOWN`，改用 mountinfo 校验后通过，这是探针识别限制。
+- 复测原外层 10 组和内层 4 组，稳定观察 37.5 秒通过。无 rootfs 及 `false` 均走内核 overlay，FS-only 仍是内核 overlay 加 14 个有效 `sysruncfs` 挂载。外层两组 PVC rootfs 保留对应 `fuse-overlayfs`，内层 PVC rootfs 保留物化后的 ext4 bind。内层无 rootfs 三组无特殊目录挂载，只有 FS-only 有 FS listener。此轮 PVC 对照未重建，不能替代先前的持久化重建验收。
+- Ubuntu 与 Rocky 的 systemd 均为 `running`、失败单元为空、journald 活跃。最终核对原有 70 个 FS/验收 Pod 的 UID、容器 ID、Ready 和重启数无变化，宿主四个 Sysrunc 服务均 active。
+
+测试环境保留：新增 6 个 Pod 位于 `default`，标签 `sysrunc-test=no-rootfs-retest-1223`；原 Deployment、Pod、PVC 均保留。本轮为无 rootfs 范围验收，未重跑 Docker 驱动、性能或故障恢复矩阵。
+
+
+## 2026-12-23：218 default 安装 K3s Chart 0.1.1 与面板
+
+外层 release `default/sysrunc-k3s-chart-1223` revision 2 为 `deployed`，Deployment `sysrunc-k3s-chart-1223-k3s` 2/2 Ready，同名 20Gi `disk-default` PVC Bound 并保留。内层 `w7panel-offline` HelmChart 按用户指定 URL、`version: v1.1.115`、`targetNamespace: default` 和两个 `set` 参数安装。内层主 Deployment 与 agent 均 1/1 Running，首页 HTTP 200；与外层一起稳定观察超过 35 秒，UID、容器 ID、Ready 和重启数不变。数据见 [安装记录](skills/sysrunc-runtime-validation/data/k3s-chart-install-218-20261223.json)。
+
+本次包含现场修复，不能视为 0.1.1 包完全自动安装已通过：
+
+- 先前 0.1.0 保留的环境后来已自动安装内层 Sysrunc。本次删除其 HelmChart，执行卸载 hook，保留 PVC 重启专用 K3s；核对 release Secret 和 RuntimeClass 消失后清理残留 webhook 与 HelmChart finalizer。内层默认 handler 已恢复 K3s 上游 runc，最终不存在 Sysrunc HelmChart。
+- 面板默认需要 cert-manager Certificate CRD；额外安装 cert-manager v1.16.2、创建初始 issuer，面板初始化脚本随后管理正式 CA。
+- 在持久 rootfs 中建立 `/var/run/k3s -> /run/k3s`，满足面板 agent 的 hostPath。agent 的 privileged sandbox 在外层用户命名空间下挂载 sysfs 返回 EPERM；仅对本次内层 agent DaemonSet 关闭 privileged，显式添加 SYS_ADMIN、SYS_PTRACE 后启动成功。此为现场 patch，后续面板 Helm 更新可能覆盖。
+- 补齐面板镜像自带的 Higress CRD 与 namespace。核对新环境的初始化失败发生在旧 Sysrunc webhook 引用已不存在的 Service 后，使用独立 `w7panel-bootstrap-resume-1223` Job 重跑初始化，最终 Complete。
+
+剩余限制：cert-manager-csi-driver 仍因 privileged sandbox 的 sysfs 挂载 EPERM 未启动；最终观察 Higress controller 0/2、gateway 0/1。内层没有 Cilium，用户指定 `io.cilium/node` 的面板 LoadBalancer 尚无外部地址。面板主服务正常不代表上述附加组件已通过。保留全部测试资源，本次未改共享宿主运行时或删除 PVC。
+
+## 2026-12-23：K3s chart 内置组件及端口
+
+`sysrunc-k3s` 0.1.3 内置 w7panel/manifests 的 cert-manager 1.20.1、Higress 2.2.3 和面板 1.1.115 清单，排除 Cilium，内层 Sysrunc 默认关闭。源面板清单和 chart values 均删除 servicelb.loadBalancerClass。外层容器声明 TCP 6443、9090、80、443、8000；不代表端口已建立转发。Helm lint、三个清单逐对象比较、启动脚本语法和端口渲染断言通过。218 原专用 release 保留 PVC 升级。
+
+现场面板 LB Service 因不可修改 class 而重建，保留原 ClusterIP/NodePort。面板 webhook 把空 SVC_LB_CLASS 注入非法空 class，需临时移除面板 Deployment 环境变量；尚未固化上游 chart。面板升级也曾因 agent privileged 人工 patch 的 SSA 字段归属冲突失败，已处理字段归属并重试。cert-manager CSI 的 sysfs EPERM 与 Higress 缺少 higress-ca-root-cert 等就绪问题仍需独立解决，不能声称整个内层系统验收通过。
+
+最终外层 release revision 4（chart 0.1.3）deployed，K3s Pod 2/2 Running、零重启；实际 Deployment 端口为 TCP 6443/9090/80/443/8000。面板与 agent Ready，HTTP 检查成功；Higress controller 2/2、gateway 1/1 已恢复。面板 LB Service 已无指定 class，K3s servicelb Pod 1/1。cert-manager CSI 仍 0/3，面板 Helm revision 2 失败历史仍存在、重试 Job 运行中，本轮未宣称全组件验收通过。

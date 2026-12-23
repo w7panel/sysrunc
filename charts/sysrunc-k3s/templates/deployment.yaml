@@ -1,0 +1,128 @@
+{{- $name := include "sysrunc-k3s.name" . }}
+{{- $path := default (printf "system-rootfs/%s/system" $name) .Values.persistence.subPath }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "sysrunc-k3s.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "sysrunc-k3s.selector" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "sysrunc-k3s.selector" . | nindent 8 }}
+      annotations:
+        checksum/bootstrap: {{ include (print $.Template.BasePath "/bootstrap.yaml") . | sha256sum }}
+        sysrunc.io/rootfs-rw-layer: {{ list (dict "name" "k3s-server" "volumeName" "system-rootfs" "path" $path "persistentSpecialMounts" true "specialPath" (list "/run/k3s")) | toJson | quote }}
+    spec:
+      runtimeClassName: {{ .Values.runtimeClassName | quote }}
+      hostUsers: false
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 30
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      volumes:
+        - name: system-rootfs
+          persistentVolumeClaim:
+            claimName: {{ include "sysrunc-k3s.claim" . }}
+        - name: bootstrap
+          configMap:
+            name: {{ $name }}-bootstrap
+      containers:
+        - name: k3s-server
+          image: {{ printf "%s:%s" .Values.image.repository .Values.image.tag | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: [/bin/sh, -ec]
+          args:
+            - |
+              mkdir -p /run/k3s /var/lib/kubelet/pods /etc/rancher/k3s /var/lib/rancher/k3s/server/manifests
+              mkdir -p /var/run
+              if [ ! -e /var/run/k3s ] && [ ! -L /var/run/k3s ]; then
+                ln -s /run/k3s /var/run/k3s
+              fi
+              cp /run/k3s-bootstrap/registries.yaml /etc/rancher/k3s/registries.yaml.tmp
+              mv /etc/rancher/k3s/registries.yaml.tmp /etc/rancher/k3s/registries.yaml
+              for addon in cert-manager higress w7panel-offline sysrunc; do
+                manifest="/var/lib/rancher/k3s/server/manifests/$addon.yaml"
+                if [ -f "/run/k3s-bootstrap/$addon.yaml" ]; then
+                  cp "/run/k3s-bootstrap/$addon.yaml" "$manifest.tmp"
+                  mv "$manifest.tmp" "$manifest"
+                  rm -f "$manifest.skip"
+                else
+                  touch "$manifest.skip"
+                fi
+              done
+              exec /bin/k3s server --snapshotter="$K3S_SNAPSHOTTER" \
+                --cluster-cidr="$K3S_CLUSTER_CIDR" --service-cidr="$K3S_SERVICE_CIDR" \
+                --node-name="$K3S_NODE_NAME" --node-ip="$POD_IP" \
+                --disable=traefik --disable-network-policy "$@"
+            - k3s-bootstrap
+            {{- range .Values.k3s.extraArgs }}
+            - {{ . | quote }}
+            {{- end }}
+          env:
+            - name: POD_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+            - name: K3S_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "sysrunc-k3s.token" . }}
+                  key: {{ .Values.token.key }}
+            - name: K3S_SNAPSHOTTER
+              value: {{ .Values.k3s.snapshotter | quote }}
+            - name: K3S_CLUSTER_CIDR
+              value: {{ .Values.k3s.clusterCIDR | quote }}
+            - name: K3S_SERVICE_CIDR
+              value: {{ .Values.k3s.serviceCIDR | quote }}
+            - name: K3S_NODE_NAME
+              value: {{ default $name .Values.k3s.nodeName | quote }}
+          volumeMounts:
+            - name: bootstrap
+              mountPath: /run/k3s-bootstrap
+              readOnly: true
+          ports:
+            - name: api
+              containerPort: 6443
+            - name: panel
+              containerPort: 9090
+              protocol: TCP
+            - name: http
+              containerPort: 80
+              protocol: TCP
+            - name: https
+              containerPort: 443
+              protocol: TCP
+            - name: panel-http
+              containerPort: 8000
+              protocol: TCP
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          startupProbe:
+            tcpSocket:
+              port: api
+            periodSeconds: 5
+            failureThreshold: 120
+          readinessProbe:
+            exec:
+              command: [/bin/kubectl, get, --raw=/readyz]
+            periodSeconds: 10
+            timeoutSeconds: 5

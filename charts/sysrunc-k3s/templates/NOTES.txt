@@ -1,0 +1,10 @@
+K3s Deployment：{{ .Release.Namespace }}/{{ include "sysrunc-k3s.name" . }}
+
+检查内层节点及自动安装的应用：
+kubectl -n {{ .Release.Namespace }} exec deployment/{{ include "sysrunc-k3s.name" . }} -c k3s-server -- kubectl get nodes
+kubectl -n {{ .Release.Namespace }} exec deployment/{{ include "sysrunc-k3s.name" . }} -c k3s-server -- kubectl -n kube-system get helmchart,jobs,pods
+
+外层 Ready 表示 K3s API 就绪；内层应用安装状态需要单独检查 HelmChart、安装 Job 和目标 namespace 中的工作负载。
+默认安装 cert-manager、Higress 与 w7panel-offline（default），不安装 Cilium，内层 Sysrunc 默认关闭，可用 innerSysrunc.enabled=true 显式开启。
+内层应用不设置 hostUsers。关闭 addon 开关只停止引导，不会自动卸载已有 release。
+默认卸载会保留 PVC 和 token Secret。请一同保留，避免丢失 K3s 数据及其解密 token。

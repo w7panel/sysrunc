@@ -1,0 +1,6 @@
+# 用新 release 创建独立环境，不接管 sysrunc-overlay-k3s-1223。
+nodeSelector:
+  kubernetes.io/hostname: server1
+persistence:
+  storageClass: disk-default
+  size: 20Gi

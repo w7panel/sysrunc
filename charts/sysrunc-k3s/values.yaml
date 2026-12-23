@@ -1,0 +1,100 @@
+fullnameOverride: ""
+
+image:
+  repository: rancher/k3s
+  tag: v1.35.6-k3s1
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+runtimeClassName: sysrunc
+nodeSelector: {}
+tolerations: []
+resources:
+  requests:
+    cpu: 250m
+    memory: 512Mi
+  limits:
+    cpu: "4"
+    memory: 8Gi
+
+# 外层 K3s 保留持久 rootfs；内层未配置 rootfs 的应用使用内核 overlayfs。
+persistence:
+  existingClaim: ""
+  storageClass: disk-default
+  size: 20Gi
+  # 卸载时保留 PVC，重装时可指定 existingClaim。
+  retain: true
+  # 留空使用 system-rootfs/<release 全名>/system；复用旧盘时须保持原路径。
+  subPath: ""
+
+token:
+  # 留空时生成 Secret，并在升级时复用；不把 token 写进启动参数。
+  existingSecret: ""
+  key: token
+  retain: true
+
+k3s:
+  snapshotter: overlayfs
+  clusterCIDR: 10.52.0.0/16
+  serviceCIDR: 10.53.0.0/16
+  nodeName: ""
+  extraArgs: []
+
+service:
+  type: ClusterIP
+  port: 6443
+
+# 与 218 当前独立测试环境相同；可按部署位置覆盖。
+registries:
+  mirrors:
+    registry.local.w7.cc: {}
+    docker.io:
+      endpoint:
+        - https://registry.cdn.w7.cc
+        - https://mirror.ccs.tencentyun.com
+        - https://registry.cn-hangzhou.aliyuncs.com
+    dhi.io:
+      endpoint: [https://dhi.registry.cdn.w7.cc]
+    quay.io:
+      endpoint: [https://quay.registry.cdn.w7.cc]
+    gcr.io:
+      endpoint: [https://gcr.registry.cdn.w7.cc]
+    ghcr.io:
+      endpoint: [https://ghcr.registry.cdn.w7.cc]
+    registry.k8s.io:
+      endpoint: [https://k8s.registry.cdn.w7.cc]
+    mcr.microsoft.com:
+      endpoint: [https://mcr.registry.cdn.w7.cc]
+    nvcr.io:
+      endpoint: [https://nvcr.registry.cdn.w7.cc]
+    "*": {}
+
+# 内置 w7panel/manifests 中除 Cilium 外的组件。
+certManager:
+  enabled: true
+higress:
+  enabled: true
+
+# 默认安装到内层 K3s 的面板。
+w7panelOffline:
+  enabled: true
+  chart: https://w7panel.com/installer/charts/w7panel-offline/w7panel-offline-1.1.115.tgz
+  version: v1.1.115
+  targetNamespace: default
+  createNamespace: true
+  set:
+    register.needInitUser: "true"
+
+# 内层 Sysrunc 默认关闭；显式启用后由 K3s Helm controller 安装。
+innerSysrunc:
+  enabled: false
+  values:
+    installMode: nested
+    admission:
+      enabled: true
+    snapshotter:
+      enabled: true
+    installer:
+      image:
+        repository: ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc
+        tag: it-218-adapter-seccomp-v2-20261223
+        pullPolicy: Always
