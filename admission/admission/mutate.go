@@ -8,8 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	fsPolicy "github.com/w7panel/sysrunc/libs/fsPolicy"
-
 	corev1 "k8s.io/api/core/v1"
 	coreclient "k8s.io/client-go/kubernetes/typed/core/v1"
 )
@@ -21,21 +19,18 @@ const (
 	AnnotationRootfsDiskVolume    = "sysrunc.io/rootfs-disk-volume"
 	AnnotationRootfsSpecialMounts = "sysrunc.io/rootfs-specialmounts"
 	AnnotationFS                  = "sysrunc.io/fs"
-	AnnotationSeccompProfile      = "sysrunc.io/seccomp-profile"
 	AnnotationTicker              = "sysrunc.io/ticker"
 	AnnotationDefaultContainer    = "kubectl.kubernetes.io/default-container"
 	RuntimeClassSysrunc           = "sysrunc"
 	RuntimeClassSysruncCrun       = "sysrunc-crun"
-	FSProfileName                 = fsPolicy.ProfileName
 )
 
 type Config struct {
-	SandboxImage                    string
-	PVCs                            coreclient.PersistentVolumeClaimsGetter
-	DefaultRuncAdapter              bool
-	DefaultRuncRootfs               bool
-	AdditionalRuntimeClasses        []string
-	AdditionalSeccompRuntimeClasses []string
+	SandboxImage             string
+	PVCs                     coreclient.PersistentVolumeClaimsGetter
+	DefaultRuncAdapter       bool
+	DefaultRuncRootfs        bool
+	AdditionalRuntimeClasses []string
 }
 
 type Mutator struct {
@@ -44,7 +39,6 @@ type Mutator struct {
 	defaultRuncAdapter bool
 	defaultRuncRootfs  bool
 	managedRuntimes    map[string]struct{}
-	seccompRuntimes    map[string]struct{}
 }
 
 type RootfsRwLayerEntry struct {
@@ -60,23 +54,12 @@ func NewMutator(config Config) *Mutator {
 		RuntimeClassSysrunc:     {},
 		RuntimeClassSysruncCrun: {},
 	}
-	seccompRuntimes := map[string]struct{}{
-		RuntimeClassSysrunc:     {},
-		RuntimeClassSysruncCrun: {},
-	}
 	for _, name := range config.AdditionalRuntimeClasses {
 		if name = strings.TrimSpace(name); name != "" {
 			managedRuntimes[name] = struct{}{}
 		}
 	}
-	for _, name := range config.AdditionalSeccompRuntimeClasses {
-		if name = strings.TrimSpace(name); name != "" {
-			if _, managed := managedRuntimes[name]; managed {
-				seccompRuntimes[name] = struct{}{}
-			}
-		}
-	}
-	return &Mutator{sandboxImage: config.SandboxImage, pvcs: config.PVCs, defaultRuncAdapter: config.DefaultRuncAdapter, defaultRuncRootfs: config.DefaultRuncRootfs, managedRuntimes: managedRuntimes, seccompRuntimes: seccompRuntimes}
+	return &Mutator{sandboxImage: config.SandboxImage, pvcs: config.PVCs, defaultRuncAdapter: config.DefaultRuncAdapter, defaultRuncRootfs: config.DefaultRuncRootfs, managedRuntimes: managedRuntimes}
 }
 
 func (m *Mutator) Mutate(ctx context.Context, pod *corev1.Pod) (*corev1.Pod, error) {
@@ -129,21 +112,6 @@ func (m *Mutator) mutatePod(ctx context.Context, pod *corev1.Pod) ([]RootfsRwLay
 			return nil, false, fmt.Errorf("%s requires %s=true", AnnotationTicker, AnnotationFS)
 		}
 	}
-	useSeccompProfile := false
-	if raw, ok := pod.Annotations[AnnotationSeccompProfile]; ok {
-		if raw != "true" && raw != "false" {
-			return nil, false, fmt.Errorf("%s must be true or false", AnnotationSeccompProfile)
-		}
-		if raw == "true" {
-			if !fs {
-				return nil, false, fmt.Errorf("%s requires %s=true", AnnotationSeccompProfile, AnnotationFS)
-			}
-			if spec.RuntimeClassName != nil && !m.isSeccompRuntime(*spec.RuntimeClassName) {
-				return nil, false, fmt.Errorf("%s requires a RuntimeClass with verified seccomp support", AnnotationSeccompProfile)
-			}
-			useSeccompProfile = true
-		}
-	}
 	entries, enabled, err := parseRootfsAnnotation(pod.Annotations, spec)
 	if err != nil {
 		return nil, false, err
@@ -167,8 +135,8 @@ func (m *Mutator) mutatePod(ctx context.Context, pod *corev1.Pod) ([]RootfsRwLay
 			return nil, false, err
 		}
 	}
-	if useSeccompProfile {
-		if err := injectFSProfile(spec, enabled); err != nil {
+	if fs {
+		if err := validateFSSecurity(spec, enabled); err != nil {
 			return nil, false, err
 		}
 	}
@@ -180,11 +148,6 @@ func (m *Mutator) isManagedRuntime(name string) bool {
 	return ok
 }
 
-func (m *Mutator) isSeccompRuntime(name string) bool {
-	_, ok := m.seccompRuntimes[name]
-	return ok
-}
-
 func (m *Mutator) isManagedPod(pod *corev1.Pod) bool {
 	if pod.Spec.RuntimeClassName != nil {
 		return m.isManagedRuntime(*pod.Spec.RuntimeClassName)
@@ -193,7 +156,7 @@ func (m *Mutator) isManagedPod(pod *corev1.Pod) bool {
 }
 
 func hasManagedAnnotations(annotations map[string]string) bool {
-	for _, key := range []string{AnnotationRootfsRwLayer, AnnotationRootfsSpecialMounts, AnnotationRootfsDiskSize, AnnotationRootfsDiskStorage, AnnotationRootfsDiskVolume, AnnotationFS, AnnotationSeccompProfile, AnnotationTicker} {
+	for _, key := range []string{AnnotationRootfsRwLayer, AnnotationRootfsSpecialMounts, AnnotationRootfsDiskSize, AnnotationRootfsDiskStorage, AnnotationRootfsDiskVolume, AnnotationFS, AnnotationTicker} {
 		if _, present := annotations[key]; present {
 			return true
 		}

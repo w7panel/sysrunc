@@ -53,38 +53,17 @@ func TestMutator_injectsSidecarForCrunAdapterRuntime(t *testing.T) {
 }
 
 func TestMutator_allowsConfiguredAdapterRuntime(t *testing.T) {
-	runtimeClass := "sysrunc-youki-test-218"
-	mutator := admission.NewMutator(admission.Config{
-		SandboxImage:                    testSandboxImage,
-		AdditionalRuntimeClasses:        []string{runtimeClass},
-		AdditionalSeccompRuntimeClasses: []string{runtimeClass},
-	})
+	runtimeClass := "sysrunc-extra"
+	mutator := admission.NewMutator(admission.Config{SandboxImage: testSandboxImage, AdditionalRuntimeClasses: []string{runtimeClass}})
 	pod := validRootfsPod()
 	pod.Spec.RuntimeClassName = &runtimeClass
 	pod.Annotations[admission.AnnotationFS] = "true"
-	pod.Annotations[admission.AnnotationSeccompProfile] = "true"
-
 	mutated, err := mutator.Mutate(context.Background(), pod)
-
-	require.NoError(t, err)
-	require.Equal(t, runtimeClass, *mutated.Spec.RuntimeClassName)
-	require.Equal(t, admission.SidecarContainerName, mutated.Spec.Containers[0].Name)
-	require.Equal(t, corev1.SeccompProfileTypeLocalhost, mutated.Spec.Containers[1].SecurityContext.SeccompProfile.Type)
-	require.Equal(t, admission.FSProfileName, *mutated.Spec.Containers[1].SecurityContext.SeccompProfile.LocalhostProfile)
-
-	withoutSeccomp := admission.NewMutator(admission.Config{
-		SandboxImage:             testSandboxImage,
-		AdditionalRuntimeClasses: []string{runtimeClass},
-	})
-	_, err = withoutSeccomp.Mutate(context.Background(), pod)
-	require.ErrorContains(t, err, "requires a RuntimeClass with verified seccomp support")
-	delete(pod.Annotations, admission.AnnotationSeccompProfile)
-	mutated, err = withoutSeccomp.Mutate(context.Background(), pod)
 	require.NoError(t, err)
 	require.Equal(t, admission.SidecarContainerName, mutated.Spec.Containers[0].Name)
-
-	otherRuntime := "unmanaged"
-	pod.Spec.RuntimeClassName = &otherRuntime
+	require.Nil(t, mutated.Spec.Containers[1].SecurityContext)
+	other := "unmanaged"
+	pod.Spec.RuntimeClassName = &other
 	_, err = mutator.Mutate(context.Background(), pod)
 	require.ErrorContains(t, err, "requires the sysrunc or default runtime")
 }
@@ -158,74 +137,80 @@ func TestMutator_sysruncFSDoesNotSetHostUsers(t *testing.T) {
 	require.Nil(t, mutated.Spec.HostUsers)
 }
 
-func TestMutator_injectsFSLocalhostProfileOnlyForOptedInContainers(t *testing.T) {
+func TestMutator_FSDoesNotInjectSeccompProfile(t *testing.T) {
 	runtimeClass := admission.RuntimeClassSysrunc
-	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{
-			admission.AnnotationFS: "true", admission.AnnotationSeccompProfile: "true",
-		}},
-		Spec: corev1.PodSpec{
-			RuntimeClassName: &runtimeClass,
-			InitContainers:   []corev1.Container{{Name: "init"}},
-			Containers:       []corev1.Container{{Name: "app"}},
-		},
-	}
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{admission.AnnotationFS: "true"}}, Spec: corev1.PodSpec{RuntimeClassName: &runtimeClass, InitContainers: []corev1.Container{{Name: "init"}}, Containers: []corev1.Container{{Name: "app"}}}}
 	mutator := newTestMutator()
 	mutated, err := mutator.Mutate(context.Background(), pod)
 	require.NoError(t, err)
-	require.Nil(t, mutated.Spec.SecurityContext)
-	for _, container := range []corev1.Container{mutated.Spec.InitContainers[0], mutated.Spec.Containers[0]} {
-		require.Equal(t, corev1.SeccompProfileTypeLocalhost, container.SecurityContext.SeccompProfile.Type)
-		require.Equal(t, admission.FSProfileName, *container.SecurityContext.SeccompProfile.LocalhostProfile)
-	}
-	again, err := mutator.Mutate(context.Background(), mutated)
+	require.Equal(t, pod, mutated)
+	// A retired annotation does not restore the removed injection path.
+	pod.Annotations["sysrunc.io/seccomp-profile"] = "true"
+	mutated, err = mutator.Mutate(context.Background(), pod)
 	require.NoError(t, err)
-	require.Equal(t, mutated, again)
-	require.Nil(t, pod.Spec.Containers[0].SecurityContext)
+	require.Equal(t, pod, mutated)
 }
 
-func TestMutator_rejectsConflictingFSProfile(t *testing.T) {
+func TestMutator_preservesFSSecurityProfiles(t *testing.T) {
 	runtimeClass := admission.RuntimeClassSysrunc
-	base := func() *corev1.Pod {
-		return &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{
-			admission.AnnotationFS: "true", admission.AnnotationSeccompProfile: "true",
-		}}, Spec: corev1.PodSpec{RuntimeClassName: &runtimeClass, Containers: []corev1.Container{{Name: "app"}}}}
-	}
-	for _, test := range []struct {
-		name    string
-		edit    func(*corev1.Pod)
-		message string
-	}{
-		{"missing FS", func(p *corev1.Pod) { p.Annotations[admission.AnnotationFS] = "false" }, "requires sysrunc.io/fs=true"},
-		{"existing pod profile", func(p *corev1.Pod) {
-			p.Spec.SecurityContext = &corev1.PodSecurityContext{SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault}}
-		}, "conflicts with pod seccompProfile"},
-		{"existing container profile", func(p *corev1.Pod) {
-			p.Spec.Containers[0].SecurityContext = &corev1.SecurityContext{SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault}}
-		}, "conflicts with container app seccompProfile"},
-		{"privileged", func(p *corev1.Pod) {
-			privileged := true
-			p.Spec.Containers[0].SecurityContext = &corev1.SecurityContext{Privileged: &privileged}
-		}, "cannot apply to privileged container"},
-		{"invalid annotation", func(p *corev1.Pod) { p.Annotations[admission.AnnotationSeccompProfile] = "yes" }, "must be true or false"},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			pod := base()
-			test.edit(pod)
-			_, err := newTestMutator().Mutate(context.Background(), pod)
-			require.ErrorContains(t, err, test.message)
-		})
+	for _, kind := range []corev1.SeccompProfileType{corev1.SeccompProfileTypeRuntimeDefault, corev1.SeccompProfileTypeLocalhost} {
+		for _, level := range []string{"pod", "container", "init"} {
+			t.Run(string(kind)+"/"+level, func(t *testing.T) {
+				profile := &corev1.SeccompProfile{Type: kind}
+				if kind == corev1.SeccompProfileTypeLocalhost {
+					path := "custom.json"
+					profile.LocalhostProfile = &path
+				}
+				pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{admission.AnnotationFS: "true"}}, Spec: corev1.PodSpec{RuntimeClassName: &runtimeClass, InitContainers: []corev1.Container{{Name: "init"}}, Containers: []corev1.Container{{Name: "app"}}}}
+				switch level {
+				case "pod":
+					pod.Spec.SecurityContext = &corev1.PodSecurityContext{SeccompProfile: profile}
+				case "container":
+					pod.Spec.Containers[0].SecurityContext = &corev1.SecurityContext{SeccompProfile: profile}
+				case "init":
+					pod.Spec.InitContainers[0].SecurityContext = &corev1.SecurityContext{SeccompProfile: profile}
+				}
+				mutated, err := newTestMutator().Mutate(context.Background(), pod)
+				require.NoError(t, err)
+				require.Equal(t, pod, mutated)
+			})
+		}
 	}
 }
 
-func TestMutator_keepsInjectedRootfsSidecarOutOfFSProfile(t *testing.T) {
+func TestMutator_rejectsFSUnconfinedAndPrivileged(t *testing.T) {
+	runtimeClass := admission.RuntimeClassSysrunc
+	privileged := true
+	for _, sc := range []*corev1.SecurityContext{{Privileged: &privileged}, {SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeUnconfined}}} {
+		for _, init := range []bool{false, true} {
+			pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{admission.AnnotationFS: "true"}}, Spec: corev1.PodSpec{RuntimeClassName: &runtimeClass, Containers: []corev1.Container{{Name: "app"}}}}
+			if init {
+				pod.Spec.InitContainers = []corev1.Container{{Name: "init", SecurityContext: sc}}
+			} else {
+				pod.Spec.Containers[0].SecurityContext = sc
+			}
+			_, err := newTestMutator().Mutate(context.Background(), pod)
+			require.Error(t, err)
+			pod.Annotations[admission.AnnotationFS] = "false"
+			_, err = newTestMutator().Mutate(context.Background(), pod)
+			require.NoError(t, err)
+		}
+	}
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{admission.AnnotationFS: "true"}}, Spec: corev1.PodSpec{RuntimeClassName: &runtimeClass, SecurityContext: &corev1.PodSecurityContext{SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeUnconfined}}, Containers: []corev1.Container{{Name: "app"}}}}
+	_, err := newTestMutator().Mutate(context.Background(), pod)
+	require.ErrorContains(t, err, "Unconfined")
+	pod.Spec.Containers[0].SecurityContext = &corev1.SecurityContext{SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault}}
+	_, err = newTestMutator().Mutate(context.Background(), pod)
+	require.NoError(t, err)
+}
+
+func TestMutator_keepsRootfsContainersWithoutInjectedProfile(t *testing.T) {
 	pod := validRootfsPod()
 	pod.Annotations[admission.AnnotationFS] = "true"
-	pod.Annotations[admission.AnnotationSeccompProfile] = "true"
 	mutated, err := newTestMutator().Mutate(context.Background(), pod)
 	require.NoError(t, err)
 	require.Len(t, mutated.Spec.Containers, 3)
-	require.Equal(t, admission.FSProfileName, *mutated.Spec.Containers[1].SecurityContext.SeccompProfile.LocalhostProfile)
+	require.Nil(t, mutated.Spec.Containers[1].SecurityContext)
 	require.Nil(t, mutated.Spec.Containers[0].SecurityContext)
 }
 
@@ -382,17 +367,16 @@ func TestMutator_injectsRootfsSidecarWithoutRuntimeClass(t *testing.T) {
 	require.Equal(t, admission.SidecarContainerName, mutated.Spec.Containers[0].Name)
 }
 
-func TestMutator_injectsFSProfileWithoutRuntimeClass(t *testing.T) {
+func TestMutator_defaultAdapterDoesNotInjectProfile(t *testing.T) {
 	pod := validRootfsPod()
 	pod.Spec.RuntimeClassName = nil
 	pod.Annotations[admission.AnnotationFS] = "true"
-	pod.Annotations[admission.AnnotationSeccompProfile] = "true"
 
 	mutated, err := newDefaultRuncTestMutator().Mutate(context.Background(), pod)
 
 	require.NoError(t, err)
 	require.Nil(t, mutated.Spec.RuntimeClassName)
-	require.Equal(t, admission.FSProfileName, *mutated.Spec.Containers[1].SecurityContext.SeccompProfile.LocalhostProfile)
+	require.Nil(t, mutated.Spec.Containers[1].SecurityContext)
 	require.Nil(t, mutated.Spec.Containers[0].SecurityContext)
 }
 
@@ -411,7 +395,6 @@ func TestMutator_rejectsSysruncAnnotationsOnOtherRuntime(t *testing.T) {
 	pod := validRootfsPod()
 	delete(pod.Annotations, admission.AnnotationRootfsRwLayer)
 	pod.Annotations[admission.AnnotationFS] = "true"
-	pod.Annotations[admission.AnnotationSeccompProfile] = "true"
 	otherRuntime := "sysbox-runc"
 	pod.Spec.RuntimeClassName = &otherRuntime
 
@@ -519,4 +502,21 @@ func validRootfsPod() *corev1.Pod {
 			}},
 		},
 	}
+}
+
+func TestMutator_rootfsSidecarDoesNotInheritFSValidation(t *testing.T) {
+	pod := validRootfsPod()
+	pod.Annotations[admission.AnnotationFS] = "true"
+	pod.Spec.SecurityContext = &corev1.PodSecurityContext{SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeUnconfined}}
+	for i := range pod.Spec.Containers {
+		pod.Spec.Containers[i].SecurityContext = &corev1.SecurityContext{SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault}}
+	}
+	m := newTestMutator()
+	mutated, err := m.Mutate(context.Background(), pod)
+	require.NoError(t, err)
+	require.Equal(t, admission.SidecarContainerName, mutated.Spec.Containers[0].Name)
+	require.Nil(t, mutated.Spec.Containers[0].SecurityContext)
+	again, err := m.Mutate(context.Background(), mutated)
+	require.NoError(t, err)
+	require.Equal(t, mutated, again)
 }

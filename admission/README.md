@@ -1,46 +1,16 @@
 # sysrunc-admission
 
-The webhook handles Pods using the `sysrunc` RuntimeClass and any Pod that
-explicitly carries a Sysrunc FS, rootfs, system disk, special mounts,
-seccomp-profile, or ticker annotation.
-It rejects these annotations on other explicit RuntimeClasses and leaves
-`hostUsers` unchanged. The default handler must
-be configured with the Sysrunc OCI adapter and Pod annotation forwarding before
-using these annotations without a RuntimeClass. Start the admission service
-with `-default-runc-adapter=true` only on a cluster with that handler setup.
-Also use `-default-runc-rootfs=true` only when the default handler selects the
-Sysrunc snapshotter. The webhook rejects such Pods when the matching switch
-is off.
+Webhook 处理使用 `sysrunc` RuntimeClass 或显式设置 FS、rootfs、系统盘、特殊挂载、ticker 注解的 Pod，保留 `hostUsers`。未配置 RuntimeClass 时，默认 handler 必须使用 OCI adapter 并转发相关注解，Admission 同时开启 `-default-runc-adapter=true`。默认 handler 使用 Sysrunc snapshotter 时才能开启 `-default-runc-rootfs=true`。其他未受管理的 RuntimeClass 使用这些注解时会被拒绝。
 
-## Opt-in FS seccomp profile
+## Adapter 统一配置 FS seccomp
 
-Set both `sysrunc.io/fs: "true"` and `sysrunc.io/seccomp-profile: "true"` on a
-`sysrunc` Pod or on a Pod without a RuntimeClass whose default handler uses the
-Sysrunc OCI adapter (or on its controller's Pod template). The Pod webhook sets
-`securityContext.seccompProfile` on each application and init container to
-`{type: Localhost, localhostProfile: sysrunc-fs.json}`. It does not set a Pod
-level profile, because that would also affect the sandbox before FS registers
-it. It does not change the injected rootfs sidecar. The switch is off by
-default and accepts only `true` or `false`. The webhook rejects a conflicting
-Pod or container seccomp profile and privileged application containers when
-the switch is on; these cannot safely receive the generated profile.
+设置 `sysrunc.io/fs: "true"` 后，OCI adapter 在创建应用容器前将通知规则合并到 OCI spec，配置 listener，并由上游运行时安装过滤器和移交 FD。无需 `sysrunc.io/seccomp-profile` 注解，也不再向 Pod 或容器注入 `Localhost/sysrunc-fs.json`。FS 启动不再生成 kubelet profile 文件；`--seccomp-profile-root` 参数已移除。
 
-At startup, `sysrunc-fs` writes this OCI JSON profile to the `seccomp`
-directory under any existing standard kubelet root (`/var/lib/kubelet`) and
-K3s kubelet root (`/var/lib/rancher/k3s/agent/kubelet`). For a custom kubelet
-root, start FS with `--seccomp-profile-root=<kubelet-root>`. The relative
-`localhostProfile` value resolves beneath that kubelet root's `seccomp`
-directory. FS must be running and the file must be present on every node that
-can run an opted-in Pod.
+Admission 保留用户已有的 Pod、应用和 init 容器 seccompProfile。adapter 只把原策略无条件允许的目标 syscall 改为通知，保留拒绝规则、参数限制和默认动作；其他 listener 与 FS 冲突时启动失败。通知目标包括 `mount`、`umount2`、`sysinfo`、`openat`、`openat2`、`statx` 和 `getdents64`。受限 profile 可能禁止工作负载需要的操作，不会为了让其启动而自动放宽策略。
 
-The generated profile has a fixed FS listener socket and notifications for
-`mount`, `umount2`, `sysinfo`, `openat`, `openat2`, `statx`, and `getdents64`.
-It uses `SCMP_ACT_ALLOW` as the default action, so opting in replaces any
-runtime default seccomp restrictions. The OCI adapter and bundled runtime
-recognize this exact profile and do not add a second listener. The profile
-provides the syscall handoff; the OCI adapter is still needed when using an
-unmodified upstream runtime to prepare the bundle, register the container,
-and mount FS before the application starts.
+启用 FS 时，Admission 拒绝 privileged 容器及有效 seccompProfile 为 `Unconfined` 的容器，避免与请求的通知机制冲突。无 FS 的容器维持原策略。只使用 rootfs 的 sidecar 不安装 FS listener。
+
+额外 RuntimeClass 统一通过 `admission.additionalRuntimeClasses` 配置，加入前必须验证 handler 使用 adapter，并验证 PID 1 与 `kubectl exec` 的真实通知处理。只检查 `Seccomp: 2` 不足以证明 FS 接收了目标 syscall。
 
 `sysrunc-admission` validates the `sysrunc.io/rootfs-rw-layer` Pod annotation
 and injects a canonical `sysrunc-rootfs` sidecar so `sysrunc-snapshotter` can
@@ -51,12 +21,10 @@ Empty writable CSI and K3s local-path PVCs are initialized by `sysrunc` from
 their kubelet mount paths. Existing data is never overwritten, and unrecognized
 storage paths are skipped.
 
-The webhook handles Pod `CREATE` requests when either of these conditions applies:
+Pod `CREATE` 请求满足任一条件时会进入 Webhook：
 
-- `spec.runtimeClassName` is `sysrunc`.
-- One of `sysrunc.io/rootfs-rw-layer`, `sysrunc.io/rootfs-specialmounts`,
-  the `sysrunc.io/rootfs-disk-*` annotations, `sysrunc.io/fs`,
-  `sysrunc.io/seccomp-profile`, or `sysrunc.io/ticker` is present.
+- `spec.runtimeClassName` 为 `sysrunc`。
+- 包含 `sysrunc.io/rootfs-rw-layer`、`sysrunc.io/rootfs-specialmounts`、`sysrunc.io/rootfs-disk-*`、`sysrunc.io/fs` 或 `sysrunc.io/ticker` 注解。
 
 The webhook never selects a RuntimeClass. A nonempty, enabled rootfs annotation
 requires either the `sysrunc` RuntimeClass or an absent RuntimeClass with the

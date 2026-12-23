@@ -17,10 +17,9 @@ import (
 )
 
 const (
-	FSAnnotation       = "sysrunc.io/fs"
-	TickerAnnotation   = "sysrunc.io/ticker"
-	ListenerPath       = fsPolicy.ListenerPath
-	SeccompProfileName = fsPolicy.ProfileName
+	FSAnnotation     = "sysrunc.io/fs"
+	TickerAnnotation = "sysrunc.io/ticker"
+	ListenerPath     = fsPolicy.ListenerPath
 )
 
 func FSNotifyProfile() *specs.LinuxSeccomp { return fsPolicy.NotifyProfile() }

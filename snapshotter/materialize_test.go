@@ -29,8 +29,8 @@ func TestExtractionMountsSkipRootfsHook(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(mounts) != 1 || mounts[0].Type != "fuse3.fuse-overlayfs" {
-		t.Fatalf("extraction must keep FUSE layers: %#v", mounts)
+	if len(mounts) != 1 || mounts[0].Type != "overlay" {
+		t.Fatalf("extraction must use kernel overlayfs: %#v", mounts)
 	}
 }
 

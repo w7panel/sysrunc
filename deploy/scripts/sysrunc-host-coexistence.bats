@@ -270,6 +270,18 @@ EOF
   [ "$status" -eq 1 ]
 }
 
+@test "仅更新 snapshotter 保留存活 Pod，更新 OCI adapter 仍刷新" {
+  sysrunc_snapshotter_enabled=true
+  printf 'old snapshotter\n' > "$test_root/artifacts/sysrunc-snapshotter"
+  copy_sysrunc_to_host
+  printf 'new snapshotter\n' > "$test_root/artifacts/sysrunc-snapshotter"
+  is_sysrunc_artifact_changed
+  [ "$sysrunc_artifact_needs_pod_refresh" = false ]
+  printf 'new adapter\n' > "$test_root/artifacts/sysrunc-oci-runtime"
+  is_sysrunc_artifact_changed
+  [ "$sysrunc_artifact_needs_pod_refresh" = true ]
+}
+
 @test "FS-only binary update does not require Pod refresh" {
   copy_sysrunc_to_host
   printf 'rebuilt FS\n' > "$test_root/artifacts/sysrunc-fs"

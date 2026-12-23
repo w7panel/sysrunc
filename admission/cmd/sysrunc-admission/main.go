@@ -66,7 +66,6 @@ func main() {
 	defaultRuncAdapter := flag.Bool("default-runc-adapter", false, "allow Sysrunc annotations on Pods without a RuntimeClass")
 	defaultRuncRootfs := flag.Bool("default-runc-rootfs", false, "allow rootfs rw-layer on the default runc snapshotter")
 	additionalRuntimeClasses := flag.String("additional-runtime-classes", "", "comma-separated OCI adapter RuntimeClass names allowed to use Sysrunc annotations")
-	additionalSeccompRuntimeClasses := flag.String("additional-seccomp-runtime-classes", "", "comma-separated additional RuntimeClass names verified to enforce seccomp on init and exec")
 	namespace := flag.String("namespace", defaultNamespace(), "namespace for webhook-owned runtime resources")
 	serviceName := flag.String("service-name", "sysrunc-admission", "Kubernetes Service name for webhook callbacks")
 	servicePort := flag.Int("service-port", 443, "Kubernetes Service port for webhook callbacks")
@@ -87,7 +86,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	mutatorConfig := admission.Config{SandboxImage: sandboxImage, DefaultRuncAdapter: *defaultRuncAdapter, DefaultRuncRootfs: *defaultRuncRootfs, AdditionalRuntimeClasses: strings.Split(*additionalRuntimeClasses, ","), AdditionalSeccompRuntimeClasses: strings.Split(*additionalSeccompRuntimeClasses, ",")}
+	mutatorConfig := admission.Config{SandboxImage: sandboxImage, DefaultRuncAdapter: *defaultRuncAdapter, DefaultRuncRootfs: *defaultRuncRootfs, AdditionalRuntimeClasses: strings.Split(*additionalRuntimeClasses, ",")}
 	if inCluster, err := rest.InClusterConfig(); err == nil {
 		coreClient, err := corev1client.NewForConfig(inCluster)
 		if err != nil {

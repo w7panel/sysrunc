@@ -66,9 +66,6 @@ spec:
             {{- if .Values.admission.additionalRuntimeClasses }}
             - {{ printf "-additional-runtime-classes=%s" (join "," .Values.admission.additionalRuntimeClasses) | quote }}
             {{- end }}
-            {{- if .Values.admission.additionalSeccompRuntimeClasses }}
-            - {{ printf "-additional-seccomp-runtime-classes=%s" (join "," .Values.admission.additionalSeccompRuntimeClasses) | quote }}
-            {{- end }}
           env:
             - name: POD_NAMESPACE
               valueFrom:

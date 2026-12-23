@@ -26,6 +26,7 @@ import (
 	"github.com/containerd/containerd/v2/core/snapshots"
 	"github.com/containerd/containerd/v2/core/snapshots/testsuite"
 	"github.com/containerd/containerd/v2/pkg/testutil"
+	"github.com/containerd/containerd/v2/plugins/snapshots/overlay/overlayutils"
 )
 
 func newSnapshotter(ctx context.Context, root string) (snapshots.Snapshotter, func() error, error) {
@@ -37,11 +38,11 @@ func newSnapshotter(ctx context.Context, root string) (snapshots.Snapshotter, fu
 	return snapshotter, func() error { return snapshotter.Close() }, nil
 }
 
-func TestFUSEOverlayFS(t *testing.T) {
+func TestOverlayFS(t *testing.T) {
 	testutil.RequiresRoot(t)
 	td := t.TempDir()
-	if err := Supported(td); err != nil {
-		t.Skipf("fuse-overlayfs not supported: %v", err)
+	if err := overlayutils.Supported(td); err != nil {
+		t.Skipf("kernel overlayfs not supported: %v", err)
 	}
-	testsuite.SnapshotterSuite(t, "fuse-overlayfs", newSnapshotter)
+	testsuite.SnapshotterSuite(t, "overlayfs", newSnapshotter)
 }

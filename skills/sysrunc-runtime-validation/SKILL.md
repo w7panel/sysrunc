@@ -9,6 +9,10 @@ description: 在 runtime-agnostic 实验分支验证宿主或 CKM 内不依赖�
 
 本 skill 适用于 FS 管理 OCI adapter 的实验。`charts/sysrunc/values.yaml` 的 `ociAdapter.upstreamRuntimePath` 指定上游运行时的绝对路径。留空时，宿主使用镜像内构建的上游 runc `/usr/bin/sysrunc`，内层 K3s 使用 `/bin/runc`。wrapper、准备工具及 hook 位于 `fs/cmd/sysrunc-oci-*`。RuntimeClass 名称、Ready Pod 或 FS socket 单独存在，都不能证明工作负载使用了未修改的 runc/crun。内层 rootfs 验收使用[独立 fixture](fixtures/standalone-inner-rootfs-218.yaml)：内层 Pod 省略 `hostUsers`，创建专用 PVC，验证注入 sidecar、应用 Ready，并在**仅重建内层应用 Pod、保留 PVC**后从镜像 rootfs 的 `/root/marker` 读回原标记。普通 PVC 的显式挂载测试不能替代此项；操作和 218 结果见[独立 K3s 验收说明](references/standalone-k3s.md)。
 
+## 当前 seccomp 配置入口
+
+FS seccomp 由 OCI adapter 统一配置；新测试仅设置 `sysrunc.io/fs=true`，不再使用 `sysrunc.io/seccomp-profile` 或注入 `Localhost/sysrunc-fs.json`。服务端 dry-run 应确认用户的 securityContext 未被改写；运行后检查 OCI 规则、PID 1 和 exec 的 `Seccomp: 2`、真实 FS 通知行为。默认及自定义限制必须保留，无 FS 的对照容器不得增加 FS listener。下文旧版本的 profile 注入记录仅作历史证据，不是当前验收要求；额外类统一使用 `admission.additionalRuntimeClasses` 并先验证 init/exec。
+
 ## 选择目标与证据
 
 重复验收使用[限定范围的验收 runner](references/runner.md)：已有工作负载选 `smoke`；运行时或 FS 变更后选 `fresh`；rootfs/PVC 或恢复变更选 `persistence`；要求发布矩阵时选 `full`。明确配置一次性 Pod 名称、节点本地 CRI 命令、预期 handler/运行时及已有 PVC。runner 检查当前 sandbox、节点已安装二进制哈希、真实 FS 行为、应用断言和 Pod 身份稳定性。其 JSON 只证明实际执行的检查；需要时还应执行下文的目标、Docker 网络、恢复和已发布制品检查。`fresh` 和 `persistence` 必须观察至少 30 秒。
@@ -21,7 +25,7 @@ L0/L1 设置、安装及 handler 检查见[目标与运行时身份](references/
 
 Pod 级 cgroup 资源限额由 kubelet 管理，Sysrunc 已废弃自行改写 Pod 父 cgroup 的功能。验证时使用具名、无 PVC 的 FS 测试 Pod，并以相同资源配置、未启用 FS 的 Pod 对照；检查应用容器限额及宿主 Pod 父 cgroup 的 `cpu.max`、`memory.max`，记录实际读数，不以旧控制器的计算结果为验收标准。确认 installer DaemonSet 不再包含 `pod-cgroup` 容器。升级前后核对原 FS Pod 的 UID、Ready、重启数及 broker FD Store；删除具名测试 Pod 后计数应回基线。历史 revision 76 的旧控制器结果只作历史记录。
 
-验证 `sysrunc-crun` 等其他宿主 OCI handler 时，两种镜像和两种 `hostUsers` 模式都要重复；区分当前 CRI sandbox handler 与 Docker 子容器运行时；每种要求的组合检查 Docker 拉取、bridge DNS、外部 HTTP 和发布端口。218 上针对 crun FS/seccomp 的 `hostUsers:false` 测试使用[一次性 Pod](fixtures/crun-fs-seccomp-userns-218.yaml)。先做服务端 dry-run，确认注入 `Localhost/sysrunc-fs.json`；再查当前 sandbox handler、实际 crun 二进制、非恒等 UID map、`Seccomp: 2`、真实 `sysruncfs` 挂载、虚拟 `/proc/sys` 读取及 HTTP 200；30 秒内 UID 和重启数须不变。测试后删除此无 PVC 的具名 Pod。
+验证 `sysrunc-crun` 等其他宿主 OCI handler 时，两种镜像和两种 `hostUsers` 模式都要重复；区分当前 CRI sandbox handler 与 Docker 子容器运行时；每种要求的组合检查 Docker 拉取、bridge DNS、外部 HTTP 和发布端口。218 上针对 crun FS/seccomp 的 `hostUsers:false` 测试使用[一次性 Pod](fixtures/crun-fs-seccomp-userns-218.yaml)。先做服务端 dry-run，确认没有注入 Localhost profile 且用户策略保留；再查当前 sandbox handler、实际 crun 二进制、非恒等 UID map、`Seccomp: 2`、真实 `sysruncfs` 挂载、虚拟 `/proc/sys` 读取及 HTTP 200；30 秒内 UID 和重启数须不变。测试后删除此无 PVC 的具名 Pod。
 
 218 Helm revision 72 已用新建的 `sysrunc-crun`、`hostUsers:false` Pod 复测上述 FS/seccomp 路径并通过；删除后 broker FD Store 回到 80，35 个原有 FS Pod 未变化，详见验收文档。此结果只覆盖 crun 的该一次性工作负载；youki 的直接 Kubernetes handler 和隔离 adapter CRI 结果应分别引用，不要合并成“youki adapter Kubernetes 已通过”。
 
@@ -31,7 +35,7 @@ Pod 级 cgroup 资源限额由 kubelet 管理，Sysrunc 已废弃自行改写 Po
 
 218 的最终测试镜像也必须推送到 CCR。推送后核对远端 manifest digest，让测试 Helm release 的 `installer.image.repository/tag` 指向该镜像并使用 `Always` 拉取策略；检查 installer Pod 的 `imageID` 与远端 digest、安装日志 `Done.`、宿主二进制与镜像内哈希。高频短命 FS 容器回归使用 `scripts/compare-oci-overhead.py` 的 `--modes adapter-fs --runtimes runc,crun,youki --warmup 3 --rounds 30`，在宿主私有 **mount** namespace 中使用已安装的 FS、wrapper 和相同 rootfs；通过 `ctr images mount --rw` 挂载可写测试 rootfs，默认只读挂载会在创建 `/proc` 时失败。不要给共享 FS 的测试进程另建 PID namespace，否则 FS 无法用宿主 PID 校验容器。每种运行时的计时和 RSS 阶段均须完成 30 轮，记录卡住位置和 `fusermount3` 错误。FS reaper 修复后还要检查原 FS Pod 的 UID/Ready/重启数、FS/broker 服务及 FD Store。218 revision 84 的当前已发布镜像和 180 条通过记录见验收文档；该数据只证明直接 OCI 路径，不能代替 Kubernetes 启动指标。
 
-218 上，如果安装器更新 OCI 运行时或其他宿主二进制，会删除 `runtimeClassName: sysrunc` 的 Pod；该规则不选择默认 runc Pod。只更新 `sysrunc-fs` 时应保留这些 Pod 并恢复既有 FUSE 挂载，版本号改变本身无需刷新 Pod。升级前记录旧 UID；若删除具名 systemd 测试 Pod，按保存的 manifest 和同一 PVC 重建，并检查新 UID。将已删除容器的恢复错误与删除日志关联后，再判断存活工作负载是否失败。218 FS 单独升级结果见 `RUNTIME_AGNOSTIC_VALIDATION.md`。
+218 上，如果安装器更新 OCI 运行时或其他宿主二进制，会删除 `runtimeClassName: sysrunc` 的 Pod；该规则不选择默认 runc Pod。只更新 `sysrunc-fs`、broker 或 snapshotter 时应保留这些 Pod；FS 更新须恢复既有 FUSE 挂载，snapshotter 更新须核对原有容器身份与挂载不变。版本号改变本身无需刷新 Pod。升级前记录旧 UID；若删除具名 systemd 测试 Pod，按保存的 manifest 和同一 PVC 重建，并检查新 UID。将已删除容器的恢复错误与删除日志关联后，再判断存活工作负载是否失败。218 FS 单独升级结果见 `RUNTIME_AGNOSTIC_VALIDATION.md`。
 
 同版本只更新 systemd unit 时，确认安装器识别 unit 变化但不删除 `sysrunc` Pod。使用 broker 时，FS 自身的 systemd FD Store 通常为零，因为 listener 在 broker 中。安装器重启前，确认 FS 进程指向存活 broker，且有挂载时 broker **确实保留 seccomp listener FD**；unit 和 socket 活跃不足以证明可恢复。比较更新前后所有 FS 和 `sysrunc` Pod 的 UID、Ready 和重启数。218 unit 单独更新与旧版预检修复见验收文档。
 
@@ -71,7 +75,7 @@ Pod 级 cgroup 资源限额由 kubelet 管理，Sysrunc 已废弃自行改写 Po
 
    对真实 systemd 验证不确定 add 的回滚时，将编译好的 `TestFDBrokerSystemdReplacementRollback` 放在独立临时 unit，配置 `Type=notify`、`NotifyAccess=all`、`FileDescriptorStoreMax>0`、`FileDescriptorStorePreserve=yes`，并把 `SYSRUNC_BROKER_ROLLBACK_TEST_DIR` 设为专用宿主临时目录。要求测试通过、unit 以空 FD Store 成功退出、已安装 broker listener 和原 Pod 不变；清理文件。218 隔离结果见验收文档。
 
-   218 并发注册使用缓存镜像创建具名无 PVC Pod，设置 `hostUsers:false`、FS/seccomp 注解，分别选默认 runc 和 `sysrunc-crun`。服务端 dry-run 须注入 `Localhost/sysrunc-fs.json`。集中创建时经 Unix `SOCK_SEQPACKET` socket 查询 broker `{"op":"list"}`，记录成功、失败、p95、最大延迟。所有 Pod 至少 30 秒 Ready、零重启，FS 挂载与 HTTP 200 正常；临时 `exec` listener 退出后 broker listener 与 systemd FD Store 数须相等。只删除具名测试 Pod，要求两项计数回基线，原 FS Pod UID、Ready、重启数不变。218 本地镜像 12 Pod 结果见验收文档。
+   218 并发注册使用缓存镜像创建具名无 PVC Pod，设置 `hostUsers:false`、FS/seccomp 注解，分别选默认 runc 和 `sysrunc-crun`。服务端 dry-run 须确认未注入 Localhost profile，实际通知由 adapter 配置。集中创建时经 Unix `SOCK_SEQPACKET` socket 查询 broker `{"op":"list"}`，记录成功、失败、p95、最大延迟。所有 Pod 至少 30 秒 Ready、零重启，FS 挂载与 HTTP 200 正常；临时 `exec` listener 退出后 broker listener 与 systemd FD Store 数须相等。只删除具名测试 Pod，要求两项计数回基线，原 FS Pod UID、Ready、重启数不变。218 本地镜像 12 Pod 结果见验收文档。
 
    早期 218 已安装节点的 FS crash 测试直接暂存源码二进制；后续本地镜像 Helm 升级保留 35 个原 FS Pod，并通过新 crun FS Pod，但复用了已暂存的二进制/unit，不能证明首次安装迁移或已发布镜像。
 
@@ -93,7 +97,7 @@ Pod 级 cgroup 资源限额由 kubelet 管理，Sysrunc 已废弃自行改写 Po
 
 验证 youki 0.8.0 与 OCI adapter 时，区分普通 FS 用例、rootfs/PVC 用例和 `hostUsers:false` Kubernetes 用例。218 上无 userns 的 22 个标准与 nested-system FS 用例、rootfs-only 和 FS+rootfs 持久化用例均通过。prep 不应同时将 `/dev/fuse` 声明为 bind mount 和 `linux.devices` 设备。删除带嵌套 `init.scope` 的容器时，部分运行时无法先删除父 cgroup；wrapper 仅在强制删除、当前 OCI state 属于嵌套容器且定位到 `init.scope` 时，才在首次删除失败后移除已为空的子 cgroup 并重试。回归须覆盖 runc、crun、youki 的真实 FUSE 和 rootfs 用例，并确认测试未留下新的 cgroup。官方 youki 0.8.0 未实现 ID 映射挂载，因此不能将无 userns 的 OCI 成功推断为 `hostUsers:false` Kubernetes 成功。记录运行时版本、测试路径和失败原文；只清理本次测试产生且已确认无进程的 cgroup。
 
-测试额外 RuntimeClass 时，只有 CRI handler 确实使用 Sysrunc OCI adapter，才把类名加入 `admission.additionalRuntimeClasses`；此列表默认空。`admission.additionalSeccompRuntimeClasses` 另行控制额外类的 `sysrunc.io/seccomp-profile=true`，须先核对应用 PID 1 和 `kubectl exec` 进程的 `/proc/*/status` 均为 `Seccomp: 2`，再允许启用。218 上 youki 0.8.0 经 adapter 的无 userns FS Pod 有 14 个真实挂载且 HTTP 200，但 PID 1 为 `Seccomp: 2`、`kubectl exec` 为 `Seccomp: 0`；因此不得将 youki 加入额外 seccomp 允许名单，也不得将 FS-only 成功视为 exec 受保护。尝试 `hostUsers:false` 时 kubelet 报 handler 不支持用户命名空间。用具名临时 handler 测试后，删除 Pod、RuntimeClass、宿主二进制和 containerd drop-in，清空 Helm 测试名单，重启 K3s 确认 handler 消失，并对照原 FS Pod 与 broker 基线。详细结果见验收文档。
+测试额外 RuntimeClass 时，只有 CRI handler 确实使用 Sysrunc OCI adapter，才把类名加入 `admission.additionalRuntimeClasses`；此列表默认空。当前不再提供单独的 seccomp 类名单；启用额外类前须核对应用 PID 1 和 `kubectl exec` 均为 `Seccomp: 2`，并用真实 syscall 探针确认通知生效。218 上 youki 0.8.0 经 adapter 的无 userns FS Pod 有 14 个真实挂载且 HTTP 200，但 PID 1 为 `Seccomp: 2`、`kubectl exec` 为 `Seccomp: 0`；因此不能把 youki 的 FS-only 成功视为 exec 受保护，也不能将它列为已通过完整 FS/seccomp 验收的运行时。尝试 `hostUsers:false` 时 kubelet 报 handler 不支持用户命名空间。用具名临时 handler 测试后，删除 Pod、RuntimeClass、宿主二进制和 containerd drop-in，清空 Helm 测试名单，重启 K3s 确认 handler 消失，并对照原 FS Pod 与 broker 基线。详细结果见验收文档。
 
 在 218 验证已安装版本时，镜像须**同时**包含当前源码编译的 `sysrunc-oci-runtime` 和 `sysrunc-oci-prep`，逐一比较镜像、宿主哈希。曾只更新 wrapper，导致宿主旧 prep 仍重复声明 `/dev/fuse`，youki rootfs-only 返回 `EEXIST`。安装后等待 installer 完成标记和 `Done.`，在私有 mount/PID namespace 中以已安装二进制重跑三种运行时的 rootfs-only 与 FS+rootfs；测试用例生成 OCI spec 需要 `runc` 命令，宿主只有 `/usr/bin/sysrunc` 时可在专用临时目录建立链接并将该目录加入测试 PATH。之后创建一个新的默认 handler、`hostUsers:false` FS/seccomp Pod，确认实际 CRI sandbox 的 `binary_name`、注入 profile、真实 FS 挂载、虚拟读取及 HTTP 200，30 秒内身份和重启数稳定。结束后对照升级前原有 FS Pod 的 UID、Ready 和重启数，并确认 broker listener/FD Store 计数回到基线。218 Helm revision 71 的失败和 revision 72 的通过结果见验收文档。
 
@@ -130,3 +134,9 @@ rootfs 持久化用例须覆盖两种删除时机：第一个容器写出持久�
 受控重启或 SIGKILL **共享宿主 FS** 前，在宿主视图运行 `scripts/check-recovery-preflight.py`，并确认输出 `problems=[]`、checkpoint 版本为 1、broker FD Store 有当前 listener、FS 进程设置了 `SYSRUNC_FD_BROKER_SOCKET`。脚本对账 checkpoint 容器设备号与 `/proc/self/mountinfo`，还拒绝未入 checkpoint 的挂载或非空路径；返回非零时先排查具名遗留测试资源，不执行故障注入，也不自动卸载未知挂载。218 曾有旧短命 OCI 测试遗留断开的 FUSE 挂载，导致共享 FS 崩溃后循环启动失败；确认无活进程、无 CRI 容器且不在 checkpoint 中后，只卸载该具名挂载，FS 才恢复。完整证据及恢复顺序修正见验收文档。此预检只保护受控测试；非预期崩溃仍需按启动日志处理。
 
 排查 `/proc/sys/kernel/hostname` open 延迟时，用具名、无 PVC 的 FS Pod 确认 `/proc/sys` 是有效 `sysruncfs` 挂载及进程 seccomp 状态；将 [`fuse-open-read.c`](scripts/fuse-open-read.c) 编译为静态探针，对 hostname、只读 `ostype` 和普通文件分别测 open/close 与 open/read/close。218 revision 92 的 hostname open 均值仍约 19 ms，详见验收文档。若改用 UTS namespace 直接读取 hostname/domainname，必须验证目标 Pod 的 `hostUsers:false`、实时改名、不同 Pod 的隔离和 bind mount 覆盖；seccomp 虚拟 open 快路径须逐次检查目标进程的 mountinfo，覆盖存在时交回内核路径。rev95 曾因忽略 bind mount 返回错误名称，rev96 修复后复测通过；数据见验收文档。installer 升级会删除 `runtimeClassName: sysrunc` 的一次性 Pod；需要同一 Pod A/B/A 对照时，使用经确认能启用真实 FS 的默认 handler 测试 Pod，在每次升级后复核 UID、重启数、挂载和 hostname。218 revisions 96→97→98 已用同 UID 的 `hostUsers:false` Pod 测到修复版约 0.6–0.7 ms、旧版约 18.6 ms，详见验收文档。还要观察已有 systemd Pod 的 hostname 读取、PID 1 和 `systemd-resolved` CPU。测试后删除 Pod，核对原 FS Pod 与 broker FD Store。
+
+## 无 rootfs 持久化的 overlayfs 分流
+
+验证 snapshotter 分流时，分别创建无 rootfs 注解、`rootfs-rw-layer=false`、启用 FS 但无 rootfs，以及 PVC rootfs 工作负载。前三种的镜像根目录应为内核 overlay（无父层时可为 bind），不可存在对应容器根目录的 `fuse-overlayfs` 进程；FS 开启时仍允许虚拟 `/proc` 的 `sysruncfs`。PVC rootfs 保留 FUSE，嵌套 snapshotter 保留物化加 bind。按 container ID 核对进程，不以共享 FS daemon 是否存在判断结果。
+
+源码挂载回归可将 `snapshotter` 测试编译为静态二进制，在私有 mount namespace 中设置 `SYSRUNC_OVERLAY_INTEGRATION=1`，执行 `TestKernelOverlayIntegration` 和 `TestPersistentOverlayIntegration`；标准快照套件使用 `-test.root -test.run '^TestOverlayFS$'`。内层测试须进入目标容器的 user、mount、PID namespace，并再次创建私有 mount namespace，临时目录放在实际数据盘文件系统上。这些测试不能替代已发布镜像的 Kubernetes 验收。新版本 Kubernetes 验收还须覆盖 `hostUsers:false`、镜像声明 `VOLUME` 的 CRI 路径，检查原生 ID 映射参数处理。

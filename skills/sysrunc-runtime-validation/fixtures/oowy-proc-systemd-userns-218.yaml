@@ -5,7 +5,6 @@ metadata:
   namespace: default
   annotations:
     sysrunc.io/fs: "true"
-    sysrunc.io/seccomp-profile: "true"
 spec:
   nodeSelector:
     kubernetes.io/hostname: server1
@@ -28,7 +27,6 @@ metadata:
   namespace: default
   annotations:
     sysrunc.io/fs: "true"
-    sysrunc.io/seccomp-profile: "true"
 spec:
   nodeSelector:
     kubernetes.io/hostname: server1

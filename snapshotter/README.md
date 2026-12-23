@@ -1,20 +1,24 @@
 # sysrunc-snapshotter
 
-`sysrunc-snapshotter` is a containerd proxy snapshotter based on
-`fuse-overlayfs`. It maintains its own snapshot metadata under a
-containerd-compatible root directory and rewrites the writable `upperdir`
-and `workdir` for Kubernetes containers that opt in to rootfs persistence.
+`sysrunc-snapshotter` 是 containerd 的独立代理 snapshotter，按容器是否配置 rootfs 持久化选择挂载方式：
 
-The snapshotter root follows the native containerd plugin layout convention under the configured containerd data root:
+| 场景 | 挂载方式 | 可写层位置 |
+| --- | --- | --- |
+| 未匹配 `sysrunc.io/rootfs-rw-layer`，包括 sidecar | 内核 `overlayfs` | 节点快照目录 |
+| 匹配 rootfs 持久化配置 | `fuse-overlayfs` | 指定 PVC |
+| snapshotter 在嵌套 user namespace 中处理 PVC rootfs | 先合并物化，再 bind mount | 指定 PVC |
+
+镜像解包及多层只读视图使用内核 overlayfs；无父层或单父层只读视图使用 bind mount。普通内层容器也走内核 overlayfs，不物化整份镜像。内核不支持所需挂载时直接返回错误，不静默退回 FUSE。`sysrunc.io/fs` 只控制虚拟 `/proc`，不参与镜像根目录挂载方式的选择。
+
+快照元数据和镜像层保存在：
 
 ```text
 <containerd-root>/io.containerd.snapshotter.v1.sysrunc
 ```
 
-The current code path keeps the PVC-backed `upperdir/workdir` implementation
-and leaves `lowerdir` under the snapshotter's own snapshot root. UID/GID remap
-labels from containerd are passed through to `fuse-overlayfs` as
-`uidmapping=` and `gidmapping=` mount options.
+rootfs 持久化仅替换 `upperdir/workdir`，`lowerdir` 仍来自节点的镜像层。普通容器使用 containerd 原生 `uidmap/gidmap` 参数，创建可写层时将根目录属主设为映射后的 UID/GID；PVC FUSE 路径继续使用 `uidmapping/gidmapping`。嵌套 user namespace 根据内核能力使用 `userxattr`。
+
+此改动仍使用名为 `sysrunc` 的代理插件和它的元数据目录，并非将 CRI handler 切换到另一个 `overlayfs` 插件。已运行容器的挂载不会因源码修改而变化。
 
 ## Run
 
@@ -52,10 +56,7 @@ application Pod. Empty or `false` annotations create no special mounts.
 
 ## Remap Contract
 
-`sysrunc-snapshotter` consumes containerd's snapshot remap labels when
-containerd passes them to `Prepare`. For active fuse-overlayfs mounts, labels
-named `containerd.io/snapshot/uidmapping` and
-`containerd.io/snapshot/gidmapping` become `uidmapping=` and `gidmapping=`.
+snapshotter 消费 containerd 的 `containerd.io/snapshot/uidmapping` 和 `containerd.io/snapshot/gidmapping` 标签。普通 overlayfs/bind 挂载返回原生 `uidmap=`、`gidmap=`；PVC FUSE 挂载返回 `uidmapping=`、`gidmapping=`。
 
 For `hostUsers: false` pods, containerd only delegates remap handling to the proxy snapshotter when the proxy plugin advertises `remap-ids`.
 
@@ -71,12 +72,7 @@ Verify the runtime contract after changing containerd config and restarting cont
 ctr plugins ls -d id==sysrunc
 ```
 
-When remap delegation is enabled, the output must include `Capabilities:
-remap-ids`. For a fresh `runtimeClassName: sysrunc`, `hostUsers: false` Pod,
-`ctr -n k8s.io snapshots --snapshotter sysrunc mounts <container-id>` should
-show `uidmapping=` and `gidmapping=` options. The snapshot list should not
-show a new `*-remap` committed parent for that Pod. Without `remap-ids`,
-containerd may create a fallback `*-remap` parent.
+启用映射委托后，插件信息必须包含 `Capabilities: remap-ids`。对新建的 `hostUsers:false` Pod，执行 `ctr -n k8s.io snapshots --snapshotter sysrunc mounts <container-id>`，应根据挂载类型看到原生 `uidmap/gidmap` 或 FUSE `uidmapping/gidmapping` 参数。快照列表不应为该 Pod 新增 `*-remap` 父快照；未声明 `remap-ids` 时 containerd 可能使用该回退路径。
 
 ## Rootfs Rw-Layer Annotation
 

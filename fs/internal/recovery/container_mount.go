@@ -324,7 +324,7 @@ func RunContainerMountHelper() (retErr error) {
 			}
 			target, err = openRootPath(4, path)
 			if err == nil {
-				err = unix.MountSetattr(target, "", unix.AT_EMPTY_PATH|unix.AT_RECURSIVE, &unix.MountAttr{Propagation: specialMountPropagation(path)})
+				err = setSpecialMountPropagation(target, path)
 				unix.Close(target)
 			}
 		}
@@ -465,6 +465,21 @@ func specialMountPropagation(path string) uint64 {
 		return unix.MS_SLAVE
 	}
 	return unix.MS_SHARED
+}
+
+func setSpecialMountPropagation(target int, path string) error {
+	if err := unix.MountSetattr(target, "", unix.AT_EMPTY_PATH|unix.AT_RECURSIVE,
+		&unix.MountAttr{Propagation: specialMountPropagation(path)}); err != nil {
+		return err
+	}
+	if path == "/var/lib/kubelet" {
+		// First detach from the host's peer group with MS_SLAVE, then create
+		// a container-local shared group for CSI bidirectional mounts. Reversing
+		// this order would propagate nested mounts back onto the host PVC.
+		return unix.MountSetattr(target, "", unix.AT_EMPTY_PATH|unix.AT_RECURSIVE,
+			&unix.MountAttr{Propagation: unix.MS_SHARED})
+	}
+	return nil
 }
 
 func ensureContainerDirectory(rootfd int, path string) (int, error) {

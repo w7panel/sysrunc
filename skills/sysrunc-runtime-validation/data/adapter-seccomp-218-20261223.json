@@ -1,0 +1,3762 @@
+{
+  "identity": {
+    "hashes": {
+      "sysrunc-oci-runtime": "13fc6188d9390c67a6039a906dbe9fff78346125e0c2600b86ec51752b827ac0",
+      "sysrunc-oci-prep": "9b4122e55318ce2e8df4bc54ec14690b7719cc76006a1407aa7e44f7a66231b2",
+      "sysrunc-oci-hook": "fa5e1a5a915b345d1cde54966ac5d2f842c3f1d950a241d07ed9c3124277b0b2",
+      "sysrunc-fs": "ec3847211f93b124e614968a24d369de627bbd8bb5a4f7a6baa2def05ff27da3",
+      "sysrunc-admission": "9bb961a57376a7c3bea20d8e015e94302a23df28ffdec301f11c071e93769fe9"
+    },
+    "binary": "/var/lib/rancher/k3s/sysrunc-inner/releases/9a02201b011e53f23fa541ae46486d6e169a2fce55e1b6ea548cd84e0434ff32/bin/generic/sysrunc-oci-runtime",
+    "upstream": "/bin/runc",
+    "admissionSource": "admission Pod /proc/1/exe"
+  },
+  "activeFS": [
+    {
+      "pid": "3385",
+      "exe": "/var/lib/rancher/k3s/sysrunc-inner/releases/9a02201b011e53f23fa541ae46486d6e169a2fce55e1b6ea548cd84e0434ff32/bin/generic/sysrunc-fs",
+      "sha256": "ec3847211f93b124e614968a24d369de627bbd8bb5a4f7a6baa2def05ff27da3"
+    },
+    {
+      "pid": "3449",
+      "exe": "/var/lib/rancher/k3s/sysrunc-inner/releases/9a02201b011e53f23fa541ae46486d6e169a2fce55e1b6ea548cd84e0434ff32/bin/generic/sysrunc-fs",
+      "sha256": "ec3847211f93b124e614968a24d369de627bbd8bb5a4f7a6baa2def05ff27da3"
+    },
+    {
+      "pid": "3450",
+      "exe": "/var/lib/rancher/k3s/sysrunc-inner/releases/9a02201b011e53f23fa541ae46486d6e169a2fce55e1b6ea548cd84e0434ff32/bin/generic/sysrunc-fs",
+      "sha256": "ec3847211f93b124e614968a24d369de627bbd8bb5a4f7a6baa2def05ff27da3"
+    },
+    {
+      "pid": "3451",
+      "exe": "/var/lib/rancher/k3s/sysrunc-inner/releases/9a02201b011e53f23fa541ae46486d6e169a2fce55e1b6ea548cd84e0434ff32/bin/generic/sysrunc-fs",
+      "sha256": "ec3847211f93b124e614968a24d369de627bbd8bb5a4f7a6baa2def05ff27da3"
+    }
+  ],
+  "pods": [
+    {
+      "pod": "sysrunc-adapter-seccomp-default-1223-647f4f8f48-hc9xq",
+      "uid": "b59e8a88-996a-407c-8332-6f040fd8d626",
+      "mode": "default",
+      "container": {
+        "allocatedResources": {
+          "cpu": "1",
+          "memory": "256Mi"
+        },
+        "containerID": "containerd://33f14ace79446591ebe80154baca6c0c59c40cf001a8dbef44e93102679af4c1",
+        "image": "ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:probe-seccomp-free-20261223",
+        "imageID": "ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc@sha256:b0ccb0304a9d3a47307b4d3ee1fbfa6761192908c64c5186c9c2128b9b8ef37d",
+        "lastState": {},
+        "name": "app",
+        "ready": true,
+        "resources": {
+          "limits": {
+            "cpu": "1",
+            "memory": "256Mi"
+          },
+          "requests": {
+            "cpu": "1",
+            "memory": "256Mi"
+          }
+        },
+        "restartCount": 0,
+        "started": true,
+        "state": {
+          "running": {
+            "startedAt": "2026-12-23T03:30:05Z"
+          }
+        },
+        "user": {
+          "linux": {
+            "gid": 0,
+            "supplementalGroups": [
+              0,
+              10
+            ],
+            "uid": 0
+          }
+        },
+        "volumeMounts": [
+          {
+            "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
+            "name": "kube-api-access-74fxs",
+            "readOnly": true,
+            "recursiveReadOnly": "Disabled"
+          }
+        ]
+      },
+      "profile": {
+        "type": "RuntimeDefault"
+      },
+      "initProbe": "pid=1 seccomp=2 sysinfo_rc=0 errno=0 totalram=268435456\n",
+      "pid1Probe": "pid=1 seccomp=2 sysinfo_rc=0 errno=0 totalram=268435456\n",
+      "execProbe": "Defaulted container \"app\" out of: app, init-probe (init)\npid=25 seccomp=2 sysinfo_rc=0 errno=0 totalram=268435456\n",
+      "ociSeccomp": {
+        "defaultAction": "SCMP_ACT_ERRNO",
+        "architectures": [
+          "SCMP_ARCH_X86_64",
+          "SCMP_ARCH_X86",
+          "SCMP_ARCH_X32"
+        ],
+        "listenerPath": "/run/sysrunc/sysfs-seccomp.sock",
+        "syscalls": [
+          {
+            "names": [
+              "accept",
+              "accept4",
+              "access",
+              "adjtimex",
+              "alarm",
+              "bind",
+              "brk",
+              "cachestat",
+              "capget",
+              "capset",
+              "chdir",
+              "chmod",
+              "chown",
+              "chown32",
+              "clock_adjtime",
+              "clock_adjtime64",
+              "clock_getres",
+              "clock_getres_time64",
+              "clock_gettime",
+              "clock_gettime64",
+              "clock_nanosleep",
+              "clock_nanosleep_time64",
+              "close",
+              "close_range",
+              "connect",
+              "copy_file_range",
+              "creat",
+              "dup",
+              "dup2",
+              "dup3",
+              "epoll_create",
+              "epoll_create1",
+              "epoll_ctl",
+              "epoll_ctl_old",
+              "epoll_pwait",
+              "epoll_pwait2",
+              "epoll_wait",
+              "epoll_wait_old",
+              "eventfd",
+              "eventfd2",
+              "execve",
+              "execveat",
+              "exit",
+              "exit_group",
+              "faccessat",
+              "faccessat2",
+              "fadvise64",
+              "fadvise64_64",
+              "fallocate",
+              "fanotify_mark",
+              "fchdir",
+              "fchmod",
+              "fchmodat",
+              "fchmodat2",
+              "fchown",
+              "fchown32",
+              "fchownat",
+              "fcntl",
+              "fcntl64",
+              "fdatasync",
+              "fgetxattr",
+              "flistxattr",
+              "flock",
+              "fork",
+              "fremovexattr",
+              "fsetxattr",
+              "fstat",
+              "fstat64",
+              "fstatat64",
+              "fstatfs",
+              "fstatfs64",
+              "fsync",
+              "ftruncate",
+              "ftruncate64",
+              "futex",
+              "futex_requeue",
+              "futex_time64",
+              "futex_wait",
+              "futex_waitv",
+              "futex_wake",
+              "futimesat",
+              "getcpu",
+              "getcwd",
+              "getdents",
+              "getegid",
+              "getegid32",
+              "geteuid",
+              "geteuid32",
+              "getgid",
+              "getgid32",
+              "getgroups",
+              "getgroups32",
+              "getitimer",
+              "getpeername",
+              "getpgid",
+              "getpgrp",
+              "getpid",
+              "getppid",
+              "getpriority",
+              "getrandom",
+              "getresgid",
+              "getresgid32",
+              "getresuid",
+              "getresuid32",
+              "getrlimit",
+              "get_robust_list",
+              "getrusage",
+              "getsid",
+              "getsockname",
+              "getsockopt",
+              "get_thread_area",
+              "gettid",
+              "gettimeofday",
+              "getuid",
+              "getuid32",
+              "getxattr",
+              "getxattrat",
+              "inotify_add_watch",
+              "inotify_init",
+              "inotify_init1",
+              "inotify_rm_watch",
+              "io_cancel",
+              "ioctl",
+              "io_destroy",
+              "io_getevents",
+              "io_pgetevents",
+              "io_pgetevents_time64",
+              "ioprio_get",
+              "ioprio_set",
+              "io_setup",
+              "io_submit",
+              "ipc",
+              "kill",
+              "landlock_add_rule",
+              "landlock_create_ruleset",
+              "landlock_restrict_self",
+              "lchown",
+              "lchown32",
+              "lgetxattr",
+              "link",
+              "linkat",
+              "listen",
+              "listmount",
+              "listxattr",
+              "listxattrat",
+              "llistxattr",
+              "_llseek",
+              "lremovexattr",
+              "lseek",
+              "lsetxattr",
+              "lsm_get_self_attr",
+              "lsm_list_modules",
+              "lsm_set_self_attr",
+              "lstat",
+              "lstat64",
+              "madvise",
+              "membarrier",
+              "memfd_create",
+              "memfd_secret",
+              "mincore",
+              "mkdir",
+              "mkdirat",
+              "mknod",
+              "mknodat",
+              "mlock",
+              "mlock2",
+              "mlockall",
+              "map_shadow_stack",
+              "mmap",
+              "mmap2",
+              "mprotect",
+              "mq_getsetattr",
+              "mq_notify",
+              "mq_open",
+              "mq_timedreceive",
+              "mq_timedreceive_time64",
+              "mq_timedsend",
+              "mq_timedsend_time64",
+              "mq_unlink",
+              "mremap",
+              "mseal",
+              "msgctl",
+              "msgget",
+              "msgrcv",
+              "msgsnd",
+              "msync",
+              "munlock",
+              "munlockall",
+              "munmap",
+              "name_to_handle_at",
+              "nanosleep",
+              "newfstatat",
+              "_newselect",
+              "open",
+              "pause",
+              "pidfd_open",
+              "pidfd_send_signal",
+              "pipe",
+              "pipe2",
+              "pkey_alloc",
+              "pkey_free",
+              "pkey_mprotect",
+              "poll",
+              "ppoll",
+              "ppoll_time64",
+              "prctl",
+              "pread64",
+              "preadv",
+              "preadv2",
+              "prlimit64",
+              "process_mrelease",
+              "pselect6",
+              "pselect6_time64",
+              "pwrite64",
+              "pwritev",
+              "pwritev2",
+              "read",
+              "readahead",
+              "readlink",
+              "readlinkat",
+              "readv",
+              "recv",
+              "recvfrom",
+              "recvmmsg",
+              "recvmmsg_time64",
+              "recvmsg",
+              "remap_file_pages",
+              "removexattr",
+              "removexattrat",
+              "rename",
+              "renameat",
+              "renameat2",
+              "restart_syscall",
+              "rmdir",
+              "rseq",
+              "rt_sigaction",
+              "rt_sigpending",
+              "rt_sigprocmask",
+              "rt_sigqueueinfo",
+              "rt_sigreturn",
+              "rt_sigsuspend",
+              "rt_sigtimedwait",
+              "rt_sigtimedwait_time64",
+              "rt_tgsigqueueinfo",
+              "sched_getaffinity",
+              "sched_getattr",
+              "sched_getparam",
+              "sched_get_priority_max",
+              "sched_get_priority_min",
+              "sched_getscheduler",
+              "sched_rr_get_interval",
+              "sched_rr_get_interval_time64",
+              "sched_setaffinity",
+              "sched_setattr",
+              "sched_setparam",
+              "sched_setscheduler",
+              "sched_yield",
+              "seccomp",
+              "select",
+              "semctl",
+              "semget",
+              "semop",
+              "semtimedop",
+              "semtimedop_time64",
+              "send",
+              "sendfile",
+              "sendfile64",
+              "sendmmsg",
+              "sendmsg",
+              "sendto",
+              "setfsgid",
+              "setfsgid32",
+              "setfsuid",
+              "setfsuid32",
+              "setgid",
+              "setgid32",
+              "setgroups",
+              "setgroups32",
+              "setitimer",
+              "setpgid",
+              "setpriority",
+              "setregid",
+              "setregid32",
+              "setresgid",
+              "setresgid32",
+              "setresuid",
+              "setresuid32",
+              "setreuid",
+              "setreuid32",
+              "setrlimit",
+              "set_robust_list",
+              "setsid",
+              "setsockopt",
+              "set_thread_area",
+              "set_tid_address",
+              "setuid",
+              "setuid32",
+              "setxattr",
+              "setxattrat",
+              "shmat",
+              "shmctl",
+              "shmdt",
+              "shmget",
+              "shutdown",
+              "sigaltstack",
+              "signalfd",
+              "signalfd4",
+              "sigprocmask",
+              "sigreturn",
+              "socketcall",
+              "socketpair",
+              "splice",
+              "stat",
+              "stat64",
+              "statfs",
+              "statfs64",
+              "statmount",
+              "symlink",
+              "symlinkat",
+              "sync",
+              "sync_file_range",
+              "syncfs",
+              "tee",
+              "tgkill",
+              "time",
+              "timer_create",
+              "timer_delete",
+              "timer_getoverrun",
+              "timer_gettime",
+              "timer_gettime64",
+              "timer_settime",
+              "timer_settime64",
+              "timerfd_create",
+              "timerfd_gettime",
+              "timerfd_gettime64",
+              "timerfd_settime",
+              "timerfd_settime64",
+              "times",
+              "tkill",
+              "truncate",
+              "truncate64",
+              "ugetrlimit",
+              "umask",
+              "uname",
+              "unlink",
+              "unlinkat",
+              "uretprobe",
+              "utime",
+              "utimensat",
+              "utimensat_time64",
+              "utimes",
+              "vfork",
+              "vmsplice",
+              "wait4",
+              "waitid",
+              "waitpid",
+              "write",
+              "writev"
+            ],
+            "action": "SCMP_ACT_ALLOW"
+          },
+          {
+            "names": [
+              "socket"
+            ],
+            "action": "SCMP_ACT_ALLOW",
+            "args": [
+              {
+                "index": 0,
+                "value": 38,
+                "op": "SCMP_CMP_LT"
+              }
+            ]
+          },
+          {
+            "names": [
+              "socket"
+            ],
+            "action": "SCMP_ACT_ALLOW",
+            "args": [
+              {
+                "index": 0,
+                "value": 39,
+                "op": "SCMP_CMP_EQ"
+              }
+            ]
+          },
+          {
+            "names": [
+              "socket"
+            ],
+            "action": "SCMP_ACT_ALLOW",
+            "args": [
+              {
+                "index": 0,
+                "value": 40,
+                "op": "SCMP_CMP_GT"
+              }
+            ]
+          },
+          {
+            "names": [
+              "personality"
+            ],
+            "action": "SCMP_ACT_ALLOW",
+            "args": [
+              {
+                "index": 0,
+                "value": 0,
+                "op": "SCMP_CMP_EQ"
+              }
+            ]
+          },
+          {
+            "names": [
+              "personality"
+            ],
+            "action": "SCMP_ACT_ALLOW",
+            "args": [
+              {
+                "index": 0,
+                "value": 8,
+                "op": "SCMP_CMP_EQ"
+              }
+            ]
+          },
+          {
+            "names": [
+              "personality"
+            ],
+            "action": "SCMP_ACT_ALLOW",
+            "args": [
+              {
+                "index": 0,
+                "value": 131072,
+                "op": "SCMP_CMP_EQ"
+              }
+            ]
+          },
+          {
+            "names": [
+              "personality"
+            ],
+            "action": "SCMP_ACT_ALLOW",
+            "args": [
+              {
+                "index": 0,
+                "value": 131080,
+                "op": "SCMP_CMP_EQ"
+              }
+            ]
+          },
+          {
+            "names": [
+              "personality"
+            ],
+            "action": "SCMP_ACT_ALLOW",
+            "args": [
+              {
+                "index": 0,
+                "value": 4294967295,
+                "op": "SCMP_CMP_EQ"
+              }
+            ]
+          },
+          {
+            "names": [
+              "process_vm_readv",
+              "process_vm_writev",
+              "ptrace"
+            ],
+            "action": "SCMP_ACT_ALLOW"
+          },
+          {
+            "names": [
+              "arch_prctl",
+              "modify_ldt"
+            ],
+            "action": "SCMP_ACT_ALLOW"
+          },
+          {
+            "names": [
+              "chroot"
+            ],
+            "action": "SCMP_ACT_ALLOW"
+          },
+          {
+            "names": [
+              "clone"
+            ],
+            "action": "SCMP_ACT_ALLOW",
+            "args": [
+              {
+                "index": 0,
+                "value": 2114060288,
+                "op": "SCMP_CMP_MASKED_EQ"
+              }
+            ]
+          },
+          {
+            "names": [
+              "clone3"
+            ],
+            "action": "SCMP_ACT_ERRNO",
+            "errnoRet": 38
+          },
+          {
+            "names": [
+              "sysinfo"
+            ],
+            "action": "SCMP_ACT_NOTIFY"
+          },
+          {
+            "names": [
+              "openat"
+            ],
+            "action": "SCMP_ACT_NOTIFY"
+          },
+          {
+            "names": [
+              "openat2"
+            ],
+            "action": "SCMP_ACT_NOTIFY"
+          },
+          {
+            "names": [
+              "statx"
+            ],
+            "action": "SCMP_ACT_NOTIFY"
+          },
+          {
+            "names": [
+              "getdents64"
+            ],
+            "action": "SCMP_ACT_NOTIFY"
+          }
+        ]
+      },
+      "mounts": "Defaulted container \"app\" out of: app, init-probe (init)\nROOT overlay\nFS 14\nCPU_DEVICE 102760689\nCPU_MOUNT 0:25329\nMemTotal:          262144 kB\n",
+      "handler": "sysrunc",
+      "checkedAt": 1797996640.7116983
+    },
+    {
+      "pod": "sysrunc-adapter-seccomp-deny-1223-66c4c7db5c-hgmm4",
+      "uid": "65cbd1a6-1e28-491e-b861-c0221dfde114",
+      "mode": "deny",
+      "container": {
+        "allocatedResources": {
+          "cpu": "1",
+          "memory": "256Mi"
+        },
+        "containerID": "containerd://da158fb112aa9f431ea834c23a8ab4d994f609e61b0e463e7408094bc861c357",
+        "image": "ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:probe-seccomp-free-20261223",
+        "imageID": "ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc@sha256:b0ccb0304a9d3a47307b4d3ee1fbfa6761192908c64c5186c9c2128b9b8ef37d",
+        "lastState": {},
+        "name": "app",
+        "ready": true,
+        "resources": {
+          "limits": {
+            "cpu": "1",
+            "memory": "256Mi"
+          },
+          "requests": {
+            "cpu": "1",
+            "memory": "256Mi"
+          }
+        },
+        "restartCount": 0,
+        "started": true,
+        "state": {
+          "running": {
+            "startedAt": "2026-12-23T03:30:04Z"
+          }
+        },
+        "user": {
+          "linux": {
+            "gid": 0,
+            "supplementalGroups": [
+              0,
+              10
+            ],
+            "uid": 0
+          }
+        },
+        "volumeMounts": [
+          {
+            "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
+            "name": "kube-api-access-lbcvv",
+            "readOnly": true,
+            "recursiveReadOnly": "Disabled"
+          }
+        ]
+      },
+      "profile": {
+        "localhostProfile": "adapter-accept-deny-sysinfo.json",
+        "type": "Localhost"
+      },
+      "initProbe": null,
+      "pid1Probe": "pid=1 seccomp=2 sysinfo_rc=-1 errno=13 totalram=0\n",
+      "execProbe": "pid=25 seccomp=2 sysinfo_rc=-1 errno=13 totalram=0\n",
+      "ociSeccomp": {
+        "defaultAction": "SCMP_ACT_ALLOW",
+        "listenerPath": "/run/sysrunc/sysfs-seccomp.sock",
+        "syscalls": [
+          {
+            "names": [
+              "sysinfo"
+            ],
+            "action": "SCMP_ACT_ERRNO",
+            "errnoRet": 13
+          },
+          {
+            "names": [
+              "mount"
+            ],
+            "action": "SCMP_ACT_NOTIFY"
+          },
+          {
+            "names": [
+              "umount2"
+            ],
+            "action": "SCMP_ACT_NOTIFY"
+          },
+          {
+            "names": [
+              "openat"
+            ],
+            "action": "SCMP_ACT_NOTIFY"
+          },
+          {
+            "names": [
+              "openat2"
+            ],
+            "action": "SCMP_ACT_NOTIFY"
+          },
+          {
+            "names": [
+              "statx"
+            ],
+            "action": "SCMP_ACT_NOTIFY"
+          },
+          {
+            "names": [
+              "getdents64"
+            ],
+            "action": "SCMP_ACT_NOTIFY"
+          }
+        ]
+      },
+      "mounts": "ROOT overlay\nFS 14\nCPU_DEVICE 102760698\nCPU_MOUNT 0:25338\nMemTotal:          262144 kB\n",
+      "handler": "sysrunc",
+      "checkedAt": 1797996643.8640413
+    },
+    {
+      "pod": "sysrunc-adapter-seccomp-fs-1223-5889f97c74-ghjc7",
+      "uid": "a36664e9-43a2-4ecf-ab0a-1ffc2996dede",
+      "mode": "fs",
+      "container": {
+        "allocatedResources": {
+          "cpu": "1",
+          "memory": "256Mi"
+        },
+        "containerID": "containerd://e6bac1e7d0f75829b6a6fdd2cc80c66467365440904f03464fc1159051e2c620",
+        "image": "ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:probe-seccomp-free-20261223",
+        "imageID": "ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc@sha256:b0ccb0304a9d3a47307b4d3ee1fbfa6761192908c64c5186c9c2128b9b8ef37d",
+        "lastState": {},
+        "name": "app",
+        "ready": true,
+        "resources": {
+          "limits": {
+            "cpu": "1",
+            "memory": "256Mi"
+          },
+          "requests": {
+            "cpu": "1",
+            "memory": "256Mi"
+          }
+        },
+        "restartCount": 0,
+        "started": true,
+        "state": {
+          "running": {
+            "startedAt": "2026-12-23T03:30:04Z"
+          }
+        },
+        "user": {
+          "linux": {
+            "gid": 0,
+            "supplementalGroups": [
+              0,
+              10
+            ],
+            "uid": 0
+          }
+        },
+        "volumeMounts": [
+          {
+            "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
+            "name": "kube-api-access-klnjk",
+            "readOnly": true,
+            "recursiveReadOnly": "Disabled"
+          }
+        ]
+      },
+      "profile": null,
+      "initProbe": null,
+      "pid1Probe": "pid=1 seccomp=2 sysinfo_rc=0 errno=0 totalram=268435456\n",
+      "execProbe": "pid=26 seccomp=2 sysinfo_rc=0 errno=0 totalram=268435456\n",
+      "ociSeccomp": {
+        "defaultAction": "SCMP_ACT_ALLOW",
+        "listenerPath": "/run/sysrunc/sysfs-seccomp.sock",
+        "syscalls": [
+          {
+            "names": [
+              "mount"
+            ],
+            "action": "SCMP_ACT_NOTIFY"
+          },
+          {
+            "names": [
+              "umount2"
+            ],
+            "action": "SCMP_ACT_NOTIFY"
+          },
+          {
+            "names": [
+              "sysinfo"
+            ],
+            "action": "SCMP_ACT_NOTIFY"
+          },
+          {
+            "names": [
+              "openat"
+            ],
+            "action": "SCMP_ACT_NOTIFY"
+          },
+          {
+            "names": [
+              "openat2"
+            ],
+            "action": "SCMP_ACT_NOTIFY"
+          },
+          {
+            "names": [
+              "statx"
+            ],
+            "action": "SCMP_ACT_NOTIFY"
+          },
+          {
+            "names": [
+              "getdents64"
+            ],
+            "action": "SCMP_ACT_NOTIFY"
+          }
+        ]
+      },
+      "mounts": "ROOT overlay\nFS 14\nCPU_DEVICE 108003538\nCPU_MOUNT 0:26578\nMemTotal:          262144 kB\n",
+      "handler": "sysrunc",
+      "checkedAt": 1797996647.005041
+    },
+    {
+      "pod": "sysrunc-adapter-seccomp-plain-1223-6b975d75c9-zwqlb",
+      "uid": "8458141a-bffe-4545-8dee-86a179b83156",
+      "mode": "plain",
+      "container": {
+        "allocatedResources": {
+          "cpu": "1",
+          "memory": "256Mi"
+        },
+        "containerID": "containerd://c9ff2f0ecbad5d62ece58d3981e57219298c7319e2d99edd1cc39ab6d3646ce7",
+        "image": "ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:probe-seccomp-free-20261223",
+        "imageID": "ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc@sha256:b0ccb0304a9d3a47307b4d3ee1fbfa6761192908c64c5186c9c2128b9b8ef37d",
+        "lastState": {},
+        "name": "app",
+        "ready": true,
+        "resources": {
+          "limits": {
+            "cpu": "1",
+            "memory": "256Mi"
+          },
+          "requests": {
+            "cpu": "1",
+            "memory": "256Mi"
+          }
+        },
+        "restartCount": 0,
+        "started": true,
+        "state": {
+          "running": {
+            "startedAt": "2026-12-23T03:30:04Z"
+          }
+        },
+        "user": {
+          "linux": {
+            "gid": 0,
+            "supplementalGroups": [
+              0,
+              10
+            ],
+            "uid": 0
+          }
+        },
+        "volumeMounts": [
+          {
+            "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
+            "name": "kube-api-access-j9rm7",
+            "readOnly": true,
+            "recursiveReadOnly": "Disabled"
+          }
+        ]
+      },
+      "profile": {
+        "type": "RuntimeDefault"
+      },
+      "initProbe": null,
+      "pid1Probe": "pid=1 seccomp=2 sysinfo_rc=0 errno=0 totalram=64980594688\n",
+      "execProbe": "pid=7 seccomp=2 sysinfo_rc=0 errno=0 totalram=64980594688\n",
+      "ociSeccomp": {
+        "defaultAction": "SCMP_ACT_ERRNO",
+        "architectures": [
+          "SCMP_ARCH_X86_64",
+          "SCMP_ARCH_X86",
+          "SCMP_ARCH_X32"
+        ],
+        "syscalls": [
+          {
+            "names": [
+              "accept",
+              "accept4",
+              "access",
+              "adjtimex",
+              "alarm",
+              "bind",
+              "brk",
+              "cachestat",
+              "capget",
+              "capset",
+              "chdir",
+              "chmod",
+              "chown",
+              "chown32",
+              "clock_adjtime",
+              "clock_adjtime64",
+              "clock_getres",
+              "clock_getres_time64",
+              "clock_gettime",
+              "clock_gettime64",
+              "clock_nanosleep",
+              "clock_nanosleep_time64",
+              "close",
+              "close_range",
+              "connect",
+              "copy_file_range",
+              "creat",
+              "dup",
+              "dup2",
+              "dup3",
+              "epoll_create",
+              "epoll_create1",
+              "epoll_ctl",
+              "epoll_ctl_old",
+              "epoll_pwait",
+              "epoll_pwait2",
+              "epoll_wait",
+              "epoll_wait_old",
+              "eventfd",
+              "eventfd2",
+              "execve",
+              "execveat",
+              "exit",
+              "exit_group",
+              "faccessat",
+              "faccessat2",
+              "fadvise64",
+              "fadvise64_64",
+              "fallocate",
+              "fanotify_mark",
+              "fchdir",
+              "fchmod",
+              "fchmodat",
+              "fchmodat2",
+              "fchown",
+              "fchown32",
+              "fchownat",
+              "fcntl",
+              "fcntl64",
+              "fdatasync",
+              "fgetxattr",
+              "flistxattr",
+              "flock",
+              "fork",
+              "fremovexattr",
+              "fsetxattr",
+              "fstat",
+              "fstat64",
+              "fstatat64",
+              "fstatfs",
+              "fstatfs64",
+              "fsync",
+              "ftruncate",
+              "ftruncate64",
+              "futex",
+              "futex_requeue",
+              "futex_time64",
+              "futex_wait",
+              "futex_waitv",
+              "futex_wake",
+              "futimesat",
+              "getcpu",
+              "getcwd",
+              "getdents",
+              "getdents64",
+              "getegid",
+              "getegid32",
+              "geteuid",
+              "geteuid32",
+              "getgid",
+              "getgid32",
+              "getgroups",
+              "getgroups32",
+              "getitimer",
+              "getpeername",
+              "getpgid",
+              "getpgrp",
+              "getpid",
+              "getppid",
+              "getpriority",
+              "getrandom",
+              "getresgid",
+              "getresgid32",
+              "getresuid",
+              "getresuid32",
+              "getrlimit",
+              "get_robust_list",
+              "getrusage",
+              "getsid",
+              "getsockname",
+              "getsockopt",
+              "get_thread_area",
+              "gettid",
+              "gettimeofday",
+              "getuid",
+              "getuid32",
+              "getxattr",
+              "getxattrat",
+              "inotify_add_watch",
+              "inotify_init",
+              "inotify_init1",
+              "inotify_rm_watch",
+              "io_cancel",
+              "ioctl",
+              "io_destroy",
+              "io_getevents",
+              "io_pgetevents",
+              "io_pgetevents_time64",
+              "ioprio_get",
+              "ioprio_set",
+              "io_setup",
+              "io_submit",
+              "ipc",
+              "kill",
+              "landlock_add_rule",
+              "landlock_create_ruleset",
+              "landlock_restrict_self",
+              "lchown",
+              "lchown32",
+              "lgetxattr",
+              "link",
+              "linkat",
+              "listen",
+              "listmount",
+              "listxattr",
+              "listxattrat",
+              "llistxattr",
+              "_llseek",
+              "lremovexattr",
+              "lseek",
+              "lsetxattr",
+              "lsm_get_self_attr",
+              "lsm_list_modules",
+              "lsm_set_self_attr",
+              "lstat",
+              "lstat64",
+              "madvise",
+              "membarrier",
+              "memfd_create",
+              "memfd_secret",
+              "mincore",
+              "mkdir",
+              "mkdirat",
+              "mknod",
+              "mknodat",
+              "mlock",
+              "mlock2",
+              "mlockall",
+              "map_shadow_stack",
+              "mmap",
+              "mmap2",
+              "mprotect",
+              "mq_getsetattr",
+              "mq_notify",
+              "mq_open",
+              "mq_timedreceive",
+              "mq_timedreceive_time64",
+              "mq_timedsend",
+              "mq_timedsend_time64",
+              "mq_unlink",
+              "mremap",
+              "mseal",
+              "msgctl",
+              "msgget",
+              "msgrcv",
+              "msgsnd",
+              "msync",
+              "munlock",
+              "munlockall",
+              "munmap",
+              "name_to_handle_at",
+              "nanosleep",
+              "newfstatat",
+              "_newselect",
+              "open",
+              "openat",
+              "openat2",
+              "pause",
+              "pidfd_open",
+              "pidfd_send_signal",
+              "pipe",
+              "pipe2",
+              "pkey_alloc",
+              "pkey_free",
+              "pkey_mprotect",
+              "poll",
+              "ppoll",
+              "ppoll_time64",
+              "prctl",
+              "pread64",
+              "preadv",
+              "preadv2",
+              "prlimit64",
+              "process_mrelease",
+              "pselect6",
+              "pselect6_time64",
+              "pwrite64",
+              "pwritev",
+              "pwritev2",
+              "read",
+              "readahead",
+              "readlink",
+              "readlinkat",
+              "readv",
+              "recv",
+              "recvfrom",
+              "recvmmsg",
+              "recvmmsg_time64",
+              "recvmsg",
+              "remap_file_pages",
+              "removexattr",
+              "removexattrat",
+              "rename",
+              "renameat",
+              "renameat2",
+              "restart_syscall",
+              "rmdir",
+              "rseq",
+              "rt_sigaction",
+              "rt_sigpending",
+              "rt_sigprocmask",
+              "rt_sigqueueinfo",
+              "rt_sigreturn",
+              "rt_sigsuspend",
+              "rt_sigtimedwait",
+              "rt_sigtimedwait_time64",
+              "rt_tgsigqueueinfo",
+              "sched_getaffinity",
+              "sched_getattr",
+              "sched_getparam",
+              "sched_get_priority_max",
+              "sched_get_priority_min",
+              "sched_getscheduler",
+              "sched_rr_get_interval",
+              "sched_rr_get_interval_time64",
+              "sched_setaffinity",
+              "sched_setattr",
+              "sched_setparam",
+              "sched_setscheduler",
+              "sched_yield",
+              "seccomp",
+              "select",
+              "semctl",
+              "semget",
+              "semop",
+              "semtimedop",
+              "semtimedop_time64",
+              "send",
+              "sendfile",
+              "sendfile64",
+              "sendmmsg",
+              "sendmsg",
+              "sendto",
+              "setfsgid",
+              "setfsgid32",
+              "setfsuid",
+              "setfsuid32",
+              "setgid",
+              "setgid32",
+              "setgroups",
+              "setgroups32",
+              "setitimer",
+              "setpgid",
+              "setpriority",
+              "setregid",
+              "setregid32",
+              "setresgid",
+              "setresgid32",
+              "setresuid",
+              "setresuid32",
+              "setreuid",
+              "setreuid32",
+              "setrlimit",
+              "set_robust_list",
+              "setsid",
+              "setsockopt",
+              "set_thread_area",
+              "set_tid_address",
+              "setuid",
+              "setuid32",
+              "setxattr",
+              "setxattrat",
+              "shmat",
+              "shmctl",
+              "shmdt",
+              "shmget",
+              "shutdown",
+              "sigaltstack",
+              "signalfd",
+              "signalfd4",
+              "sigprocmask",
+              "sigreturn",
+              "socketcall",
+              "socketpair",
+              "splice",
+              "stat",
+              "stat64",
+              "statfs",
+              "statfs64",
+              "statmount",
+              "statx",
+              "symlink",
+              "symlinkat",
+              "sync",
+              "sync_file_range",
+              "syncfs",
+              "sysinfo",
+              "tee",
+              "tgkill",
+              "time",
+              "timer_create",
+              "timer_delete",
+              "timer_getoverrun",
+              "timer_gettime",
+              "timer_gettime64",
+              "timer_settime",
+              "timer_settime64",
+              "timerfd_create",
+              "timerfd_gettime",
+              "timerfd_gettime64",
+              "timerfd_settime",
+              "timerfd_settime64",
+              "times",
+              "tkill",
+              "truncate",
+              "truncate64",
+              "ugetrlimit",
+              "umask",
+              "uname",
+              "unlink",
+              "unlinkat",
+              "uretprobe",
+              "utime",
+              "utimensat",
+              "utimensat_time64",
+              "utimes",
+              "vfork",
+              "vmsplice",
+              "wait4",
+              "waitid",
+              "waitpid",
+              "write",
+              "writev"
+            ],
+            "action": "SCMP_ACT_ALLOW"
+          },
+          {
+            "names": [
+              "socket"
+            ],
+            "action": "SCMP_ACT_ALLOW",
+            "args": [
+              {
+                "index": 0,
+                "value": 38,
+                "op": "SCMP_CMP_LT"
+              }
+            ]
+          },
+          {
+            "names": [
+              "socket"
+            ],
+            "action": "SCMP_ACT_ALLOW",
+            "args": [
+              {
+                "index": 0,
+                "value": 39,
+                "op": "SCMP_CMP_EQ"
+              }
+            ]
+          },
+          {
+            "names": [
+              "socket"
+            ],
+            "action": "SCMP_ACT_ALLOW",
+            "args": [
+              {
+                "index": 0,
+                "value": 40,
+                "op": "SCMP_CMP_GT"
+              }
+            ]
+          },
+          {
+            "names": [
+              "personality"
+            ],
+            "action": "SCMP_ACT_ALLOW",
+            "args": [
+              {
+                "index": 0,
+                "value": 0,
+                "op": "SCMP_CMP_EQ"
+              }
+            ]
+          },
+          {
+            "names": [
+              "personality"
+            ],
+            "action": "SCMP_ACT_ALLOW",
+            "args": [
+              {
+                "index": 0,
+                "value": 8,
+                "op": "SCMP_CMP_EQ"
+              }
+            ]
+          },
+          {
+            "names": [
+              "personality"
+            ],
+            "action": "SCMP_ACT_ALLOW",
+            "args": [
+              {
+                "index": 0,
+                "value": 131072,
+                "op": "SCMP_CMP_EQ"
+              }
+            ]
+          },
+          {
+            "names": [
+              "personality"
+            ],
+            "action": "SCMP_ACT_ALLOW",
+            "args": [
+              {
+                "index": 0,
+                "value": 131080,
+                "op": "SCMP_CMP_EQ"
+              }
+            ]
+          },
+          {
+            "names": [
+              "personality"
+            ],
+            "action": "SCMP_ACT_ALLOW",
+            "args": [
+              {
+                "index": 0,
+                "value": 4294967295,
+                "op": "SCMP_CMP_EQ"
+              }
+            ]
+          },
+          {
+            "names": [
+              "process_vm_readv",
+              "process_vm_writev",
+              "ptrace"
+            ],
+            "action": "SCMP_ACT_ALLOW"
+          },
+          {
+            "names": [
+              "arch_prctl",
+              "modify_ldt"
+            ],
+            "action": "SCMP_ACT_ALLOW"
+          },
+          {
+            "names": [
+              "chroot"
+            ],
+            "action": "SCMP_ACT_ALLOW"
+          },
+          {
+            "names": [
+              "clone"
+            ],
+            "action": "SCMP_ACT_ALLOW",
+            "args": [
+              {
+                "index": 0,
+                "value": 2114060288,
+                "op": "SCMP_CMP_MASKED_EQ"
+              }
+            ]
+          },
+          {
+            "names": [
+              "clone3"
+            ],
+            "action": "SCMP_ACT_ERRNO",
+            "errnoRet": 38
+          }
+        ]
+      },
+      "mounts": "ROOT overlay\nFS 0\nCPU_DEVICE 108003530\nMemTotal:       63457612 kB\n",
+      "handler": "sysrunc",
+      "checkedAt": 1797996650.5810862
+    }
+  ],
+  "stability": {
+    "seconds": 36.245365381240845,
+    "before": {
+      "sysrunc-adapter-seccomp-default-1223-647f4f8f48-hc9xq": {
+        "uid": "b59e8a88-996a-407c-8332-6f040fd8d626",
+        "containers": [
+          [
+            "app",
+            "containerd://33f14ace79446591ebe80154baca6c0c59c40cf001a8dbef44e93102679af4c1",
+            0
+          ]
+        ]
+      },
+      "sysrunc-adapter-seccomp-deny-1223-66c4c7db5c-hgmm4": {
+        "uid": "65cbd1a6-1e28-491e-b861-c0221dfde114",
+        "containers": [
+          [
+            "app",
+            "containerd://da158fb112aa9f431ea834c23a8ab4d994f609e61b0e463e7408094bc861c357",
+            0
+          ]
+        ]
+      },
+      "sysrunc-adapter-seccomp-fs-1223-5889f97c74-ghjc7": {
+        "uid": "a36664e9-43a2-4ecf-ab0a-1ffc2996dede",
+        "containers": [
+          [
+            "app",
+            "containerd://e6bac1e7d0f75829b6a6fdd2cc80c66467365440904f03464fc1159051e2c620",
+            0
+          ]
+        ]
+      },
+      "sysrunc-adapter-seccomp-plain-1223-6b975d75c9-zwqlb": {
+        "uid": "8458141a-bffe-4545-8dee-86a179b83156",
+        "containers": [
+          [
+            "app",
+            "containerd://c9ff2f0ecbad5d62ece58d3981e57219298c7319e2d99edd1cc39ab6d3646ce7",
+            0
+          ]
+        ]
+      }
+    },
+    "after": {
+      "sysrunc-adapter-seccomp-default-1223-647f4f8f48-hc9xq": {
+        "uid": "b59e8a88-996a-407c-8332-6f040fd8d626",
+        "containers": [
+          [
+            "app",
+            "containerd://33f14ace79446591ebe80154baca6c0c59c40cf001a8dbef44e93102679af4c1",
+            0
+          ]
+        ]
+      },
+      "sysrunc-adapter-seccomp-deny-1223-66c4c7db5c-hgmm4": {
+        "uid": "65cbd1a6-1e28-491e-b861-c0221dfde114",
+        "containers": [
+          [
+            "app",
+            "containerd://da158fb112aa9f431ea834c23a8ab4d994f609e61b0e463e7408094bc861c357",
+            0
+          ]
+        ]
+      },
+      "sysrunc-adapter-seccomp-fs-1223-5889f97c74-ghjc7": {
+        "uid": "a36664e9-43a2-4ecf-ab0a-1ffc2996dede",
+        "containers": [
+          [
+            "app",
+            "containerd://e6bac1e7d0f75829b6a6fdd2cc80c66467365440904f03464fc1159051e2c620",
+            0
+          ]
+        ]
+      },
+      "sysrunc-adapter-seccomp-plain-1223-6b975d75c9-zwqlb": {
+        "uid": "8458141a-bffe-4545-8dee-86a179b83156",
+        "containers": [
+          [
+            "app",
+            "containerd://c9ff2f0ecbad5d62ece58d3981e57219298c7319e2d99edd1cc39ab6d3646ce7",
+            0
+          ]
+        ]
+      }
+    },
+    "passed": true
+  },
+  "originalPods": {
+    "selected": [
+      "default/oowy-rocky-proc-systemd-fresh-218",
+      "default/oowy-rockylinux-crun-proc-resource-218",
+      "default/oowy-rockylinux-default-runc-rootfs-218",
+      "default/oowy-rockylinux-proc-resource-218",
+      "default/oowy-rockylinux-varrun-rootfs-218",
+      "default/oowy-ubuntu-crun-proc-resource-218",
+      "default/oowy-ubuntu-default-runc-rootfs-218",
+      "default/oowy-ubuntu-proc-resource-218",
+      "default/oowy-ubuntu-proc-systemd-fresh-218",
+      "default/oowy-ubuntu-varrun-rootfs-218",
+      "default/sysrunc-crun-adapter-nginx-218",
+      "default/sysrunc-crun-direct-nginx-218",
+      "default/sysrunc-crun-fs-nginx-218",
+      "default/sysrunc-crun-oowy-rocky-no-userns-218",
+      "default/sysrunc-crun-oowy-rocky-userns-218",
+      "default/sysrunc-crun-oowy-ubuntu-no-userns-218",
+      "default/sysrunc-crun-oowy-ubuntu-userns-218",
+      "default/sysrunc-crun-refresh-rocky-no-userns-218",
+      "default/sysrunc-crun-refresh-rocky-userns-218",
+      "default/sysrunc-crun-refresh-ubuntu-no-userns-218",
+      "default/sysrunc-crun-refresh-ubuntu-userns-218",
+      "default/sysrunc-crun-rootfs-nginx-218",
+      "default/sysrunc-default-runc-fs-seccomp-218",
+      "default/sysrunc-default-runc-plain-after-snapshotter-218",
+      "default/sysrunc-deployment-disk-1214-218-77b6b4f87c-hznjv",
+      "default/sysrunc-direct-disk-live-1214-218",
+      "default/sysrunc-hostnet-sysctl-guard-218",
+      "default/sysrunc-hostnet-sysctl-unconfined-218",
+      "default/sysrunc-klipper-ro-probe-218",
+      "default/sysrunc-klipper-rootfs-probe-218",
+      "default/sysrunc-manual-k3s-1-218-1222-5c5578597f-n65fz",
+      "default/sysrunc-manual-k3s-2-218-1222-7f499b5bdd-4wdrl",
+      "default/sysrunc-manual-rocky-218-1222-897dcfd6-q9j5d",
+      "default/sysrunc-manual-ubuntu-218-1222-7f56564f59-f5jxk",
+      "default/sysrunc-manual-ubuntu-nofs-218-1222-7fd6b7d8bc-6dc6j",
+      "default/sysrunc-no-runc-final-rocky-rootfs-218",
+      "default/sysrunc-no-runc-final-rocky-userns-218",
+      "default/sysrunc-no-runc-final-ubuntu-rootfs-218",
+      "default/sysrunc-no-runc-final-ubuntu-userns-218",
+      "default/sysrunc-no-runc-rocky-userns-218",
+      "default/sysrunc-no-runc-ubuntu-userns-218",
+      "default/sysrunc-oci-sysctl-userns-218",
+      "default/sysrunc-oowy-rocky-docker-recheck-218",
+      "default/sysrunc-oowy-ubuntu-default-218-5656794c6f-bsxlc",
+      "default/sysrunc-ov-false-host-1223-7474f74b69-6n8pq",
+      "default/sysrunc-ov-false-userns-1223-69668cc9d9-f6qmv",
+      "default/sysrunc-ov-fs-host-1223-57cbc4f77d-gktjz",
+      "default/sysrunc-ov-fs-userns-1223-76b79cddf8-8s5dw",
+      "default/sysrunc-ov-plain-host-1223-6df99bdc86-46lzt",
+      "default/sysrunc-ov-plain-userns-1223-d9b465858-htlx2",
+      "default/sysrunc-ov-rocky-1223-5c4f4ffc8-knhfc",
+      "default/sysrunc-ov-rootfs-host-1223-55f68465f-t5nmv",
+      "default/sysrunc-ov-rootfs-userns-1223-569cdbb7d9-6vnb2",
+      "default/sysrunc-ov-ubuntu-1223-6d9c8f749b-l6fdd",
+      "default/sysrunc-overlay-k3s-1223-67c5579df6-qklz7",
+      "default/sysrunc-package-plain-218",
+      "default/sysrunc-private-net-sysctl-guard-218",
+      "default/sysrunc-private-net-userns-sysctl-218",
+      "default/sysrunc-refactor-ubuntu-rootfs-218",
+      "default/sysrunc-standalone-k3s-218-66bcfb44c7-td7fl",
+      "default/sysrunc-standalone-k3s-disk-218-76f9b57bb4-ch56k",
+      "default/sysrunc-varrun-final-218",
+      "k3k-console-164315/sysrunc-crun-k3s-rootfs-218"
+    ],
+    "changes": [
+      {
+        "pod": "default/sysrunc-overlay-k3s-1223-67c5579df6-qklz7",
+        "before": {
+          "uid": "cfc9485f-e4c4-43b3-b394-348c3824efc7",
+          "containers": [
+            [
+              "k3s-server",
+              true,
+              1,
+              "containerd://c2a6dd0c5e93202f5910c41d14b93c4047db566e06269797ea9decad0c844904"
+            ],
+            [
+              "sysrunc-rootfs",
+              true,
+              0,
+              "containerd://d4282208131f86ccda153dfb0a253d73a718be73c3b529c12659f0d6c4b262b6"
+            ]
+          ]
+        },
+        "after": {
+          "uid": "cfc9485f-e4c4-43b3-b394-348c3824efc7",
+          "containers": [
+            [
+              "k3s-server",
+              true,
+              2,
+              "containerd://95160f89175260d3dab21fb4befde1cdbf19c9fd7dd057bd5a182c311e3accc1"
+            ],
+            [
+              "sysrunc-rootfs",
+              true,
+              0,
+              "containerd://d4282208131f86ccda153dfb0a253d73a718be73c3b529c12659f0d6c4b262b6"
+            ]
+          ]
+        }
+      }
+    ]
+  },
+  "podDryRun": [
+    {
+      "apiVersion": "v1",
+      "kind": "Pod",
+      "metadata": {
+        "annotations": {
+          "sysrunc.io/fs": "true"
+        },
+        "creationTimestamp": "2026-12-23T03:30:55Z",
+        "generation": 1,
+        "labels": {
+          "app": "sysrunc-adapter-seccomp-fs-1223",
+          "probe-mode": "fs",
+          "sysrunc-test": "adapter-seccomp-1223"
+        },
+        "name": "sysrunc-adapter-seccomp-fs-1223-dryrun",
+        "namespace": "default",
+        "uid": "dfd29ad7-5a44-4405-9f18-b7afbdf44732"
+      },
+      "spec": {
+        "containers": [
+          {
+            "command": [
+              "/usr/local/bin/seccomp-probe",
+              "fs",
+              "hold"
+            ],
+            "image": "ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:probe-seccomp-free-20261223",
+            "imagePullPolicy": "IfNotPresent",
+            "name": "app",
+            "resources": {
+              "limits": {
+                "cpu": "1",
+                "memory": "256Mi"
+              },
+              "requests": {
+                "cpu": "1",
+                "memory": "256Mi"
+              }
+            },
+            "terminationMessagePath": "/dev/termination-log",
+            "terminationMessagePolicy": "File",
+            "volumeMounts": [
+              {
+                "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
+                "name": "kube-api-access-49f79",
+                "readOnly": true
+              }
+            ]
+          }
+        ],
+        "dnsPolicy": "ClusterFirst",
+        "enableServiceLinks": true,
+        "preemptionPolicy": "PreemptLowerPriority",
+        "priority": 0,
+        "restartPolicy": "Always",
+        "runtimeClassName": "sysrunc",
+        "schedulerName": "default-scheduler",
+        "securityContext": {},
+        "serviceAccount": "default",
+        "serviceAccountName": "default",
+        "terminationGracePeriodSeconds": 30,
+        "tolerations": [
+          {
+            "effect": "NoExecute",
+            "key": "node.kubernetes.io/not-ready",
+            "operator": "Exists",
+            "tolerationSeconds": 300
+          },
+          {
+            "effect": "NoExecute",
+            "key": "node.kubernetes.io/unreachable",
+            "operator": "Exists",
+            "tolerationSeconds": 300
+          }
+        ],
+        "volumes": [
+          {
+            "name": "kube-api-access-49f79",
+            "projected": {
+              "defaultMode": 420,
+              "sources": [
+                {
+                  "serviceAccountToken": {
+                    "expirationSeconds": 3607,
+                    "path": "token"
+                  }
+                },
+                {
+                  "configMap": {
+                    "items": [
+                      {
+                        "key": "ca.crt",
+                        "path": "ca.crt"
+                      }
+                    ],
+                    "name": "kube-root-ca.crt"
+                  }
+                },
+                {
+                  "downwardAPI": {
+                    "items": [
+                      {
+                        "fieldRef": {
+                          "apiVersion": "v1",
+                          "fieldPath": "metadata.namespace"
+                        },
+                        "path": "namespace"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "status": {
+        "phase": "Pending",
+        "qosClass": "Guaranteed"
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Pod",
+      "metadata": {
+        "annotations": {
+          "sysrunc.io/fs": "true"
+        },
+        "creationTimestamp": "2026-12-23T03:30:55Z",
+        "generation": 1,
+        "labels": {
+          "app": "sysrunc-adapter-seccomp-default-1223",
+          "probe-mode": "default",
+          "sysrunc-test": "adapter-seccomp-1223"
+        },
+        "name": "sysrunc-adapter-seccomp-default-1223-dryrun",
+        "namespace": "default",
+        "uid": "4fd34aaa-e00e-4e14-9360-f6555a17ac61"
+      },
+      "spec": {
+        "containers": [
+          {
+            "command": [
+              "/usr/local/bin/seccomp-probe",
+              "fs",
+              "hold"
+            ],
+            "image": "ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:probe-seccomp-free-20261223",
+            "imagePullPolicy": "IfNotPresent",
+            "name": "app",
+            "resources": {
+              "limits": {
+                "cpu": "1",
+                "memory": "256Mi"
+              },
+              "requests": {
+                "cpu": "1",
+                "memory": "256Mi"
+              }
+            },
+            "terminationMessagePath": "/dev/termination-log",
+            "terminationMessagePolicy": "File",
+            "volumeMounts": [
+              {
+                "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
+                "name": "kube-api-access-vdww9",
+                "readOnly": true
+              }
+            ]
+          }
+        ],
+        "dnsPolicy": "ClusterFirst",
+        "enableServiceLinks": true,
+        "initContainers": [
+          {
+            "command": [
+              "/usr/local/bin/seccomp-probe",
+              "fs"
+            ],
+            "image": "ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:probe-seccomp-free-20261223",
+            "imagePullPolicy": "IfNotPresent",
+            "name": "init-probe",
+            "resources": {
+              "limits": {
+                "cpu": "1",
+                "memory": "256Mi"
+              },
+              "requests": {
+                "cpu": "1",
+                "memory": "256Mi"
+              }
+            },
+            "terminationMessagePath": "/dev/termination-log",
+            "terminationMessagePolicy": "File",
+            "volumeMounts": [
+              {
+                "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
+                "name": "kube-api-access-vdww9",
+                "readOnly": true
+              }
+            ]
+          }
+        ],
+        "preemptionPolicy": "PreemptLowerPriority",
+        "priority": 0,
+        "restartPolicy": "Always",
+        "runtimeClassName": "sysrunc",
+        "schedulerName": "default-scheduler",
+        "securityContext": {
+          "seccompProfile": {
+            "type": "RuntimeDefault"
+          }
+        },
+        "serviceAccount": "default",
+        "serviceAccountName": "default",
+        "terminationGracePeriodSeconds": 30,
+        "tolerations": [
+          {
+            "effect": "NoExecute",
+            "key": "node.kubernetes.io/not-ready",
+            "operator": "Exists",
+            "tolerationSeconds": 300
+          },
+          {
+            "effect": "NoExecute",
+            "key": "node.kubernetes.io/unreachable",
+            "operator": "Exists",
+            "tolerationSeconds": 300
+          }
+        ],
+        "volumes": [
+          {
+            "name": "kube-api-access-vdww9",
+            "projected": {
+              "defaultMode": 420,
+              "sources": [
+                {
+                  "serviceAccountToken": {
+                    "expirationSeconds": 3607,
+                    "path": "token"
+                  }
+                },
+                {
+                  "configMap": {
+                    "items": [
+                      {
+                        "key": "ca.crt",
+                        "path": "ca.crt"
+                      }
+                    ],
+                    "name": "kube-root-ca.crt"
+                  }
+                },
+                {
+                  "downwardAPI": {
+                    "items": [
+                      {
+                        "fieldRef": {
+                          "apiVersion": "v1",
+                          "fieldPath": "metadata.namespace"
+                        },
+                        "path": "namespace"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "status": {
+        "phase": "Pending",
+        "qosClass": "Guaranteed"
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Pod",
+      "metadata": {
+        "annotations": {
+          "sysrunc.io/fs": "true"
+        },
+        "creationTimestamp": "2026-12-23T03:30:55Z",
+        "generation": 1,
+        "labels": {
+          "app": "sysrunc-adapter-seccomp-deny-1223",
+          "probe-mode": "deny",
+          "sysrunc-test": "adapter-seccomp-1223"
+        },
+        "name": "sysrunc-adapter-seccomp-deny-1223-dryrun",
+        "namespace": "default",
+        "uid": "533546f5-3481-4121-86e2-d82629dd07f4"
+      },
+      "spec": {
+        "containers": [
+          {
+            "command": [
+              "/usr/local/bin/seccomp-probe",
+              "deny",
+              "hold"
+            ],
+            "image": "ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:probe-seccomp-free-20261223",
+            "imagePullPolicy": "IfNotPresent",
+            "name": "app",
+            "resources": {
+              "limits": {
+                "cpu": "1",
+                "memory": "256Mi"
+              },
+              "requests": {
+                "cpu": "1",
+                "memory": "256Mi"
+              }
+            },
+            "terminationMessagePath": "/dev/termination-log",
+            "terminationMessagePolicy": "File",
+            "volumeMounts": [
+              {
+                "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
+                "name": "kube-api-access-l2skp",
+                "readOnly": true
+              }
+            ]
+          }
+        ],
+        "dnsPolicy": "ClusterFirst",
+        "enableServiceLinks": true,
+        "preemptionPolicy": "PreemptLowerPriority",
+        "priority": 0,
+        "restartPolicy": "Always",
+        "runtimeClassName": "sysrunc",
+        "schedulerName": "default-scheduler",
+        "securityContext": {
+          "seccompProfile": {
+            "localhostProfile": "adapter-accept-deny-sysinfo.json",
+            "type": "Localhost"
+          }
+        },
+        "serviceAccount": "default",
+        "serviceAccountName": "default",
+        "terminationGracePeriodSeconds": 30,
+        "tolerations": [
+          {
+            "effect": "NoExecute",
+            "key": "node.kubernetes.io/not-ready",
+            "operator": "Exists",
+            "tolerationSeconds": 300
+          },
+          {
+            "effect": "NoExecute",
+            "key": "node.kubernetes.io/unreachable",
+            "operator": "Exists",
+            "tolerationSeconds": 300
+          }
+        ],
+        "volumes": [
+          {
+            "name": "kube-api-access-l2skp",
+            "projected": {
+              "defaultMode": 420,
+              "sources": [
+                {
+                  "serviceAccountToken": {
+                    "expirationSeconds": 3607,
+                    "path": "token"
+                  }
+                },
+                {
+                  "configMap": {
+                    "items": [
+                      {
+                        "key": "ca.crt",
+                        "path": "ca.crt"
+                      }
+                    ],
+                    "name": "kube-root-ca.crt"
+                  }
+                },
+                {
+                  "downwardAPI": {
+                    "items": [
+                      {
+                        "fieldRef": {
+                          "apiVersion": "v1",
+                          "fieldPath": "metadata.namespace"
+                        },
+                        "path": "namespace"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "status": {
+        "phase": "Pending",
+        "qosClass": "Guaranteed"
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Pod",
+      "metadata": {
+        "creationTimestamp": "2026-12-23T03:30:55Z",
+        "generation": 1,
+        "labels": {
+          "app": "sysrunc-adapter-seccomp-plain-1223",
+          "probe-mode": "plain",
+          "sysrunc-test": "adapter-seccomp-1223"
+        },
+        "name": "sysrunc-adapter-seccomp-plain-1223-dryrun",
+        "namespace": "default",
+        "uid": "ff0cdf7d-2a3e-4d0e-a311-8a9b5baa87ba"
+      },
+      "spec": {
+        "containers": [
+          {
+            "command": [
+              "/usr/local/bin/seccomp-probe",
+              "plain",
+              "hold"
+            ],
+            "image": "ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:probe-seccomp-free-20261223",
+            "imagePullPolicy": "IfNotPresent",
+            "name": "app",
+            "resources": {
+              "limits": {
+                "cpu": "1",
+                "memory": "256Mi"
+              },
+              "requests": {
+                "cpu": "1",
+                "memory": "256Mi"
+              }
+            },
+            "terminationMessagePath": "/dev/termination-log",
+            "terminationMessagePolicy": "File",
+            "volumeMounts": [
+              {
+                "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
+                "name": "kube-api-access-dt7lg",
+                "readOnly": true
+              }
+            ]
+          }
+        ],
+        "dnsPolicy": "ClusterFirst",
+        "enableServiceLinks": true,
+        "preemptionPolicy": "PreemptLowerPriority",
+        "priority": 0,
+        "restartPolicy": "Always",
+        "runtimeClassName": "sysrunc",
+        "schedulerName": "default-scheduler",
+        "securityContext": {
+          "seccompProfile": {
+            "type": "RuntimeDefault"
+          }
+        },
+        "serviceAccount": "default",
+        "serviceAccountName": "default",
+        "terminationGracePeriodSeconds": 30,
+        "tolerations": [
+          {
+            "effect": "NoExecute",
+            "key": "node.kubernetes.io/not-ready",
+            "operator": "Exists",
+            "tolerationSeconds": 300
+          },
+          {
+            "effect": "NoExecute",
+            "key": "node.kubernetes.io/unreachable",
+            "operator": "Exists",
+            "tolerationSeconds": 300
+          }
+        ],
+        "volumes": [
+          {
+            "name": "kube-api-access-dt7lg",
+            "projected": {
+              "defaultMode": 420,
+              "sources": [
+                {
+                  "serviceAccountToken": {
+                    "expirationSeconds": 3607,
+                    "path": "token"
+                  }
+                },
+                {
+                  "configMap": {
+                    "items": [
+                      {
+                        "key": "ca.crt",
+                        "path": "ca.crt"
+                      }
+                    ],
+                    "name": "kube-root-ca.crt"
+                  }
+                },
+                {
+                  "downwardAPI": {
+                    "items": [
+                      {
+                        "fieldRef": {
+                          "apiVersion": "v1",
+                          "fieldPath": "metadata.namespace"
+                        },
+                        "path": "namespace"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "status": {
+        "phase": "Pending",
+        "qosClass": "Guaranteed"
+      }
+    }
+  ],
+  "image": "ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:it-218-adapter-seccomp-v2-20261223",
+  "digest": "sha256:cd5bbf063f98d16b8d86b949bd063f55304334af6b33e4c19973f146c18fead7",
+  "innerHelmRevision": 3,
+  "sharedHostUpgraded": false,
+  "ociTests": "=== RUN   TestOCIRealFuseIntegration\n=== RUN   TestOCIRealFuseIntegration/sysrunc\n=== RUN   TestOCIRealFuseIntegration/sysrunc/standard\n=== RUN   TestOCIRealFuseIntegration/sysrunc/standard/create\n=== RUN   TestOCIRealFuseIntegration/sysrunc/standard/run-detached\n=== RUN   TestOCIRealFuseIntegration/sysrunc/standard/run-foreground\n=== RUN   TestOCIRealFuseIntegration/sysrunc/standard/run-foreground-exit\n=== RUN   TestOCIRealFuseIntegration/sysrunc/standard/run-foreground-cleanup\n=== RUN   TestOCIRealFuseIntegration/sysrunc/standard/run-foreground-signal\n=== RUN   TestOCIRealFuseIntegration/sysrunc/standard/run-foreground-fd\n=== RUN   TestOCIRealFuseIntegration/sysrunc/standard/run-foreground-tty\n=== RUN   TestOCIRealFuseIntegration/sysrunc/standard/run-foreground-sysctl\n=== RUN   TestOCIRealFuseIntegration/sysrunc/standard/run-foreground-offset\n=== RUN   TestOCIRealFuseIntegration/sysrunc/standard/run-foreground-nonblock\n=== RUN   TestOCIRealFuseIntegration/sysrunc/standard/run-foreground-journald\n=== RUN   TestOCIRealFuseIntegration/sysrunc/nested-system\n=== RUN   TestOCIRealFuseIntegration/sysrunc/nested-system/create\n=== RUN   TestOCIRealFuseIntegration/sysrunc/nested-system/run-detached\n=== RUN   TestOCIRealFuseIntegration/sysrunc/nested-system/run-foreground\n=== RUN   TestOCIRealFuseIntegration/sysrunc/nested-system/run-foreground-exit\n=== RUN   TestOCIRealFuseIntegration/sysrunc/nested-system/run-foreground-cleanup\n=== RUN   TestOCIRealFuseIntegration/sysrunc/nested-system/run-foreground-signal\n=== RUN   TestOCIRealFuseIntegration/sysrunc/nested-system/run-foreground-fd\n=== RUN   TestOCIRealFuseIntegration/sysrunc/nested-system/run-foreground-tty\n=== RUN   TestOCIRealFuseIntegration/sysrunc/nested-system/run-foreground-sysctl\n=== RUN   TestOCIRealFuseIntegration/sysrunc/nested-system/run-foreground-offset\n=== RUN   TestOCIRealFuseIntegration/sysrunc/nested-system/run-foreground-nonblock\n=== RUN   TestOCIRealFuseIntegration/sysrunc/nested-system/run-foreground-journald\n=== RUN   TestOCIRealFuseIntegration/sysrunc/rootfs-only\n=== RUN   TestOCIRealFuseIntegration/sysrunc/fs-and-rootfs\n=== RUN   TestOCIRealFuseIntegration/crun-1.30.1\n=== RUN   TestOCIRealFuseIntegration/crun-1.30.1/standard\n=== RUN   TestOCIRealFuseIntegration/crun-1.30.1/standard/create\n=== RUN   TestOCIRealFuseIntegration/crun-1.30.1/standard/run-detached\n=== RUN   TestOCIRealFuseIntegration/crun-1.30.1/standard/run-foreground\n=== RUN   TestOCIRealFuseIntegration/crun-1.30.1/standard/run-foreground-exit\n=== RUN   TestOCIRealFuseIntegration/crun-1.30.1/standard/run-foreground-cleanup\n=== RUN   TestOCIRealFuseIntegration/crun-1.30.1/standard/run-foreground-signal\n=== RUN   TestOCIRealFuseIntegration/crun-1.30.1/standard/run-foreground-fd\n=== RUN   TestOCIRealFuseIntegration/crun-1.30.1/standard/run-foreground-tty\n=== RUN   TestOCIRealFuseIntegration/crun-1.30.1/standard/run-foreground-sysctl\n=== RUN   TestOCIRealFuseIntegration/crun-1.30.1/standard/run-foreground-offset\n=== RUN   TestOCIRealFuseIntegration/crun-1.30.1/standard/run-foreground-nonblock\n=== RUN   TestOCIRealFuseIntegration/crun-1.30.1/standard/run-foreground-journald\n=== RUN   TestOCIRealFuseIntegration/crun-1.30.1/nested-system\n=== RUN   TestOCIRealFuseIntegration/crun-1.30.1/nested-system/create\n=== RUN   TestOCIRealFuseIntegration/crun-1.30.1/nested-system/run-detached\n=== RUN   TestOCIRealFuseIntegration/crun-1.30.1/nested-system/run-foreground\n=== RUN   TestOCIRealFuseIntegration/crun-1.30.1/nested-system/run-foreground-exit\n=== RUN   TestOCIRealFuseIntegration/crun-1.30.1/nested-system/run-foreground-cleanup\n=== RUN   TestOCIRealFuseIntegration/crun-1.30.1/nested-system/run-foreground-signal\n=== RUN   TestOCIRealFuseIntegration/crun-1.30.1/nested-system/run-foreground-fd\n=== RUN   TestOCIRealFuseIntegration/crun-1.30.1/nested-system/run-foreground-tty\n=== RUN   TestOCIRealFuseIntegration/crun-1.30.1/nested-system/run-foreground-sysctl\n=== RUN   TestOCIRealFuseIntegration/crun-1.30.1/nested-system/run-foreground-offset\n=== RUN   TestOCIRealFuseIntegration/crun-1.30.1/nested-system/run-foreground-nonblock\n=== RUN   TestOCIRealFuseIntegration/crun-1.30.1/nested-system/run-foreground-journald\n=== RUN   TestOCIRealFuseIntegration/crun-1.30.1/rootfs-only\n=== RUN   TestOCIRealFuseIntegration/crun-1.30.1/fs-and-rootfs\n--- PASS: TestOCIRealFuseIntegration (22.30s)\n    --- PASS: TestOCIRealFuseIntegration/sysrunc (13.79s)\n        --- PASS: TestOCIRealFuseIntegration/sysrunc/standard (5.46s)\n            --- PASS: TestOCIRealFuseIntegration/sysrunc/standard/create (0.56s)\n            --- PASS: TestOCIRealFuseIntegration/sysrunc/standard/run-detached (0.47s)\n            --- PASS: TestOCIRealFuseIntegration/sysrunc/standard/run-foreground (0.44s)\n            --- PASS: TestOCIRealFuseIntegration/sysrunc/standard/run-foreground-exit (0.44s)\n            --- PASS: TestOCIRealFuseIntegration/sysrunc/standard/run-foreground-cleanup (0.44s)\n            --- PASS: TestOCIRealFuseIntegration/sysrunc/standard/run-foreground-signal (0.47s)\n            --- PASS: TestOCIRealFuseIntegration/sysrunc/standard/run-foreground-fd (0.44s)\n            --- PASS: TestOCIRealFuseIntegration/sysrunc/standard/run-foreground-tty (0.45s)\n            --- PASS: TestOCIRealFuseIntegration/sysrunc/standard/run-foreground-sysctl (0.45s)\n            --- PASS: TestOCIRealFuseIntegration/sysrunc/standard/run-foreground-offset (0.43s)\n            --- PASS: TestOCIRealFuseIntegration/sysrunc/standard/run-foreground-nonblock (0.42s)\n            --- PASS: TestOCIRealFuseIntegration/sysrunc/standard/run-foreground-journald (0.45s)\n        --- PASS: TestOCIRealFuseIntegration/sysrunc/nested-system (5.57s)\n            --- PASS: TestOCIRealFuseIntegration/sysrunc/nested-system/create (0.56s)\n            --- PASS: TestOCIRealFuseIntegration/sysrunc/nested-system/run-detached (0.47s)\n            --- PASS: TestOCIRealFuseIntegration/sysrunc/nested-system/run-foreground (0.44s)\n            --- PASS: TestOCIRealFuseIntegration/sysrunc/nested-system/run-foreground-exit (0.44s)\n            --- PASS: TestOCIRealFuseIntegration/sysrunc/nested-system/run-foreground-cleanup (0.44s)\n            --- PASS: TestOCIRealFuseIntegration/sysrunc/nested-system/run-foreground-signal (0.47s)\n            --- PASS: TestOCIRealFuseIntegration/sysrunc/nested-system/run-foreground-fd (0.48s)\n            --- PASS: TestOCIRealFuseIntegration/sysrunc/nested-system/run-foreground-tty (0.47s)\n            --- PASS: TestOCIRealFuseIntegration/sysrunc/nested-system/run-foreground-sysctl (0.46s)\n            --- PASS: TestOCIRealFuseIntegration/sysrunc/nested-system/run-foreground-offset (0.45s)\n            --- PASS: TestOCIRealFuseIntegration/sysrunc/nested-system/run-foreground-nonblock (0.44s)\n            --- PASS: TestOCIRealFuseIntegration/sysrunc/nested-system/run-foreground-journald (0.45s)\n        --- PASS: TestOCIRealFuseIntegration/sysrunc/rootfs-only (1.47s)\n        --- PASS: TestOCIRealFuseIntegration/sysrunc/fs-and-rootfs (1.28s)\n    --- PASS: TestOCIRealFuseIntegration/crun-1.30.1 (7.62s)\n        --- PASS: TestOCIRealFuseIntegration/crun-1.30.1/standard (2.88s)\n            --- PASS: TestOCIRealFuseIntegration/crun-1.30.1/standard/create (0.36s)\n            --- PASS: TestOCIRealFuseIntegration/crun-1.30.1/standard/run-detached (0.25s)\n            --- PASS: TestOCIRealFuseIntegration/crun-1.30.1/standard/run-foreground (0.23s)\n            --- PASS: TestOCIRealFuseIntegration/crun-1.30.1/standard/run-foreground-exit (0.22s)\n            --- PASS: TestOCIRealFuseIntegration/crun-1.30.1/standard/run-foreground-cleanup (0.22s)\n            --- PASS: TestOCIRealFuseIntegration/crun-1.30.1/standard/run-foreground-signal (0.24s)\n            --- PASS: TestOCIRealFuseIntegration/crun-1.30.1/standard/run-foreground-fd (0.22s)\n            --- PASS: TestOCIRealFuseIntegration/crun-1.30.1/standard/run-foreground-tty (0.23s)\n            --- PASS: TestOCIRealFuseIntegration/crun-1.30.1/standard/run-foreground-sysctl (0.22s)\n            --- PASS: TestOCIRealFuseIntegration/crun-1.30.1/standard/run-foreground-offset (0.23s)\n            --- PASS: TestOCIRealFuseIntegration/crun-1.30.1/standard/run-foreground-nonblock (0.22s)\n            --- PASS: TestOCIRealFuseIntegration/crun-1.30.1/standard/run-foreground-journald (0.23s)\n        --- PASS: TestOCIRealFuseIntegration/crun-1.30.1/nested-system (2.79s)\n            --- PASS: TestOCIRealFuseIntegration/crun-1.30.1/nested-system/create (0.33s)\n            --- PASS: TestOCIRealFuseIntegration/crun-1.30.1/nested-system/run-detached (0.25s)\n            --- PASS: TestOCIRealFuseIntegration/crun-1.30.1/nested-system/run-foreground (0.23s)\n            --- PASS: TestOCIRealFuseIntegration/crun-1.30.1/nested-system/run-foreground-exit (0.23s)\n            --- PASS: TestOCIRealFuseIntegration/crun-1.30.1/nested-system/run-foreground-cleanup (0.22s)\n            --- PASS: TestOCIRealFuseIntegration/crun-1.30.1/nested-system/run-foreground-signal (0.24s)\n            --- PASS: TestOCIRealFuseIntegration/crun-1.30.1/nested-system/run-foreground-fd (0.22s)\n            --- PASS: TestOCIRealFuseIntegration/crun-1.30.1/nested-system/run-foreground-tty (0.21s)\n            --- PASS: TestOCIRealFuseIntegration/crun-1.30.1/nested-system/run-foreground-sysctl (0.23s)\n            --- PASS: TestOCIRealFuseIntegration/crun-1.30.1/nested-system/run-foreground-offset (0.21s)\n            --- PASS: TestOCIRealFuseIntegration/crun-1.30.1/nested-system/run-foreground-nonblock (0.21s)\n            --- PASS: TestOCIRealFuseIntegration/crun-1.30.1/nested-system/run-foreground-journald (0.21s)\n        --- PASS: TestOCIRealFuseIntegration/crun-1.30.1/rootfs-only (1.02s)\n        --- PASS: TestOCIRealFuseIntegration/crun-1.30.1/fs-and-rootfs (0.94s)\nPASS\n",
+  "rootfs": "deployment.apps/sysrunc-ov-rootfs-inner-1223 restarted\nWaiting for deployment \"sysrunc-ov-rootfs-inner-1223\" rollout to finish: 0 out of 1 new replicas have been updated...\nWaiting for deployment \"sysrunc-ov-rootfs-inner-1223\" rollout to finish: 0 out of 1 new replicas have been updated...\nWaiting for deployment \"sysrunc-ov-rootfs-inner-1223\" rollout to finish: 0 out of 1 new replicas have been updated...\nWaiting for deployment \"sysrunc-ov-rootfs-inner-1223\" rollout to finish: 0 of 1 updated replicas are available...\ndeployment \"sysrunc-ov-rootfs-inner-1223\" successfully rolled out\ninner-rootfs-1223\n",
+  "innerMetrics": "sysrunc_fs_recovery_attempts_total 0\nsysrunc_fs_recovery_successes_total 0\nsysrunc_fs_recovery_failures_total 0\nsysrunc_fs_recovery_old_fd_events_total 0\nsysrunc_fs_recovery_unsupported_total 0\nsysrunc_fs_recovery_stopped_tasks_total 0\nsysrunc_fs_recovery_fault_events_total 0\nsysrunc_fs_recovery_frequent_fault_processes_total 0\nsysrunc_fs_recovery_dropped_fault_events_total 0\n# TYPE sysrunc_fs_recovery_duration_seconds histogram\nsysrunc_fs_recovery_duration_seconds_bucket{le=\"0.01\"} 0\nsysrunc_fs_recovery_duration_seconds_bucket{le=\"0.05\"} 0\nsysrunc_fs_recovery_duration_seconds_bucket{le=\"0.1\"} 0\nsysrunc_fs_recovery_duration_seconds_bucket{le=\"0.25\"} 0\nsysrunc_fs_recovery_duration_seconds_bucket{le=\"0.5\"} 0\nsysrunc_fs_recovery_duration_seconds_bucket{le=\"1\"} 0\nsysrunc_fs_recovery_duration_seconds_bucket{le=\"5\"} 0\nsysrunc_fs_recovery_duration_seconds_bucket{le=\"+Inf\"} 0\nsysrunc_fs_recovery_duration_seconds_sum 0.000000000\nsysrunc_fs_recovery_duration_seconds_count 0\n# TYPE sysrunc_fs_fallback_scan_duration_seconds summary\nsysrunc_fs_fallback_scan_duration_seconds_sum 0.000015159\nsysrunc_fs_fallback_scan_duration_seconds_count 1\n# TYPE sysrunc_fs_fallback_scan_candidates gauge\nsysrunc_fs_fallback_scan_candidates 0\nsysrunc_fs_seccomp_notification_waiting 0\nsysrunc_fs_seccomp_notification_in_flight 0\nsysrunc_fs_seccomp_notification_max_waiting 0\nsysrunc_fs_seccomp_notification_rejected_total 0\n# TYPE sysrunc_fs_seccomp_notification_slot_wait_seconds histogram\nsysrunc_fs_seccomp_notification_slot_wait_seconds_bucket{le=\"0.001\"} 974\nsysrunc_fs_seccomp_notification_slot_wait_seconds_bucket{le=\"0.005\"} 974\nsysrunc_fs_seccomp_notification_slot_wait_seconds_bucket{le=\"0.01\"} 974\nsysrunc_fs_seccomp_notification_slot_wait_seconds_bucket{le=\"0.05\"} 974\nsysrunc_fs_seccomp_notification_slot_wait_seconds_bucket{le=\"0.1\"} 974\nsysrunc_fs_seccomp_notification_slot_wait_seconds_bucket{le=\"0.5\"} 974\nsysrunc_fs_seccomp_notification_slot_wait_seconds_bucket{le=\"1\"} 974\nsysrunc_fs_seccomp_notification_slot_wait_seconds_bucket{le=\"+Inf\"} 974\nsysrunc_fs_seccomp_notification_slot_wait_seconds_sum 0.000410365\nsysrunc_fs_seccomp_notification_slot_wait_seconds_count 974\nsysrunc_fs_seccomp_notification_slot_wait_seconds_max 0.000013331\n\n",
+  "initialImage": "ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:it-218-adapter-seccomp-20261223",
+  "initialDigest": "sha256:e77735cc64598501bd20991bead650a3d6710fd31840f73b3cb1382d9ff9812c",
+  "finalImageChecks": "9bb961a57376a7c3bea20d8e015e94302a23df28ffdec301f11c071e93769fe9  /proc/1/exe\nccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc@sha256:cd5bbf063f98d16b8d86b949bd063f55304334af6b33e4c19973f146c18fead7\nccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc@sha256:cd5bbf063f98d16b8d86b949bd063f55304334af6b33e4c19973f146c18fead7\n",
+  "sidecarDryRun": {
+    "apiVersion": "v1",
+    "kind": "Pod",
+    "metadata": {
+      "annotations": {
+        "kubectl.kubernetes.io/default-container": "app",
+        "sysrunc.io/fs": "true",
+        "sysrunc.io/rootfs-rw-layer": "[{\"name\": \"app\", \"volumeName\": \"rootfs\", \"path\": \"sidecar-dryrun\"}]"
+      },
+      "creationTimestamp": "2026-12-23T03:39:59Z",
+      "generation": 1,
+      "labels": {
+        "app": "sysrunc-adapter-seccomp-fs-1223",
+        "probe-mode": "fs",
+        "sysrunc-test": "adapter-seccomp-1223"
+      },
+      "name": "sysrunc-adapter-sidecar-dryrun-1223",
+      "namespace": "default",
+      "uid": "b2b42695-53b1-482b-a23b-3cedc1381dd5"
+    },
+    "spec": {
+      "containers": [
+        {
+          "image": "rancher/mirrored-pause:3.6",
+          "imagePullPolicy": "IfNotPresent",
+          "name": "sysrunc-rootfs",
+          "resources": {},
+          "terminationMessagePath": "/dev/termination-log",
+          "terminationMessagePolicy": "File",
+          "volumeMounts": [
+            {
+              "mountPath": "/var/lib/sysrunc/rootfs-rw-volume/rootfs",
+              "name": "rootfs"
+            }
+          ]
+        },
+        {
+          "command": [
+            "/usr/local/bin/seccomp-probe",
+            "fs",
+            "hold"
+          ],
+          "image": "ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:probe-seccomp-free-20261223",
+          "imagePullPolicy": "IfNotPresent",
+          "name": "app",
+          "resources": {
+            "limits": {
+              "cpu": "1",
+              "memory": "256Mi"
+            },
+            "requests": {
+              "cpu": "1",
+              "memory": "256Mi"
+            }
+          },
+          "securityContext": {
+            "seccompProfile": {
+              "type": "RuntimeDefault"
+            }
+          },
+          "terminationMessagePath": "/dev/termination-log",
+          "terminationMessagePolicy": "File",
+          "volumeMounts": [
+            {
+              "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
+              "name": "kube-api-access-zzrsw",
+              "readOnly": true
+            }
+          ]
+        }
+      ],
+      "dnsPolicy": "ClusterFirst",
+      "enableServiceLinks": true,
+      "preemptionPolicy": "PreemptLowerPriority",
+      "priority": 0,
+      "restartPolicy": "Always",
+      "runtimeClassName": "sysrunc",
+      "schedulerName": "default-scheduler",
+      "securityContext": {
+        "seccompProfile": {
+          "type": "Unconfined"
+        }
+      },
+      "serviceAccount": "default",
+      "serviceAccountName": "default",
+      "terminationGracePeriodSeconds": 30,
+      "tolerations": [
+        {
+          "effect": "NoExecute",
+          "key": "node.kubernetes.io/not-ready",
+          "operator": "Exists",
+          "tolerationSeconds": 300
+        },
+        {
+          "effect": "NoExecute",
+          "key": "node.kubernetes.io/unreachable",
+          "operator": "Exists",
+          "tolerationSeconds": 300
+        }
+      ],
+      "volumes": [
+        {
+          "name": "rootfs",
+          "persistentVolumeClaim": {
+            "claimName": "sysrunc-ov-rootfs-inner-1223"
+          }
+        },
+        {
+          "name": "kube-api-access-zzrsw",
+          "projected": {
+            "defaultMode": 420,
+            "sources": [
+              {
+                "serviceAccountToken": {
+                  "expirationSeconds": 3607,
+                  "path": "token"
+                }
+              },
+              {
+                "configMap": {
+                  "items": [
+                    {
+                      "key": "ca.crt",
+                      "path": "ca.crt"
+                    }
+                  ],
+                  "name": "kube-root-ca.crt"
+                }
+              },
+              {
+                "downwardAPI": {
+                  "items": [
+                    {
+                      "fieldRef": {
+                        "apiVersion": "v1",
+                        "fieldPath": "metadata.namespace"
+                      },
+                      "path": "namespace"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "status": {
+      "phase": "Pending",
+      "qosClass": "Burstable"
+    }
+  },
+  "finalPods": [
+    {
+      "pod": "sysrunc-adapter-seccomp-default-1223-647f4f8f48-hc9xq",
+      "uid": "b59e8a88-996a-407c-8332-6f040fd8d626",
+      "mode": "default",
+      "container": {
+        "allocatedResources": {
+          "cpu": "1",
+          "memory": "256Mi"
+        },
+        "containerID": "containerd://33f14ace79446591ebe80154baca6c0c59c40cf001a8dbef44e93102679af4c1",
+        "image": "ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:probe-seccomp-free-20261223",
+        "imageID": "ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc@sha256:b0ccb0304a9d3a47307b4d3ee1fbfa6761192908c64c5186c9c2128b9b8ef37d",
+        "lastState": {},
+        "name": "app",
+        "ready": true,
+        "resources": {
+          "limits": {
+            "cpu": "1",
+            "memory": "256Mi"
+          },
+          "requests": {
+            "cpu": "1",
+            "memory": "256Mi"
+          }
+        },
+        "restartCount": 0,
+        "started": true,
+        "state": {
+          "running": {
+            "startedAt": "2026-12-23T03:30:05Z"
+          }
+        },
+        "user": {
+          "linux": {
+            "gid": 0,
+            "supplementalGroups": [
+              0,
+              10
+            ],
+            "uid": 0
+          }
+        },
+        "volumeMounts": [
+          {
+            "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
+            "name": "kube-api-access-74fxs",
+            "readOnly": true,
+            "recursiveReadOnly": "Disabled"
+          }
+        ]
+      },
+      "profile": {
+        "type": "RuntimeDefault"
+      },
+      "initProbe": "pid=1 seccomp=2 sysinfo_rc=0 errno=0 totalram=268435456\n",
+      "pid1Probe": "pid=1 seccomp=2 sysinfo_rc=0 errno=0 totalram=268435456\n",
+      "execProbe": "Defaulted container \"app\" out of: app, init-probe (init)\npid=40 seccomp=2 sysinfo_rc=0 errno=0 totalram=268435456\n",
+      "ociSeccomp": {
+        "defaultAction": "SCMP_ACT_ERRNO",
+        "architectures": [
+          "SCMP_ARCH_X86_64",
+          "SCMP_ARCH_X86",
+          "SCMP_ARCH_X32"
+        ],
+        "listenerPath": "/run/sysrunc/sysfs-seccomp.sock",
+        "syscalls": [
+          {
+            "names": [
+              "accept",
+              "accept4",
+              "access",
+              "adjtimex",
+              "alarm",
+              "bind",
+              "brk",
+              "cachestat",
+              "capget",
+              "capset",
+              "chdir",
+              "chmod",
+              "chown",
+              "chown32",
+              "clock_adjtime",
+              "clock_adjtime64",
+              "clock_getres",
+              "clock_getres_time64",
+              "clock_gettime",
+              "clock_gettime64",
+              "clock_nanosleep",
+              "clock_nanosleep_time64",
+              "close",
+              "close_range",
+              "connect",
+              "copy_file_range",
+              "creat",
+              "dup",
+              "dup2",
+              "dup3",
+              "epoll_create",
+              "epoll_create1",
+              "epoll_ctl",
+              "epoll_ctl_old",
+              "epoll_pwait",
+              "epoll_pwait2",
+              "epoll_wait",
+              "epoll_wait_old",
+              "eventfd",
+              "eventfd2",
+              "execve",
+              "execveat",
+              "exit",
+              "exit_group",
+              "faccessat",
+              "faccessat2",
+              "fadvise64",
+              "fadvise64_64",
+              "fallocate",
+              "fanotify_mark",
+              "fchdir",
+              "fchmod",
+              "fchmodat",
+              "fchmodat2",
+              "fchown",
+              "fchown32",
+              "fchownat",
+              "fcntl",
+              "fcntl64",
+              "fdatasync",
+              "fgetxattr",
+              "flistxattr",
+              "flock",
+              "fork",
+              "fremovexattr",
+              "fsetxattr",
+              "fstat",
+              "fstat64",
+              "fstatat64",
+              "fstatfs",
+              "fstatfs64",
+              "fsync",
+              "ftruncate",
+              "ftruncate64",
+              "futex",
+              "futex_requeue",
+              "futex_time64",
+              "futex_wait",
+              "futex_waitv",
+              "futex_wake",
+              "futimesat",
+              "getcpu",
+              "getcwd",
+              "getdents",
+              "getegid",
+              "getegid32",
+              "geteuid",
+              "geteuid32",
+              "getgid",
+              "getgid32",
+              "getgroups",
+              "getgroups32",
+              "getitimer",
+              "getpeername",
+              "getpgid",
+              "getpgrp",
+              "getpid",
+              "getppid",
+              "getpriority",
+              "getrandom",
+              "getresgid",
+              "getresgid32",
+              "getresuid",
+              "getresuid32",
+              "getrlimit",
+              "get_robust_list",
+              "getrusage",
+              "getsid",
+              "getsockname",
+              "getsockopt",
+              "get_thread_area",
+              "gettid",
+              "gettimeofday",
+              "getuid",
+              "getuid32",
+              "getxattr",
+              "getxattrat",
+              "inotify_add_watch",
+              "inotify_init",
+              "inotify_init1",
+              "inotify_rm_watch",
+              "io_cancel",
+              "ioctl",
+              "io_destroy",
+              "io_getevents",
+              "io_pgetevents",
+              "io_pgetevents_time64",
+              "ioprio_get",
+              "ioprio_set",
+              "io_setup",
+              "io_submit",
+              "ipc",
+              "kill",
+              "landlock_add_rule",
+              "landlock_create_ruleset",
+              "landlock_restrict_self",
+              "lchown",
+              "lchown32",
+              "lgetxattr",
+              "link",
+              "linkat",
+              "listen",
+              "listmount",
+              "listxattr",
+              "listxattrat",
+              "llistxattr",
+              "_llseek",
+              "lremovexattr",
+              "lseek",
+              "lsetxattr",
+              "lsm_get_self_attr",
+              "lsm_list_modules",
+              "lsm_set_self_attr",
+              "lstat",
+              "lstat64",
+              "madvise",
+              "membarrier",
+              "memfd_create",
+              "memfd_secret",
+              "mincore",
+              "mkdir",
+              "mkdirat",
+              "mknod",
+              "mknodat",
+              "mlock",
+              "mlock2",
+              "mlockall",
+              "map_shadow_stack",
+              "mmap",
+              "mmap2",
+              "mprotect",
+              "mq_getsetattr",
+              "mq_notify",
+              "mq_open",
+              "mq_timedreceive",
+              "mq_timedreceive_time64",
+              "mq_timedsend",
+              "mq_timedsend_time64",
+              "mq_unlink",
+              "mremap",
+              "mseal",
+              "msgctl",
+              "msgget",
+              "msgrcv",
+              "msgsnd",
+              "msync",
+              "munlock",
+              "munlockall",
+              "munmap",
+              "name_to_handle_at",
+              "nanosleep",
+              "newfstatat",
+              "_newselect",
+              "open",
+              "pause",
+              "pidfd_open",
+              "pidfd_send_signal",
+              "pipe",
+              "pipe2",
+              "pkey_alloc",
+              "pkey_free",
+              "pkey_mprotect",
+              "poll",
+              "ppoll",
+              "ppoll_time64",
+              "prctl",
+              "pread64",
+              "preadv",
+              "preadv2",
+              "prlimit64",
+              "process_mrelease",
+              "pselect6",
+              "pselect6_time64",
+              "pwrite64",
+              "pwritev",
+              "pwritev2",
+              "read",
+              "readahead",
+              "readlink",
+              "readlinkat",
+              "readv",
+              "recv",
+              "recvfrom",
+              "recvmmsg",
+              "recvmmsg_time64",
+              "recvmsg",
+              "remap_file_pages",
+              "removexattr",
+              "removexattrat",
+              "rename",
+              "renameat",
+              "renameat2",
+              "restart_syscall",
+              "rmdir",
+              "rseq",
+              "rt_sigaction",
+              "rt_sigpending",
+              "rt_sigprocmask",
+              "rt_sigqueueinfo",
+              "rt_sigreturn",
+              "rt_sigsuspend",
+              "rt_sigtimedwait",
+              "rt_sigtimedwait_time64",
+              "rt_tgsigqueueinfo",
+              "sched_getaffinity",
+              "sched_getattr",
+              "sched_getparam",
+              "sched_get_priority_max",
+              "sched_get_priority_min",
+              "sched_getscheduler",
+              "sched_rr_get_interval",
+              "sched_rr_get_interval_time64",
+              "sched_setaffinity",
+              "sched_setattr",
+              "sched_setparam",
+              "sched_setscheduler",
+              "sched_yield",
+              "seccomp",
+              "select",
+              "semctl",
+              "semget",
+              "semop",
+              "semtimedop",
+              "semtimedop_time64",
+              "send",
+              "sendfile",
+              "sendfile64",
+              "sendmmsg",
+              "sendmsg",
+              "sendto",
+              "setfsgid",
+              "setfsgid32",
+              "setfsuid",
+              "setfsuid32",
+              "setgid",
+              "setgid32",
+              "setgroups",
+              "setgroups32",
+              "setitimer",
+              "setpgid",
+              "setpriority",
+              "setregid",
+              "setregid32",
+              "setresgid",
+              "setresgid32",
+              "setresuid",
+              "setresuid32",
+              "setreuid",
+              "setreuid32",
+              "setrlimit",
+              "set_robust_list",
+              "setsid",
+              "setsockopt",
+              "set_thread_area",
+              "set_tid_address",
+              "setuid",
+              "setuid32",
+              "setxattr",
+              "setxattrat",
+              "shmat",
+              "shmctl",
+              "shmdt",
+              "shmget",
+              "shutdown",
+              "sigaltstack",
+              "signalfd",
+              "signalfd4",
+              "sigprocmask",
+              "sigreturn",
+              "socketcall",
+              "socketpair",
+              "splice",
+              "stat",
+              "stat64",
+              "statfs",
+              "statfs64",
+              "statmount",
+              "symlink",
+              "symlinkat",
+              "sync",
+              "sync_file_range",
+              "syncfs",
+              "tee",
+              "tgkill",
+              "time",
+              "timer_create",
+              "timer_delete",
+              "timer_getoverrun",
+              "timer_gettime",
+              "timer_gettime64",
+              "timer_settime",
+              "timer_settime64",
+              "timerfd_create",
+              "timerfd_gettime",
+              "timerfd_gettime64",
+              "timerfd_settime",
+              "timerfd_settime64",
+              "times",
+              "tkill",
+              "truncate",
+              "truncate64",
+              "ugetrlimit",
+              "umask",
+              "uname",
+              "unlink",
+              "unlinkat",
+              "uretprobe",
+              "utime",
+              "utimensat",
+              "utimensat_time64",
+              "utimes",
+              "vfork",
+              "vmsplice",
+              "wait4",
+              "waitid",
+              "waitpid",
+              "write",
+              "writev"
+            ],
+            "action": "SCMP_ACT_ALLOW"
+          },
+          {
+            "names": [
+              "socket"
+            ],
+            "action": "SCMP_ACT_ALLOW",
+            "args": [
+              {
+                "index": 0,
+                "value": 38,
+                "op": "SCMP_CMP_LT"
+              }
+            ]
+          },
+          {
+            "names": [
+              "socket"
+            ],
+            "action": "SCMP_ACT_ALLOW",
+            "args": [
+              {
+                "index": 0,
+                "value": 39,
+                "op": "SCMP_CMP_EQ"
+              }
+            ]
+          },
+          {
+            "names": [
+              "socket"
+            ],
+            "action": "SCMP_ACT_ALLOW",
+            "args": [
+              {
+                "index": 0,
+                "value": 40,
+                "op": "SCMP_CMP_GT"
+              }
+            ]
+          },
+          {
+            "names": [
+              "personality"
+            ],
+            "action": "SCMP_ACT_ALLOW",
+            "args": [
+              {
+                "index": 0,
+                "value": 0,
+                "op": "SCMP_CMP_EQ"
+              }
+            ]
+          },
+          {
+            "names": [
+              "personality"
+            ],
+            "action": "SCMP_ACT_ALLOW",
+            "args": [
+              {
+                "index": 0,
+                "value": 8,
+                "op": "SCMP_CMP_EQ"
+              }
+            ]
+          },
+          {
+            "names": [
+              "personality"
+            ],
+            "action": "SCMP_ACT_ALLOW",
+            "args": [
+              {
+                "index": 0,
+                "value": 131072,
+                "op": "SCMP_CMP_EQ"
+              }
+            ]
+          },
+          {
+            "names": [
+              "personality"
+            ],
+            "action": "SCMP_ACT_ALLOW",
+            "args": [
+              {
+                "index": 0,
+                "value": 131080,
+                "op": "SCMP_CMP_EQ"
+              }
+            ]
+          },
+          {
+            "names": [
+              "personality"
+            ],
+            "action": "SCMP_ACT_ALLOW",
+            "args": [
+              {
+                "index": 0,
+                "value": 4294967295,
+                "op": "SCMP_CMP_EQ"
+              }
+            ]
+          },
+          {
+            "names": [
+              "process_vm_readv",
+              "process_vm_writev",
+              "ptrace"
+            ],
+            "action": "SCMP_ACT_ALLOW"
+          },
+          {
+            "names": [
+              "arch_prctl",
+              "modify_ldt"
+            ],
+            "action": "SCMP_ACT_ALLOW"
+          },
+          {
+            "names": [
+              "chroot"
+            ],
+            "action": "SCMP_ACT_ALLOW"
+          },
+          {
+            "names": [
+              "clone"
+            ],
+            "action": "SCMP_ACT_ALLOW",
+            "args": [
+              {
+                "index": 0,
+                "value": 2114060288,
+                "op": "SCMP_CMP_MASKED_EQ"
+              }
+            ]
+          },
+          {
+            "names": [
+              "clone3"
+            ],
+            "action": "SCMP_ACT_ERRNO",
+            "errnoRet": 38
+          },
+          {
+            "names": [
+              "sysinfo"
+            ],
+            "action": "SCMP_ACT_NOTIFY"
+          },
+          {
+            "names": [
+              "openat"
+            ],
+            "action": "SCMP_ACT_NOTIFY"
+          },
+          {
+            "names": [
+              "openat2"
+            ],
+            "action": "SCMP_ACT_NOTIFY"
+          },
+          {
+            "names": [
+              "statx"
+            ],
+            "action": "SCMP_ACT_NOTIFY"
+          },
+          {
+            "names": [
+              "getdents64"
+            ],
+            "action": "SCMP_ACT_NOTIFY"
+          }
+        ]
+      },
+      "mounts": "Defaulted container \"app\" out of: app, init-probe (init)\nROOT overlay\nFS 14\nCPU_DEVICE 102760689\nCPU_MOUNT 0:25329\nMemTotal:          262144 kB\n",
+      "handler": "sysrunc",
+      "checkedAt": 1797997205.7361612
+    },
+    {
+      "pod": "sysrunc-adapter-seccomp-deny-1223-66c4c7db5c-hgmm4",
+      "uid": "65cbd1a6-1e28-491e-b861-c0221dfde114",
+      "mode": "deny",
+      "container": {
+        "allocatedResources": {
+          "cpu": "1",
+          "memory": "256Mi"
+        },
+        "containerID": "containerd://da158fb112aa9f431ea834c23a8ab4d994f609e61b0e463e7408094bc861c357",
+        "image": "ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:probe-seccomp-free-20261223",
+        "imageID": "ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc@sha256:b0ccb0304a9d3a47307b4d3ee1fbfa6761192908c64c5186c9c2128b9b8ef37d",
+        "lastState": {},
+        "name": "app",
+        "ready": true,
+        "resources": {
+          "limits": {
+            "cpu": "1",
+            "memory": "256Mi"
+          },
+          "requests": {
+            "cpu": "1",
+            "memory": "256Mi"
+          }
+        },
+        "restartCount": 0,
+        "started": true,
+        "state": {
+          "running": {
+            "startedAt": "2026-12-23T03:30:04Z"
+          }
+        },
+        "user": {
+          "linux": {
+            "gid": 0,
+            "supplementalGroups": [
+              0,
+              10
+            ],
+            "uid": 0
+          }
+        },
+        "volumeMounts": [
+          {
+            "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
+            "name": "kube-api-access-lbcvv",
+            "readOnly": true,
+            "recursiveReadOnly": "Disabled"
+          }
+        ]
+      },
+      "profile": {
+        "localhostProfile": "adapter-accept-deny-sysinfo.json",
+        "type": "Localhost"
+      },
+      "initProbe": null,
+      "pid1Probe": "pid=1 seccomp=2 sysinfo_rc=-1 errno=13 totalram=0\n",
+      "execProbe": "pid=40 seccomp=2 sysinfo_rc=-1 errno=13 totalram=0\n",
+      "ociSeccomp": {
+        "defaultAction": "SCMP_ACT_ALLOW",
+        "listenerPath": "/run/sysrunc/sysfs-seccomp.sock",
+        "syscalls": [
+          {
+            "names": [
+              "sysinfo"
+            ],
+            "action": "SCMP_ACT_ERRNO",
+            "errnoRet": 13
+          },
+          {
+            "names": [
+              "mount"
+            ],
+            "action": "SCMP_ACT_NOTIFY"
+          },
+          {
+            "names": [
+              "umount2"
+            ],
+            "action": "SCMP_ACT_NOTIFY"
+          },
+          {
+            "names": [
+              "openat"
+            ],
+            "action": "SCMP_ACT_NOTIFY"
+          },
+          {
+            "names": [
+              "openat2"
+            ],
+            "action": "SCMP_ACT_NOTIFY"
+          },
+          {
+            "names": [
+              "statx"
+            ],
+            "action": "SCMP_ACT_NOTIFY"
+          },
+          {
+            "names": [
+              "getdents64"
+            ],
+            "action": "SCMP_ACT_NOTIFY"
+          }
+        ]
+      },
+      "mounts": "ROOT overlay\nFS 14\nCPU_DEVICE 102760698\nCPU_MOUNT 0:25338\nMemTotal:          262144 kB\n",
+      "handler": "sysrunc",
+      "checkedAt": 1797997208.9235148
+    },
+    {
+      "pod": "sysrunc-adapter-seccomp-fs-1223-5889f97c74-ghjc7",
+      "uid": "a36664e9-43a2-4ecf-ab0a-1ffc2996dede",
+      "mode": "fs",
+      "container": {
+        "allocatedResources": {
+          "cpu": "1",
+          "memory": "256Mi"
+        },
+        "containerID": "containerd://e6bac1e7d0f75829b6a6fdd2cc80c66467365440904f03464fc1159051e2c620",
+        "image": "ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:probe-seccomp-free-20261223",
+        "imageID": "ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc@sha256:b0ccb0304a9d3a47307b4d3ee1fbfa6761192908c64c5186c9c2128b9b8ef37d",
+        "lastState": {},
+        "name": "app",
+        "ready": true,
+        "resources": {
+          "limits": {
+            "cpu": "1",
+            "memory": "256Mi"
+          },
+          "requests": {
+            "cpu": "1",
+            "memory": "256Mi"
+          }
+        },
+        "restartCount": 0,
+        "started": true,
+        "state": {
+          "running": {
+            "startedAt": "2026-12-23T03:30:04Z"
+          }
+        },
+        "user": {
+          "linux": {
+            "gid": 0,
+            "supplementalGroups": [
+              0,
+              10
+            ],
+            "uid": 0
+          }
+        },
+        "volumeMounts": [
+          {
+            "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
+            "name": "kube-api-access-klnjk",
+            "readOnly": true,
+            "recursiveReadOnly": "Disabled"
+          }
+        ]
+      },
+      "profile": null,
+      "initProbe": null,
+      "pid1Probe": "pid=1 seccomp=2 sysinfo_rc=0 errno=0 totalram=268435456\n",
+      "execProbe": "pid=41 seccomp=2 sysinfo_rc=0 errno=0 totalram=268435456\n",
+      "ociSeccomp": {
+        "defaultAction": "SCMP_ACT_ALLOW",
+        "listenerPath": "/run/sysrunc/sysfs-seccomp.sock",
+        "syscalls": [
+          {
+            "names": [
+              "mount"
+            ],
+            "action": "SCMP_ACT_NOTIFY"
+          },
+          {
+            "names": [
+              "umount2"
+            ],
+            "action": "SCMP_ACT_NOTIFY"
+          },
+          {
+            "names": [
+              "sysinfo"
+            ],
+            "action": "SCMP_ACT_NOTIFY"
+          },
+          {
+            "names": [
+              "openat"
+            ],
+            "action": "SCMP_ACT_NOTIFY"
+          },
+          {
+            "names": [
+              "openat2"
+            ],
+            "action": "SCMP_ACT_NOTIFY"
+          },
+          {
+            "names": [
+              "statx"
+            ],
+            "action": "SCMP_ACT_NOTIFY"
+          },
+          {
+            "names": [
+              "getdents64"
+            ],
+            "action": "SCMP_ACT_NOTIFY"
+          }
+        ]
+      },
+      "mounts": "ROOT overlay\nFS 14\nCPU_DEVICE 108003538\nCPU_MOUNT 0:26578\nMemTotal:          262144 kB\n",
+      "handler": "sysrunc",
+      "checkedAt": 1797997212.2361119
+    },
+    {
+      "pod": "sysrunc-adapter-seccomp-plain-1223-6b975d75c9-zwqlb",
+      "uid": "8458141a-bffe-4545-8dee-86a179b83156",
+      "mode": "plain",
+      "container": {
+        "allocatedResources": {
+          "cpu": "1",
+          "memory": "256Mi"
+        },
+        "containerID": "containerd://c9ff2f0ecbad5d62ece58d3981e57219298c7319e2d99edd1cc39ab6d3646ce7",
+        "image": "ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:probe-seccomp-free-20261223",
+        "imageID": "ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc@sha256:b0ccb0304a9d3a47307b4d3ee1fbfa6761192908c64c5186c9c2128b9b8ef37d",
+        "lastState": {},
+        "name": "app",
+        "ready": true,
+        "resources": {
+          "limits": {
+            "cpu": "1",
+            "memory": "256Mi"
+          },
+          "requests": {
+            "cpu": "1",
+            "memory": "256Mi"
+          }
+        },
+        "restartCount": 0,
+        "started": true,
+        "state": {
+          "running": {
+            "startedAt": "2026-12-23T03:30:04Z"
+          }
+        },
+        "user": {
+          "linux": {
+            "gid": 0,
+            "supplementalGroups": [
+              0,
+              10
+            ],
+            "uid": 0
+          }
+        },
+        "volumeMounts": [
+          {
+            "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
+            "name": "kube-api-access-j9rm7",
+            "readOnly": true,
+            "recursiveReadOnly": "Disabled"
+          }
+        ]
+      },
+      "profile": {
+        "type": "RuntimeDefault"
+      },
+      "initProbe": null,
+      "pid1Probe": "pid=1 seccomp=2 sysinfo_rc=0 errno=0 totalram=64980594688\n",
+      "execProbe": "pid=22 seccomp=2 sysinfo_rc=0 errno=0 totalram=64980594688\n",
+      "ociSeccomp": {
+        "defaultAction": "SCMP_ACT_ERRNO",
+        "architectures": [
+          "SCMP_ARCH_X86_64",
+          "SCMP_ARCH_X86",
+          "SCMP_ARCH_X32"
+        ],
+        "syscalls": [
+          {
+            "names": [
+              "accept",
+              "accept4",
+              "access",
+              "adjtimex",
+              "alarm",
+              "bind",
+              "brk",
+              "cachestat",
+              "capget",
+              "capset",
+              "chdir",
+              "chmod",
+              "chown",
+              "chown32",
+              "clock_adjtime",
+              "clock_adjtime64",
+              "clock_getres",
+              "clock_getres_time64",
+              "clock_gettime",
+              "clock_gettime64",
+              "clock_nanosleep",
+              "clock_nanosleep_time64",
+              "close",
+              "close_range",
+              "connect",
+              "copy_file_range",
+              "creat",
+              "dup",
+              "dup2",
+              "dup3",
+              "epoll_create",
+              "epoll_create1",
+              "epoll_ctl",
+              "epoll_ctl_old",
+              "epoll_pwait",
+              "epoll_pwait2",
+              "epoll_wait",
+              "epoll_wait_old",
+              "eventfd",
+              "eventfd2",
+              "execve",
+              "execveat",
+              "exit",
+              "exit_group",
+              "faccessat",
+              "faccessat2",
+              "fadvise64",
+              "fadvise64_64",
+              "fallocate",
+              "fanotify_mark",
+              "fchdir",
+              "fchmod",
+              "fchmodat",
+              "fchmodat2",
+              "fchown",
+              "fchown32",
+              "fchownat",
+              "fcntl",
+              "fcntl64",
+              "fdatasync",
+              "fgetxattr",
+              "flistxattr",
+              "flock",
+              "fork",
+              "fremovexattr",
+              "fsetxattr",
+              "fstat",
+              "fstat64",
+              "fstatat64",
+              "fstatfs",
+              "fstatfs64",
+              "fsync",
+              "ftruncate",
+              "ftruncate64",
+              "futex",
+              "futex_requeue",
+              "futex_time64",
+              "futex_wait",
+              "futex_waitv",
+              "futex_wake",
+              "futimesat",
+              "getcpu",
+              "getcwd",
+              "getdents",
+              "getdents64",
+              "getegid",
+              "getegid32",
+              "geteuid",
+              "geteuid32",
+              "getgid",
+              "getgid32",
+              "getgroups",
+              "getgroups32",
+              "getitimer",
+              "getpeername",
+              "getpgid",
+              "getpgrp",
+              "getpid",
+              "getppid",
+              "getpriority",
+              "getrandom",
+              "getresgid",
+              "getresgid32",
+              "getresuid",
+              "getresuid32",
+              "getrlimit",
+              "get_robust_list",
+              "getrusage",
+              "getsid",
+              "getsockname",
+              "getsockopt",
+              "get_thread_area",
+              "gettid",
+              "gettimeofday",
+              "getuid",
+              "getuid32",
+              "getxattr",
+              "getxattrat",
+              "inotify_add_watch",
+              "inotify_init",
+              "inotify_init1",
+              "inotify_rm_watch",
+              "io_cancel",
+              "ioctl",
+              "io_destroy",
+              "io_getevents",
+              "io_pgetevents",
+              "io_pgetevents_time64",
+              "ioprio_get",
+              "ioprio_set",
+              "io_setup",
+              "io_submit",
+              "ipc",
+              "kill",
+              "landlock_add_rule",
+              "landlock_create_ruleset",
+              "landlock_restrict_self",
+              "lchown",
+              "lchown32",
+              "lgetxattr",
+              "link",
+              "linkat",
+              "listen",
+              "listmount",
+              "listxattr",
+              "listxattrat",
+              "llistxattr",
+              "_llseek",
+              "lremovexattr",
+              "lseek",
+              "lsetxattr",
+              "lsm_get_self_attr",
+              "lsm_list_modules",
+              "lsm_set_self_attr",
+              "lstat",
+              "lstat64",
+              "madvise",
+              "membarrier",
+              "memfd_create",
+              "memfd_secret",
+              "mincore",
+              "mkdir",
+              "mkdirat",
+              "mknod",
+              "mknodat",
+              "mlock",
+              "mlock2",
+              "mlockall",
+              "map_shadow_stack",
+              "mmap",
+              "mmap2",
+              "mprotect",
+              "mq_getsetattr",
+              "mq_notify",
+              "mq_open",
+              "mq_timedreceive",
+              "mq_timedreceive_time64",
+              "mq_timedsend",
+              "mq_timedsend_time64",
+              "mq_unlink",
+              "mremap",
+              "mseal",
+              "msgctl",
+              "msgget",
+              "msgrcv",
+              "msgsnd",
+              "msync",
+              "munlock",
+              "munlockall",
+              "munmap",
+              "name_to_handle_at",
+              "nanosleep",
+              "newfstatat",
+              "_newselect",
+              "open",
+              "openat",
+              "openat2",
+              "pause",
+              "pidfd_open",
+              "pidfd_send_signal",
+              "pipe",
+              "pipe2",
+              "pkey_alloc",
+              "pkey_free",
+              "pkey_mprotect",
+              "poll",
+              "ppoll",
+              "ppoll_time64",
+              "prctl",
+              "pread64",
+              "preadv",
+              "preadv2",
+              "prlimit64",
+              "process_mrelease",
+              "pselect6",
+              "pselect6_time64",
+              "pwrite64",
+              "pwritev",
+              "pwritev2",
+              "read",
+              "readahead",
+              "readlink",
+              "readlinkat",
+              "readv",
+              "recv",
+              "recvfrom",
+              "recvmmsg",
+              "recvmmsg_time64",
+              "recvmsg",
+              "remap_file_pages",
+              "removexattr",
+              "removexattrat",
+              "rename",
+              "renameat",
+              "renameat2",
+              "restart_syscall",
+              "rmdir",
+              "rseq",
+              "rt_sigaction",
+              "rt_sigpending",
+              "rt_sigprocmask",
+              "rt_sigqueueinfo",
+              "rt_sigreturn",
+              "rt_sigsuspend",
+              "rt_sigtimedwait",
+              "rt_sigtimedwait_time64",
+              "rt_tgsigqueueinfo",
+              "sched_getaffinity",
+              "sched_getattr",
+              "sched_getparam",
+              "sched_get_priority_max",
+              "sched_get_priority_min",
+              "sched_getscheduler",
+              "sched_rr_get_interval",
+              "sched_rr_get_interval_time64",
+              "sched_setaffinity",
+              "sched_setattr",
+              "sched_setparam",
+              "sched_setscheduler",
+              "sched_yield",
+              "seccomp",
+              "select",
+              "semctl",
+              "semget",
+              "semop",
+              "semtimedop",
+              "semtimedop_time64",
+              "send",
+              "sendfile",
+              "sendfile64",
+              "sendmmsg",
+              "sendmsg",
+              "sendto",
+              "setfsgid",
+              "setfsgid32",
+              "setfsuid",
+              "setfsuid32",
+              "setgid",
+              "setgid32",
+              "setgroups",
+              "setgroups32",
+              "setitimer",
+              "setpgid",
+              "setpriority",
+              "setregid",
+              "setregid32",
+              "setresgid",
+              "setresgid32",
+              "setresuid",
+              "setresuid32",
+              "setreuid",
+              "setreuid32",
+              "setrlimit",
+              "set_robust_list",
+              "setsid",
+              "setsockopt",
+              "set_thread_area",
+              "set_tid_address",
+              "setuid",
+              "setuid32",
+              "setxattr",
+              "setxattrat",
+              "shmat",
+              "shmctl",
+              "shmdt",
+              "shmget",
+              "shutdown",
+              "sigaltstack",
+              "signalfd",
+              "signalfd4",
+              "sigprocmask",
+              "sigreturn",
+              "socketcall",
+              "socketpair",
+              "splice",
+              "stat",
+              "stat64",
+              "statfs",
+              "statfs64",
+              "statmount",
+              "statx",
+              "symlink",
+              "symlinkat",
+              "sync",
+              "sync_file_range",
+              "syncfs",
+              "sysinfo",
+              "tee",
+              "tgkill",
+              "time",
+              "timer_create",
+              "timer_delete",
+              "timer_getoverrun",
+              "timer_gettime",
+              "timer_gettime64",
+              "timer_settime",
+              "timer_settime64",
+              "timerfd_create",
+              "timerfd_gettime",
+              "timerfd_gettime64",
+              "timerfd_settime",
+              "timerfd_settime64",
+              "times",
+              "tkill",
+              "truncate",
+              "truncate64",
+              "ugetrlimit",
+              "umask",
+              "uname",
+              "unlink",
+              "unlinkat",
+              "uretprobe",
+              "utime",
+              "utimensat",
+              "utimensat_time64",
+              "utimes",
+              "vfork",
+              "vmsplice",
+              "wait4",
+              "waitid",
+              "waitpid",
+              "write",
+              "writev"
+            ],
+            "action": "SCMP_ACT_ALLOW"
+          },
+          {
+            "names": [
+              "socket"
+            ],
+            "action": "SCMP_ACT_ALLOW",
+            "args": [
+              {
+                "index": 0,
+                "value": 38,
+                "op": "SCMP_CMP_LT"
+              }
+            ]
+          },
+          {
+            "names": [
+              "socket"
+            ],
+            "action": "SCMP_ACT_ALLOW",
+            "args": [
+              {
+                "index": 0,
+                "value": 39,
+                "op": "SCMP_CMP_EQ"
+              }
+            ]
+          },
+          {
+            "names": [
+              "socket"
+            ],
+            "action": "SCMP_ACT_ALLOW",
+            "args": [
+              {
+                "index": 0,
+                "value": 40,
+                "op": "SCMP_CMP_GT"
+              }
+            ]
+          },
+          {
+            "names": [
+              "personality"
+            ],
+            "action": "SCMP_ACT_ALLOW",
+            "args": [
+              {
+                "index": 0,
+                "value": 0,
+                "op": "SCMP_CMP_EQ"
+              }
+            ]
+          },
+          {
+            "names": [
+              "personality"
+            ],
+            "action": "SCMP_ACT_ALLOW",
+            "args": [
+              {
+                "index": 0,
+                "value": 8,
+                "op": "SCMP_CMP_EQ"
+              }
+            ]
+          },
+          {
+            "names": [
+              "personality"
+            ],
+            "action": "SCMP_ACT_ALLOW",
+            "args": [
+              {
+                "index": 0,
+                "value": 131072,
+                "op": "SCMP_CMP_EQ"
+              }
+            ]
+          },
+          {
+            "names": [
+              "personality"
+            ],
+            "action": "SCMP_ACT_ALLOW",
+            "args": [
+              {
+                "index": 0,
+                "value": 131080,
+                "op": "SCMP_CMP_EQ"
+              }
+            ]
+          },
+          {
+            "names": [
+              "personality"
+            ],
+            "action": "SCMP_ACT_ALLOW",
+            "args": [
+              {
+                "index": 0,
+                "value": 4294967295,
+                "op": "SCMP_CMP_EQ"
+              }
+            ]
+          },
+          {
+            "names": [
+              "process_vm_readv",
+              "process_vm_writev",
+              "ptrace"
+            ],
+            "action": "SCMP_ACT_ALLOW"
+          },
+          {
+            "names": [
+              "arch_prctl",
+              "modify_ldt"
+            ],
+            "action": "SCMP_ACT_ALLOW"
+          },
+          {
+            "names": [
+              "chroot"
+            ],
+            "action": "SCMP_ACT_ALLOW"
+          },
+          {
+            "names": [
+              "clone"
+            ],
+            "action": "SCMP_ACT_ALLOW",
+            "args": [
+              {
+                "index": 0,
+                "value": 2114060288,
+                "op": "SCMP_CMP_MASKED_EQ"
+              }
+            ]
+          },
+          {
+            "names": [
+              "clone3"
+            ],
+            "action": "SCMP_ACT_ERRNO",
+            "errnoRet": 38
+          }
+        ]
+      },
+      "mounts": "ROOT overlay\nFS 0\nCPU_DEVICE 108003530\nMemTotal:       63457612 kB\n",
+      "handler": "sysrunc",
+      "checkedAt": 1797997215.4620805
+    }
+  ],
+  "performance": {
+    "results": "crun/adapter-fs wall_p99_ms: baseline=281.18 candidate=220.25 limit=361.47 PASS\ncrun/adapter-fs cpu_median_ms: baseline=118.02 candidate=118.32 limit=141.63 PASS\ncrun/adapter-fs rss_p95_kib: baseline=12264.00 candidate=12068.00 limit=18812.80 PASS\nrunc/adapter-fs wall_p99_ms: baseline=535.94 candidate=429.92 limit=679.92 PASS\nrunc/adapter-fs cpu_median_ms: baseline=206.91 candidate=208.32 limit=248.29 PASS\nrunc/adapter-fs rss_p95_kib: baseline=12780.00 candidate=12580.00 limit=19432.00 PASS\n",
+    "hostHashes": "2f60ff9358d3ab65d31a784de821e2b144e9e151bcd5538ca63629f7021f82fb  /usr/bin/sysrunc-oci-runtime\nb1cbc79dea5118c353b6435d94f1b87e9f8a62d6643aa3a4cac1d0258ad6bc50  /usr/bin/sysrunc-oci-prep\n6525c212a4eb4637fff1a64467fad4e1eba7c33fab9deeb8325421b732db3f57  /usr/bin/sysrunc-fs\n5b42a676c9f2520ab558a5b19dbaef927aa7a6d53bc47893d3a081de704d6b3a  /usr/bin/sysrunc\n86d1e6a0e76945975d3aebfab39cbc6a26eea15f1c3fc66b6776d19e5dc346a0  /usr/local/bin/crun-1.30.1\n",
+    "preflight": {
+      "checkpoint_containers": 92,
+      "known_mount_paths": 92,
+      "problems": []
+    },
+    "postflight": {
+      "checkpoint_containers": 92,
+      "known_mount_paths": 92,
+      "problems": []
+    },
+    "brokerFDStoreAfter": 92,
+    "scope": "同一共享 FS 上的旧版与候选 adapter；每运行时预热5轮、计时100轮、RSS100轮；不测 webhook 延迟"
+  }
+}

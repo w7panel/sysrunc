@@ -5490,3 +5490,97 @@ flowchart LR
 本轮 34 个原有 FS Pod 的 UID、Ready、重启数逐项不变；另一个专用 rootfs Pod 按 installer 规则重建并通过持久化复核。性能 rootfs 已卸载，两个本轮具名宿主临时目录、预检脚本和旧 crun wrapper 备份已删除；所有临时 systemd 测试 unit 已停止，端口转发已结束，Docker 子容器无残留。保留外层和内层专用 PVC 及长期 rootfs 测试 Pod。
 
 工单实施项已逐项核对：模块/进程边界、五阶段 RPC 与显式版本、身份/重试/顺序约束、共享策略、通知调度/执行等待、FD 保活和故障回收、构建/安装、真实功能及性能门槛均有对应实现和证据。目录方案采用各模块内部 cmd/internal 的稳定边界；Rust 保留为有收益证据后才启动的评估路线。无需兼容升级的要求已按用户说明执行，未实现旧协议迁移层。上述结论限于该工单的 Go 重构和 runc/crun 验收范围，不扩展为历史 gVisor 等额外运行时的缺口已解决。
+
+## 2026-12-22 CKM CSI 挂载传播由 Sysrunc 处理
+
+`ckm-smkct` 外层由 `sysbox-runc` 切换到 `sysrunc` 后，内层 FS 的 seccomp `EBUSY` 消失，但 cert-manager CSI 因 `/var/lib/kubelet` 只有 slave 属性而无法创建容器。kubelet 后续叠加 shared bind mount 仍不足以解除 containerd 对底层挂载的检查。
+
+FS 安装特殊挂载时，对 `/var/lib/kubelet` 先执行递归 `MS_SLAVE`，再执行递归 `MS_SHARED`，建立容器内的 shared-slave 挂载。先断开宿主 peer group，保证内层 CSI 挂载不会传播回宿主 PVC。其余内置特殊目录保持原有 slave 策略。CKM 系统模板继续不执行挂载命令。
+
+验证：
+
+- `go test ./internal/recovery ./internal/oci` 通过；具备权限的环境中 `TestKubeletSharedSlavePropagation` 实际执行通过，验证重复设置、容器内 peer 接收子挂载及宿主路径不出现标记；无权限的本地运行会跳过实际 mount 测试。
+- 218 宿主 Helm revision 129 使用 `ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:it-218-csi-fs-only-20261222`，digest `sha256:ad2dd945aa18919c2962a86e69d4c77ecaebb9a6e1cddee426a6e79e81e7cabd`。该镜像基于此前部署镜像，仅替换本次源码构建的 FS；wrapper/prep 哈希不变，避免无关 OCI 二进制更新触发 Pod 重建。完整构建另推送 `it-218-csi-shared-slave-20261222`，该完整构建未用于集群验收。
+- 实际 `/usr/bin/sysrunc-fs` SHA-256 为 `6525c212a4eb4637fff1a64467fad4e1eba7c33fab9deeb8325421b732db3f57`，installer 输出 `Done.` 且完成标记存在。更新前恢复预检 80 个 checkpoint/挂载、`problems=[]`；更新后四项服务 active，broker FD Store 为 80，原有 35 个 FS Pod 的 UID、Ready 和重启数不变。
+- 保留 `disk-4dr6m` 重建专用 CKM，生成 Pod `k3k-ckm-smkct-server-7b78989668-6jhch` 的 `/var/lib/kubelet` 直接具有 `shared`、`master` 属性，无叠加挂载；启动命令无 `mount` 补丁。内层 `cert-manager-csi-driver-kf25w` 恢复 `3/3 Running`。外层重建引起内层工作负载重启，不能记为全程零重启。
+- 外层重建后内层 agent 自动丢弃旧 PID namespace checkpoint 并恢复，最终 20 个运行中 Pod 全部 Ready；排除 Completed Job，41 秒窗口内 UID、containerID 和重启数无变化。FS 测试当前 sandbox handler 为 `sysrunc`，PID 1/exec 均 `Seccomp: 2`，CPU=1、MemTotal=524288 kB；`/proc/cpuinfo` 的实际设备号 `0:24774` 与 sysruncfs 挂载匹配，双向跨 Pod Service HTTP 成功。
+- rootfs 应用 Pod 从 `hzvxc` 重建为 `4nzpk` 后，以及随后外层 CKM 重建后，`/root/marker` 均为 `smkct-sysrunc-rootfs-20261222`。普通 PVC `/data/marker` 与重建前保存文件逐字节相同。外层 PVC UID `50d57fb5-2afc-4b60-81fa-116bb186cb8e`、普通 PVC UID `93821a3a-d1b8-458a-a7f0-3659b444a79e`、rootfs PVC UID `6c796c02-2b21-4c16-8cb6-d7b1605f01f4` 均保留。
+
+## 2026-12-23：无 rootfs 持久化时使用内核 overlayfs（源码验收）
+
+- 根据用户要求，`sysrunc` snapshotter 在未匹配 `sysrunc.io/rootfs-rw-layer` 时返回内核 `overlay` 挂载；无父层和单层只读视图沿用 bind。镜像解包、普通应用和 rootfs sidecar 不再使用 FUSE。是否设置 `sysrunc.io/fs` 不参与此选择。
+- 匹配持久化配置的应用继续使用 PVC `upper/work` 和 FUSE；嵌套 user namespace 中仅此路径保留物化加 bind。配置错误或 sidecar 信息缺失时返回错误，不回退到节点本地可写层。
+- 普通容器的映射参数改为 containerd 原生 `uidmap/gidmap`，新建可写层根目录按映射设置属主；嵌套环境使用 `userxattr`。插件名称和元数据目录仍为 `sysrunc`，没有切换 CRI handler 到另一个插件。
+- `snapshotter/` 中 `go test ./...` 通过，候选 snapshotter 静态二进制构建成功。新增分流、错误传播、映射解析和 opt-in 实际挂载测试；普通沙箱未执行特权项。
+- 218 宿主经 offline-agent 进入宿主并创建私有 mount namespace，预编译测试的 `TestKernelOverlayIntegration` 普通及 UID/GID 映射两项通过。核对实际文件系统类型为内核 overlay，验证读写、重新挂载、whiteout 和映射后的文件/根目录属主。`TestPersistentOverlayIntegration` 通过：移除并重建快照后，同一模拟 PVC 目录中的标记和 whiteout 保留。此项使用专用临时目录模拟 PVC 路径，没有创建/删除 Kubernetes PVC。
+- 同一宿主私有 mount namespace 以 `-test.root` 运行 containerd `TestOverlayFS` 标准快照套件通过，包含 128 层挂载、分层文件更新、重命名、删除、目录权限和元数据操作。
+- 对具名 `ckm-smkct` 的 `k3s-server`，通过宿主进入其 user/mount/PID namespace 后再创建私有 mount namespace，在 `/var/lib/rancher/k3s` 下专用临时目录测试。普通内层 overlay 读写/whiteout/重挂载，以及 PVC rootfs 物化路径的快照重建持久化均通过。内层额外 userns 映射用例显式跳过，不能据此宣称双重 UID 映射通过。直接容器 exec 缺少 unshare 工具且隔离权限不足；第一次宿主进入时缺少 PID namespace 导致 `/proc/self` 无效，修正命令后通过。
+- 原始日志：`/tmp/sysrunc-overlay-host-1223.log`、`/tmp/sysrunc-overlay-suite-1223.log`、`/tmp/sysrunc-overlay-inner-1223.log`。以上是源码和隔离挂载验收，尚未发布候选镜像、替换 218 snapshotter 或完成新版本 Kubernetes systemd/Docker 工作负载验收；已有 Pod/PVC 均保留。
+- 补测 CRI 镜像 `VOLUME` 初始化使用的临时挂载协议：对原生挂载参数追加 `ro`，调用当前 containerd 依赖的 `RemoveIDMapOption`，实际挂载并核对镜像文件 UID/GID 均为未偏移的 0。218 私有 mount namespace 测试通过，日志为 `/tmp/sysrunc-overlay-cri-mount-1223.log`。这验证所返回参数经过该 helper 后可用，不等同于完整 Kubernetes 镜像 VOLUME 创建流程；部署验收仍需覆盖该工作负载。
+
+### 218 已发布镜像验收（2026-12-23）
+
+本节补齐上述源码验收之后的实际部署结果。镜像为 `ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:it-218-overlay-default-20261223`，远端 digest 为 `sha256:ba677aab34ec1ca95f78bac6132f23de47a25d77f8e135dfb0a5bad0145ed589`。外层 Helm revision 130 为 deployed；installer imageID 匹配、完成标记存在，安装日志出现 `Done.`。宿主与独立内层 K3s 安装的 snapshotter SHA-256 均为 `1df43b646423d35ae1f635b167023e215e243472fa9a661df46ca60a67c487c4`。候选镜像保留此前已部署的 FS/adapter 二进制，更新 snapshotter 和安装脚本；snapshotter 单独升级不再触发删除既有 sysrunc Pod，35 个安装脚本 Bats 用例通过。
+
+| 位置与组合 | 根目录文件系统 | 对应应用的 fuse-overlayfs | 结果 |
+| --- | --- | --- | --- |
+| 外层无 rootfs 注解、rootfs=false、仅 FS；各覆盖默认 hostUsers 与 hostUsers:false | overlay | 无 | 6 组通过 |
+| 外层 PVC rootfs；两种 hostUsers | fuse.fuse-overlayfs | 有 | 2 组通过，保留 PVC 重建后标记可读 |
+| 外层 Ubuntu 22.04 / Rocky 10，hostUsers:false、FS，无 rootfs | overlay | 无 | 2 组 systemd 通过 |
+| 内层无 rootfs 注解、rootfs=false、仅 FS；省略 hostUsers | overlay | 无 | 3 组通过 |
+| 内层 PVC rootfs；省略 hostUsers | ext4，物化加 bind | 无 | 重建后标记可读 |
+
+- 外层基础 8 组和内层 4 组均使用带 `VOLUME /image-volume` 的探针镜像，镜像 seed、根目录读写和 Kubernetes DNS 正常。FS 组合有 14 个 sysruncfs 挂载，核对 `/proc/cpuinfo` 的实际设备号与挂载记录匹配。无 rootfs 不使用 `fuse-overlayfs`，不表示启用 FS 时禁止虚拟 `/proc` 使用 sysruncfs。
+- 外层 systemd 两组为 running、失败单元为零、SSH/journald 活跃，真实 TTY resize 从 `24 80` 变为 `40 100`。初始清单使用 `sh` 未匹配 systemd 准备条件；改为 skill 的 `/bin/sh` 启动格式后通过，没有据此修改 adapter。
+- 内层为独立 `default/sysrunc-overlay-k3s-1223` Deployment，使用专用 20Gi PVC。初始 K3s native snapshotter 的镜像处理持续超时，测试环境改为 K3s 默认 `overlayfs` 后恢复。安装 Sysrunc 后，应用实际 handler 为 `sysrunc`、snapshotter 为 `sysrunc`，adapter 指向 K3s 的 `/bin/runc`（1.4.2）；内层 installer imageID 匹配，status 检查成功，当前日志为空，不声称观察到内层 `Done.`。
+- 内层 4 组本地及跨 Pod HTTP 通过。无 rootfs 组写入 `/root/nonpersistent-marker` 后重建，新 Pod 中文件不存在；rootfs 组 `/root/persistent-marker=inner-rootfs-1223` 在重建后仍存在，PVC UID `8b319a68-0683-41f8-b17b-10667f707981` 不变。外层 K3s 自身重建后 `/root/accept-marker=overlay-k3s-1223` 也保留。
+- Docker 29.1.3 位于新 Ubuntu 无 rootfs Pod 内。使用 VFS、独立 data-root `/var/lib/docker-vfs` 并关闭 containerd image store 后，镜像拉取、子容器退出码、bridge DNS、外部 HTTPS 200、发布端口 `127.0.0.1:18083` HTTP 200、子容器 `/proc` 读取及 14 个继承的 sysruncfs 挂载通过。保留子容器 `overlay-accept-nginx` 供人工检查。
+- **Docker 限制**：默认 containerd image store 的 overlayfs 在该无独立数据盘的 overlay 根目录上解包失败，嵌套 overlay 挂载返回 `invalid argument`。未将 VFS 通过记作默认 overlay 驱动通过，也未为绕过错误恢复 rootfs FUSE。初始发布端口检查因 Ubuntu 缺少 curl 报 127，改用容器已有 Python HTTP 客户端后通过。
+- 最终外层 10 组、内层 4 组在 37.3 秒窗口内 Ready，UID、containerID、重启数均不变；当前应用零重启。升级前原有 40 个 FS/人工检查 Pod 的 UID、Ready、重启数和 containerID 与最终状态一致。宿主四项服务 active、节点 Ready，broker FD Store 为 92（本轮保留了新增 FS 工作负载，不要求回到 84 的升级前基线）。
+- 所有本轮 Deployment、Pod、PVC 和 Docker 检查环境保留。原始挂载、运行时身份、Pod 身份、稳定窗口、Docker 输出及持久化结果保存于 [overlay-default-218-20261223.json](skills/sysrunc-runtime-validation/data/overlay-default-218-20261223.json)。此次未变更 RuntimeClass 多上游配置，也未提交或推送源码。
+
+## 2026-12-23：由 OCI adapter 统一配置 FS seccomp
+
+### 实现
+
+- 删除 Admission 的 `sysrunc.io/seccomp-profile` 开关、Localhost profile 注入和单独的 `additionalSeccompRuntimeClasses` 配置。新 Pod 仅需 `sysrunc.io/fs=true`；RuntimeClass 仍须使用已验证的 adapter handler。
+- 删除 FS 启动时生成 kubelet profile 的逻辑和 `--seccomp-profile-root` 参数。未删除测试节点上已有 profile 文件；新 Pod 的实际 OCI 配置和通知验收不依赖这些文件。
+- Admission 保留用户的 Pod/应用/init seccompProfile。FS 与 privileged 或有效 `Unconfined` 配置冲突时明确拒绝；未启用 FS 时保留原行为。
+- 修复合并规则时无条件替换 `mount`、`umount2`、`sysinfo` 限制的问题：与读取类 syscall 一样，只把原策略无条件允许的调用转为通知，保留拒绝规则、参数限制和默认动作。已有其他 listener 时仍报冲突。
+- adapter 仍是按需调用的 OCI 启动程序，本次没有新增常驻服务或每 Pod 的常驻 adapter 进程。
+
+### 构建与功能验收
+
+- `admission`、`fs`、`libs/fsPolicy` 的单测通过；策略回归覆盖七类 syscall 的拒绝规则和参数限制，以及默认拒绝策略。`make chart`、`make build` 通过。普通单测中的特权 opt-in 项不算实际挂载证据；下面另列真实运行时结果。
+- 候选镜像 `ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:it-218-adapter-seccomp-20261223` 已推送，digest 为 `sha256:e77735cc64598501bd20991bead650a3d6710fd31840f73b3cb1382d9ff9812c`。仅升级独立 `default/sysrunc-overlay-k3s-1223` 内的 Sysrunc release，revision 2；共享宿主仍为上一节的 overlay 候选镜像，没有替换共享运行时。
+- 内层 installer/admission imageID 与候选 digest 一致，installer status 成功。安装的 wrapper、prep、hook、FS、admission 与镜像载荷哈希匹配；通过宿主读取实际 FS 进程的 `/proc/.../exe`，四个进程的哈希均匹配候选 FS。内层 adapter 选定 `/bin/runc`（1.4.2）。
+- 218 宿主私有 mount/PID namespace 使用候选 FS/adapter，分别以 runc 1.3.7、crun 1.30.1 执行 52 个真实 FUSE 用例通过，覆盖 standard/nested-system、create/run/exec、前台退出/信号/TTY/FD、rootfs-only 和 FS+rootfs。未运行本轮 containerd-shim/CRI 子测试，Kubernetes 结果单列如下。
+
+| 内层新 Pod 配置 | PID 1 / exec 的真实 syscall 结果 | OCI 配置 |
+| --- | --- | --- |
+| FS，未设置 seccompProfile | `Seccomp: 2`，`sysinfo.totalram=268435456` | adapter 添加通知和 listener |
+| FS，Pod 级 RuntimeDefault | PID 1、exec、init 容器均返回 256 MiB | 原默认动作、拒绝及参数限制保留 |
+| FS，自定义 Localhost 拒绝 sysinfo | PID 1 和 exec 均返回 `EACCES` | 用户 `errnoRet=13` 规则保留 |
+| 无 FS，RuntimeDefault | 返回内核内存值 `64980594688` | 无 FS listener |
+
+- 四组 Pod 的服务端 dry-run 和实际 spec 均没有注入容器 Localhost profile；用户的 Pod 级 RuntimeDefault/自定义 profile 保持原值。实际 handler 为 `sysrunc`。四组根目录均为内核 overlay；FS 三组的 `/proc/cpuinfo` 实际设备号与 14 个 sysruncfs 挂载匹配，无 FS 组为零。
+- 探针直接调用 `sysinfo()`，并用 `PR_SET_NAME` 设置为 `free` 以匹配既有虚拟化规则。最初未设置该进程名的探针返回内核内存值，属于测试前提错误；修正探针后通过，未扩大产品的 sysinfo 虚拟化范围。可复用源码为 `skills/sysrunc-runtime-validation/scripts/seccomp-notify-probe.c`。
+- rootfs 对照 Deployment 保留 PVC 重建后，新 Pod 读回 `/root/persistent-marker=inner-rootfs-1223`。新四组 Pod 在 36.7 秒窗口内 Ready、UID/containerID/重启数不变，应用零重启。
+- 候选 FS 的 974 次通知全部落在 1 ms 以下槽位等待桶，最大等待 13.331 微秒，拒绝计数为 0。这是采样时的累计指标，不是与旧版的性能提升结论。
+- 对照升级前 63 个外层 FS/测试 Pod，仅专用 K3s 的 `k3s-server` 因内层安装器重启而从 1 次增至 2 次重启，Pod UID 和 rootfs sidecar 不变；其余 62 个身份及状态不变。测试 Deployment、Pod、PVC 均保留。
+- 原始身份、真实 syscall、OCI 规则、稳定窗口及隔离测试日志保存在 [adapter-seccomp-218-20261223.json](skills/sysrunc-runtime-validation/data/adapter-seccomp-218-20261223.json)。源码尚未提交或推送。
+
+### 最终 Admission 边界修正与性能门槛
+
+- 补齐 rootfs sidecar 的校验边界：先生成 canonical sidecar，再对应用/init 校验 FS 安全配置，跳过不启用 FS 的 sidecar。覆盖 Pod 级 Unconfined、应用覆盖为 RuntimeDefault 的组合以及 webhook 再次调用；单测和真实 Pod 服务端 dry-run 通过，应用策略保留，sidecar 不被错误拒绝。
+- 最终镜像为 `ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:it-218-adapter-seccomp-v2-20261223`，digest `sha256:cd5bbf063f98d16b8d86b949bd063f55304334af6b33e4c19973f146c18fead7`。独立内层 release revision 3；installer 和 admission imageID 匹配，installer status 成功。相对上一候选只替换 Admission，运行中的 Admission `/proc/1/exe` 哈希为 `9bb961a57376a7c3bea20d8e015e94302a23df28ffdec301f11c071e93769fe9`；FS/adapter 二进制保持一致。四组 syscall 探针再次通过，UID、containerID、重启数未改变。共享宿主仍未升级此候选。
+- 在同一 218 节点、相同可写镜像 rootfs、同一共享 FS 和相同上游运行时上，分别用旧版及候选 adapter 执行 `adapter-fs`：每种运行时预热 5 轮、计时 100 轮、独立 RSS 100 轮。测试期间未部署或重建其他测试工作负载。结果全部通过 skill 门槛：
+
+| 运行时 | 启动墙钟 P99：旧 → 新（ms） | CPU 中位数：旧 → 新（ms） | 峰值 RSS P95：旧 → 新（KiB） |
+| --- | --- | --- | --- |
+| runc | 535.94 → 429.92 | 206.91 → 208.32 | 12780 → 12580 |
+| crun | 281.18 → 220.25 | 118.02 → 118.32 | 12264 → 12068 |
+
+这组采样检查 adapter 启动路径是否退化，不测 Admission webhook 延迟，也不能据此将共享节点墙钟变化归因于取消 Pod 注入。原始数据为 [旧版 CSV](skills/sysrunc-runtime-validation/data/adapter-seccomp-old-218-20261223.csv) 和 [候选 CSV](skills/sysrunc-runtime-validation/data/adapter-seccomp-new-218-20261223.csv)，哈希与比较结果已补入同节 JSON。
+
+性能测试的专用 rootfs 挂载已卸载；结束超过 30 秒后，broker FD Store 为 92，checkpoint/已知挂载均为 92，恢复预检 `problems=[]`，宿主四项服务 active。没有新增常驻 adapter 进程；保留的常驻进程来自人工检查用 Deployment 和原有 FS/broker/snapshotter。

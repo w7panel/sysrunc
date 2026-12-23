@@ -8,7 +8,7 @@ import (
 	specs "github.com/opencontainers/runtime-spec/specs-go"
 )
 
-func TestAddSeccompTrapsAcceptsGeneratedFSProfile(t *testing.T) {
+func TestAddSeccompTrapsAcceptsExactNotificationPolicy(t *testing.T) {
 	profile := FSNotifyProfile()
 	spec := &specs.Spec{Linux: &specs.Linux{Seccomp: profile}}
 	if err := AddSeccompTraps(spec); err != nil {
@@ -34,18 +34,18 @@ func TestAddSeccompTrapsKeepsRestrictedReadRule(t *testing.T) {
 	if err := AddSeccompTraps(spec); err != nil {
 		t.Fatal(err)
 	}
-	var openatRestricted, mountNotify bool
+	var openatRestricted, mountRestricted bool
 	for _, rule := range spec.Linux.Seccomp.Syscalls {
 		for _, name := range rule.Names {
 			if name == "openat" && rule.Action == specs.ActAllow && len(rule.Args) == 1 {
 				openatRestricted = true
 			}
-			if name == "mount" && rule.Action == specs.ActNotify {
-				mountNotify = true
+			if name == "mount" && rule.Action == specs.ActErrno {
+				mountRestricted = true
 			}
 		}
 	}
-	if !openatRestricted || !mountNotify {
+	if !openatRestricted || !mountRestricted {
 		t.Fatalf("rules were not preserved and augmented: %+v", spec.Linux.Seccomp.Syscalls)
 	}
 }

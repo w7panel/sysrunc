@@ -8,7 +8,6 @@ metadata:
     app: sysrunc-inner-fs-http-218
   annotations:
     sysrunc.io/fs: "true"
-    sysrunc.io/seccomp-profile: "true"
 spec:
   runtimeClassName: sysrunc
   restartPolicy: Always

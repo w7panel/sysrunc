@@ -1268,9 +1268,9 @@ function is_sysrunc_artifact_changed() {
 				continue
 			fi
 		fi
-		# The FS daemon can recover existing mounts after its own restart.
-		# An OCI runtime or other host binary change still refreshes Pods.
-		if [[ "$name" != sysrunc-fs && "$name" != sysrunc-fd-broker ]]; then
+		# FS 可恢复既有挂载；snapshotter 更新仅影响后续挂载请求，无需删除存活 Pod。
+		# OCI 运行时等其他二进制变化仍执行原有刷新流程。
+		if [[ "$name" != sysrunc-fs && "$name" != sysrunc-fd-broker && "$name" != sysrunc-snapshotter ]]; then
 			sysrunc_artifact_needs_pod_refresh="true"
 		fi
 	done

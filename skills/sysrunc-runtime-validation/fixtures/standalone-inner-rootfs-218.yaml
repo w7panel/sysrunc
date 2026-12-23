@@ -29,7 +29,6 @@ spec:
         app: sysrunc-inner-rootfs-218
       annotations:
         sysrunc.io/fs: "true"
-        sysrunc.io/seccomp-profile: "true"
         sysrunc.io/rootfs-rw-layer: '[{"name":"app","volumeName":"rootfs","path":"rootfs/sysrunc-inner-rootfs-218"}]'
     spec:
       runtimeClassName: sysrunc

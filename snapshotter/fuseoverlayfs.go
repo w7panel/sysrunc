@@ -32,6 +32,7 @@ import (
 	"github.com/containerd/containerd/v2/core/mount"
 	"github.com/containerd/containerd/v2/core/snapshots"
 	"github.com/containerd/containerd/v2/core/snapshots/storage"
+	"github.com/containerd/containerd/v2/plugins/snapshots/overlay/overlayutils"
 	"github.com/containerd/continuity/fs"
 	"github.com/containerd/log"
 	"github.com/moby/locker"
@@ -65,6 +66,7 @@ func AsynchronousRemove(config *SnapshotterConfig) error {
 
 type snapshotter struct {
 	materializeLocks locker.Locker
+	overlayOptions   []string
 	root             string
 	ms               *storage.MetaStore
 	asyncRemove      bool
@@ -85,6 +87,14 @@ func NewSnapshotter(root string, opts ...Opt) (snapshots.Snapshotter, error) {
 	if err := os.MkdirAll(root, 0700); err != nil {
 		return nil, err
 	}
+	var overlayOptions []string
+	userxattr, err := overlayutils.NeedsUserXAttr(root)
+	if err != nil {
+		log.L.WithError(err).Warnf("cannot detect overlayfs userxattr support, assuming %v", userxattr)
+	}
+	if userxattr {
+		overlayOptions = append(overlayOptions, "userxattr")
+	}
 	ms, err := storage.NewMetaStore(filepath.Join(root, "metadata.db"))
 	if err != nil {
 		return nil, err
@@ -95,10 +105,11 @@ func NewSnapshotter(root string, opts ...Opt) (snapshots.Snapshotter, error) {
 	}
 
 	return &snapshotter{
-		root:        root,
-		ms:          ms,
-		asyncRemove: config.asyncRemove,
-		rootfsHooks: config.rootfsHooks,
+		root:           root,
+		overlayOptions: overlayOptions,
+		ms:             ms,
+		asyncRemove:    config.asyncRemove,
+		rootfsHooks:    config.rootfsHooks,
 	}, nil
 }
 
@@ -406,18 +417,32 @@ func (o *snapshotter) createSnapshot(ctx context.Context, kind snapshots.Kind, k
 		return nil, fmt.Errorf("failed to create snapshot: %w", err)
 	}
 
-	if len(s.ParentIDs) > 0 {
+	_, info, _, err := storage.GetInfo(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	mappedUID, mappedGID := -1, -1
+	uidmap := info.Labels[snapshots.LabelSnapshotUIDMapping]
+	gidmap := info.Labels[snapshots.LabelSnapshotGIDMapping]
+	if uidmap != "" || gidmap != "" {
+		mappedUID, err = mappedRootID(uidmap)
+		if err != nil {
+			return nil, err
+		}
+		mappedGID, err = mappedRootID(gidmap)
+		if err != nil {
+			return nil, err
+		}
+	} else if len(s.ParentIDs) > 0 {
 		st, err := os.Stat(o.upperPath(s.ParentIDs[0]))
 		if err != nil {
 			return nil, fmt.Errorf("failed to stat parent: %w", err)
 		}
-
 		stat := st.Sys().(*syscall.Stat_t)
-
-		if err := os.Lchown(filepath.Join(td, "fs"), int(stat.Uid), int(stat.Gid)); err != nil {
-			if rerr := t.Rollback(); rerr != nil {
-				log.G(ctx).WithError(rerr).Warn("failed to rollback transaction")
-			}
+		mappedUID, mappedGID = int(stat.Uid), int(stat.Gid)
+	}
+	if mappedUID != -1 && mappedGID != -1 {
+		if err := os.Lchown(filepath.Join(td, "fs"), mappedUID, mappedGID); err != nil {
 			return nil, fmt.Errorf("failed to chown: %w", err)
 		}
 	}
@@ -427,8 +452,6 @@ func (o *snapshotter) createSnapshot(ctx context.Context, kind snapshots.Kind, k
 		return nil, fmt.Errorf("failed to rename: %w", err)
 	}
 	td = ""
-
-	_, info, _, err := storage.GetInfo(ctx, key)
 
 	rollback = false
 	if err = t.Commit(); err != nil {
@@ -461,25 +484,10 @@ func (o *snapshotter) prepareDirectory(ctx context.Context, snapshotDir string, 
 }
 
 func (o *snapshotter) mounts(ctx context.Context, key string, s storage.Snapshot, info snapshots.Info) ([]mount.Mount, error) {
-	if len(s.ParentIDs) == 0 {
-		// if we only have one layer/no parents then just return a bind mount as overlay
-		// will not work
-		roFlag := "rw"
-		if s.Kind == snapshots.KindView {
-			roFlag = "ro"
-		}
-
-		return []mount.Mount{
-			{
-				Source: o.upperPath(s.ID),
-				Type:   "bind",
-				Options: []string{
-					roFlag,
-					"rbind",
-				},
-			},
-		}, nil
+	if len(s.ParentIDs) == 0 || s.Kind != snapshots.KindActive && len(s.ParentIDs) == 1 {
+		return o.overlayMounts(s, info), nil
 	}
+
 	var options []string
 
 	if s.Kind == snapshots.KindActive {
@@ -487,17 +495,6 @@ func (o *snapshotter) mounts(ctx context.Context, key string, s storage.Snapshot
 			fmt.Sprintf("workdir=%s", o.workPath(s.ID)),
 			fmt.Sprintf("upperdir=%s", o.upperPath(s.ID)),
 		)
-	} else if len(s.ParentIDs) == 1 {
-		return []mount.Mount{
-			{
-				Source: o.upperPath(s.ParentIDs[0]),
-				Type:   "bind",
-				Options: []string{
-					"ro",
-					"rbind",
-				},
-			},
-		}, nil
 	}
 
 	parentPaths := make([]string, len(s.ParentIDs))
@@ -528,24 +525,19 @@ func (o *snapshotter) mounts(ctx context.Context, key string, s storage.Snapshot
 			Options: options,
 		},
 	}
-	// Image extraction snapshots must remain layered; they are never OCI rootfs.
-	if info.Labels["containerd.io/snapshot.ref"] != "" {
-		return mounts, nil
+	// 解包和只读视图没有持久化意图，使用内核 overlayfs。
+	if info.Labels["containerd.io/snapshot.ref"] != "" || s.Kind != snapshots.KindActive {
+		return o.overlayMounts(s, info), nil
 	}
-	if s.Kind == snapshots.KindActive && runningInNestedUserNS() {
-		// A fuse-overlayfs mount created inside the L1 Sysbox user namespace
-		// cannot be used as a mount target by the L2 OCI runtime (proc, tmpfs,
-		// projected volumes, and PVC binds all fail with ENOENT). Materialize
-		// the merged lower+upper view once into the active snapshot directory,
-		// then hand containerd a normal bind mount. The active directory is the
-		// durable writable layer, so all subsequent L2 changes persist there.
-		// The rootfs hook must run before materialization: it may move the
-		// writable layer from the snapshot directory to a PVC. Materializing
-		// before the rewrite silently bypasses rootfs persistence.
-		rewritten, err := applyRootfsHook(ctx, o.rootfsHooks, key, mounts)
-		if err != nil {
-			return nil, err
-		}
+	rewritten, persistent, err := applyRootfsHookWithIntent(ctx, o.rootfsHooks, key, mounts)
+	if err != nil {
+		return nil, err
+	}
+	if !persistent {
+		return o.overlayMounts(s, info), nil
+	}
+	if runningInNestedUserNS() {
+		// 只有 PVC rootfs 保留物化路径；普通容器直接使用内核 overlayfs。
 		upper, work, err := materializedRootfsPaths(rewritten)
 		if err != nil {
 			return nil, err
@@ -553,16 +545,9 @@ func (o *snapshotter) mounts(ctx context.Context, key string, s storage.Snapshot
 		if err := o.materializeActiveSnapshot(ctx, s.ID, rewritten[0], upper, work); err != nil {
 			return nil, err
 		}
-		return []mount.Mount{{
-			Source:  upper,
-			Type:    "bind",
-			Options: []string{"rw", "rbind"},
-		}}, nil
+		return []mount.Mount{{Source: upper, Type: "bind", Options: []string{"rw", "rbind"}}}, nil
 	}
-	if s.Kind != snapshots.KindActive {
-		return mounts, nil
-	}
-	return applyRootfsHook(ctx, o.rootfsHooks, key, mounts)
+	return rewritten, nil
 
 }
 
@@ -742,29 +727,34 @@ func WithRootfsHooks(hooks RootfsHooks) Opt {
 }
 
 func applyRootfsHook(ctx context.Context, hooks RootfsHooks, snapshotKey string, mounts []mount.Mount) ([]mount.Mount, error) {
+	result, _, err := applyRootfsHookWithIntent(ctx, hooks, snapshotKey, mounts)
+	return result, err
+}
+
+func applyRootfsHookWithIntent(ctx context.Context, hooks RootfsHooks, snapshotKey string, mounts []mount.Mount) ([]mount.Mount, bool, error) {
 	if hooks.IdentityResolver == nil || hooks.MetadataResolver == nil || hooks.PVCResolver == nil || hooks.Preparer == nil {
-		return mounts, nil
+		return mounts, false, nil
 	}
 	request, err := hooks.IdentityResolver.ResolveIdentity(ctx, snapshotKey)
 	if err != nil {
 		if errors.Is(err, rootfs.ErrContainerIdentityUnavailable) {
-			return mounts, nil
+			return mounts, false, nil
 		}
-		return nil, err
+		return nil, false, err
 	}
 	spec, err := hooks.MetadataResolver.ResolveRootfsRwLayer(ctx, request)
 	if errors.Is(err, rootfs.ErrRootfsRwLayerNotConfigured) {
-		return mounts, nil
+		return mounts, false, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if spec.Sidecar {
-		return mounts, nil
+		return mounts, false, nil
 	}
 	pvcMountPath, err := hooks.PVCResolver.ResolvePVCMountPath(ctx, request, spec)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	prepared, err := hooks.Preparer.PrepareRootfsRwLayer(ctx, rootfs.PrepareRootfsRequest{
 		SnapshotKey:   request.SnapshotKey,
@@ -774,11 +764,11 @@ func applyRootfsHook(ctx context.Context, hooks RootfsHooks, snapshotKey string,
 		PVCMountPath:  pvcMountPath,
 	})
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if spec.PersistentSpecialMounts {
 		if hooks.HandoffStore == nil {
-			return nil, fmt.Errorf("persistent special handoff store is not configured")
+			return nil, false, fmt.Errorf("persistent special handoff store is not configured")
 		}
 		if err := hooks.HandoffStore.Write(ctx, rootfs.PersistentSpecialHandoff{
 			Version:       rootfs.PersistentSpecialHandoffVersion,
@@ -788,10 +778,10 @@ func applyRootfsHook(ctx context.Context, hooks RootfsHooks, snapshotKey string,
 			VolumeName:    spec.VolumeName,
 			PVCMountPath:  pvcMountPath,
 		}); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 	}
-	return rewriteFuseOverlayMounts(mounts, prepared.UpperDir, prepared.WorkDir), nil
+	return rewriteFuseOverlayMounts(mounts, prepared.UpperDir, prepared.WorkDir), true, nil
 }
 
 func rewriteFuseOverlayMounts(mounts []mount.Mount, upperDir, workDir string) []mount.Mount {

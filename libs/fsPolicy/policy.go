@@ -9,12 +9,11 @@ import (
 
 const (
 	ListenerPath = "/run/sysrunc/sysfs-seccomp.sock"
-	ProfileName  = "sysrunc-fs.json"
 )
 
 var trapNames = []string{"mount", "umount2", "sysinfo", "openat", "openat2", "statx", "getdents64"}
 
-// NotifyProfile is the localhost profile installed under the kubelet root.
+// NotifyProfile is the notification policy for an otherwise unrestricted OCI spec.
 func NotifyProfile() *specs.LinuxSeccomp {
 	profile := &specs.LinuxSeccomp{DefaultAction: specs.ActAllow, ListenerPath: ListenerPath}
 	for _, name := range trapNames {
@@ -39,9 +38,9 @@ func AddTraps(spec *specs.Spec) error {
 		}
 		return fmt.Errorf("FS conflicts with OCI seccomp listener %q", profile.ListenerPath)
 	}
-	traps := map[string]bool{"mount": true, "umount2": true, "sysinfo": true}
-	for _, name := range []string{"openat", "openat2", "statx", "getdents64"} {
-		traps[name] = canNotifyReadSyscall(profile, name)
+	traps := make(map[string]bool, len(trapNames))
+	for _, name := range trapNames {
+		traps[name] = canNotifySyscall(profile, name)
 	}
 	var rules []specs.LinuxSyscall
 	for _, rule := range profile.Syscalls {
@@ -66,7 +65,7 @@ func AddTraps(spec *specs.Spec) error {
 	return nil
 }
 
-func canNotifyReadSyscall(profile *specs.LinuxSeccomp, name string) bool {
+func canNotifySyscall(profile *specs.LinuxSeccomp, name string) bool {
 	found := false
 	for _, rule := range profile.Syscalls {
 		for _, syscallName := range rule.Names {
