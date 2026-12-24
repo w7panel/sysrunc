@@ -38,7 +38,27 @@ spec:
           ssh-keygen -A
           exec /sbin/init
       tty: true
+      securityContext:
+        capabilities:
+          drop: [SYS_RAWIO]
+        seccompProfile:
+          type: RuntimeDefault
+        appArmorProfile:
+          type: RuntimeDefault
+      volumeMounts:
+        - name: systemd-run
+          mountPath: /run
+        - name: systemd-lock
+          mountPath: /run/lock
   volumes:
+    - name: systemd-run
+      emptyDir:
+        medium: Memory
+        sizeLimit: 128Mi
+    - name: systemd-lock
+      emptyDir:
+        medium: Memory
+        sizeLimit: 16Mi
     - name: rootfs
       persistentVolumeClaim:
         claimName: sysrunc-systemd-ubuntu-26-rootfs

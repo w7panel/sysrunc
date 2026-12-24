@@ -4,7 +4,7 @@
 
 ## Systemd
 
-先按[系统容器安全约束](system-container-security.md)配置显式注解及权限；RBAC 开关开启时另需授权。此前仅凭 systemd 镜像、rootfs 或 `nested-system-container` 注解自动补权限的验收结果不适用于当前代码。模板没有内置通用 Docker/K3s 权限集；必须按镜像和用途逐项声明并验证。
+先按[系统容器安全约束](system-container-security.md)配置显式注解及权限；RBAC 开关开启时另需授权。此前仅凭 systemd 镜像、rootfs 或 `nested-system-container` 注解自动补权限的验收结果不适用于当前代码。先显式挂载 `/run` 和 `/run/lock` 内存卷，配置示例见安全约束文档。模板没有内置通用 Docker/K3s 权限集；必须按镜像和用途逐项声明并验证。
 
 本 skill 提供[外层 Ubuntu fixture](../fixtures/systemd-ubuntu-26.yaml)和[检查脚本](../scripts/check-systemd.sh)。它创建同层 Pod，只能作为辅助对照，不能充当 L0 CKM 证据。fixture 使用 `registry.cdn.w7.cc/oowy/systemd:ubuntu-26.04`、默认 RuntimeClass（显式测试时设置 runc/crun）、`hostUsers:false`、Sysrunc FS 和专用 rootfs PVC。启动脚本生成 SSH host key；因 Pod 网络由 CNI 提供而 mask `netplan-configure.service`，随后执行 `/sbin/init`。OCI adapter 将 `/dev/kmsg` 映射至 `/dev/null` 时必须提供 `ReadKMsg=no`；测试清单应显式 drop `SYS_RAWIO`，让 systemd 跳过 debugfs、tracefs、configfs 挂载；adapter 不再改写 capabilities。按目标调整 namespace、镜像、storage class 和 rootfs 路径，不复用被占用的 PVC。启用 `sysrunc.io/system-container=true` 时，L0/L1 均必须显式设置 `hostUsers:false` ，RBAC 开关开启时还须通过授权；目标不支持该隔离方式时记录失败，不能用外层已有用户命名空间代替。普通 L1 FS/rootfs 应用可省略此字段，但不获得系统容器支持。若测试 L0 CKM 自身的 systemd，使用明确准备且运行 systemd 的 CKM Server 镜像，并核对具名 CKM Pod UID 与 CRI sandbox。
 

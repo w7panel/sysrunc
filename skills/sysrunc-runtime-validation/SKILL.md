@@ -49,6 +49,8 @@ RBAC 授权开关 `admission.systemContainer.requireRBAC` 默认 false，允许�
 
 按照[安全约束](references/system-container-security.md)验证显式启用、请求者 RBAC、`hostUsers:false` 和 OCI 映射。分别测试普通 systemd、仅 rootfs、授权系统容器、未授权请求、伪造内部注解和缺失隔离；检查 capabilities、AppArmor、seccomp、OOM 与 `/proc` 限制保持不变。准入失败或实际启动失败不得通过自动增加权限、取消 LSM 或删除用户命名空间绕过。
 
+本次显式安全配置的现场结果与未通过项见[验收记录](references/explicit-security-validation.md)。
+
 ## 测试与持久化
 
 1. 运行相关 Go 单元测试、部署 Bats、两套 Chart lint/render。构建镜像时使用项目 Makefile 与 Dockerfile。

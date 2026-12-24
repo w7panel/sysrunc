@@ -10,6 +10,47 @@ adapter 保留用户的 capabilities（包含所有 capability 集）、AppArmor
 
 显式启用后，可为 systemd 镜像的 CRI 匿名可写 cgroup 卷恢复 cgroup 挂载、执行委派，并提供 kmsg shim/journald 配置。显式只读 cgroup 或自定义 bind mount 不会被转成可写。rootfs 的持久化特殊目录不能覆盖显式只读挂载。
 
+## systemd 的显式配置
+
+下列字段不是 Sysrunc 准入的强制项，集群自身的准入政策可能另有要求：
+
+| 字段 | 含义与省略行为 |
+| --- | --- |
+| `capabilities.drop: [SYS_RAWIO]` | 删除原始硬件 I/O 能力；普通容器默认通常已不包含它。此项不会增加权限，可避免部分 systemd 镜像尝试挂载 debugfs 等文件系统。 |
+| `seccompProfile.type: RuntimeDefault` | 使用容器运行时的默认系统调用过滤策略。省略时取决于 Pod 级配置及 kubelet `seccompDefault`；不能假定已启用默认过滤。FS 的 seccomp notification 不等于完整的 RuntimeDefault 安全策略。 |
+| `appArmorProfile.type: RuntimeDefault` | 使用运行时默认 AppArmor 策略。省略时取决于节点支持和默认行为；显式指定时节点必须支持 AppArmor。 |
+
+在不额外添加 capabilities 的 Ubuntu/Rocky systemd 测试中，需要显式提供 `/run`、`/run/lock` 内存卷，避免 systemd 自己挂载 tmpfs 被拒绝。将以下片段合入 Pod spec 或 Deployment 的 `spec.template.spec`；容器名替换为实际名称：
+
+```yaml
+hostUsers: false
+containers:
+  - name: systemd
+    securityContext:
+      capabilities:
+        drop: [SYS_RAWIO]
+      seccompProfile:
+        type: RuntimeDefault
+      appArmorProfile:
+        type: RuntimeDefault
+    volumeMounts:
+      - name: systemd-run
+        mountPath: /run
+      - name: systemd-lock
+        mountPath: /run/lock
+volumes:
+  - name: systemd-run
+    emptyDir:
+      medium: Memory
+      sizeLimit: 128Mi
+  - name: systemd-lock
+    emptyDir:
+      medium: Memory
+      sizeLimit: 16Mi
+```
+
+此片段还需配合系统容器注解、所需 FS 注解和实际镜像/启动命令。内存卷占用计入内存使用；应配置合适的容器内存限制。此配置只提供 systemd 基础环境，不能据此承诺 Docker 或 K3s 可用。
+
 ## 授权开关
 
 默认 `admission.systemContainer.requireRBAC: false`，允许直接添加系统容器注解，不查询 SubjectAccessReview，也不要求额外的 `systemcontainers/use` RoleBinding；正常创建/更新 Kubernetes 对象所需的权限仍由 API Server 检查。默认不会授予 webhook 创建 SAR 的权限。
