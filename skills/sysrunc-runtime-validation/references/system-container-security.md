@@ -4,7 +4,7 @@
 
 在 Pod 的 `metadata.annotations` 或 Deployment 等工作负载的 `spec.template.metadata.annotations` 设置 `sysrunc.io/system-container: "true"`；CronJob 使用 `spec.jobTemplate.spec.template`。仅配置 FS、rootfs 持久化或使用 systemd 镜像不会开启系统容器支持。旧内部注解 `sysrunc.io/nested-system-container` 已禁止，不提供兼容。
 
-必须显式设置 `spec.hostUsers: false`，不能启用 hostPID、hostIPC、hostNetwork 或 privileged。OCI 阶段还检查用户命名空间、非宿主 root 的 UID/GID 映射和私有 cgroup 命名空间；不满足则拒绝。继承外层用户命名空间不能替代本层隔离。
+必须显式设置 `spec.hostUsers: false`，不能启用 hostPID、hostIPC、hostNetwork 或 privileged。OCI 阶段还检查用户命名空间、非宿主 root 的 UID/GID 映射和私有 cgroup 命名空间；不满足则拒绝。继承外层用户命名空间不能替代本层隔离。CRI pause sandbox 也会继承 Pod 注解，仍校验独立用户命名空间与映射，但不启用系统容器扩展、不要求应用容器的私有 cgroup 命名空间；不能把 pause 的结构误判为应用隔离不足。
 
 adapter 保留用户的 capabilities（包含所有 capability 集）、AppArmor、SELinux、noNewPrivileges、OOM、maskedPaths、readonlyPaths。FS 的 seccomp notification 合并仍按既有规则保留用户拒绝项。不会因为 Docker/K3s 启动失败而补权限。需要的 capabilities、LSM 策略和资源配置由使用者逐项声明并审核；本项目不提供默认全权限集。
 

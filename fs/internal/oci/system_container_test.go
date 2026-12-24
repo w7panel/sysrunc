@@ -84,3 +84,37 @@ func TestSystemdWithoutOptInPreservesMounts(t *testing.T) {
 		t.Fatal("read-only mount broadened")
 	}
 }
+
+func TestSystemContainerSandboxValidatesUserIsolationWithoutApplicationCgroup(t *testing.T) {
+	spec := &specs.Spec{Annotations: map[string]string{SystemContainerAnnotation: "true", "io.kubernetes.cri.container-type": "sandbox"}, Process: &specs.Process{Args: []string{"/pause"}}, Linux: isolatedSystemLinux()}
+	spec.Linux.Namespaces = spec.Linux.Namespaces[:1]
+	if err := ValidateSystemContainer(spec); err != nil {
+		t.Fatal(err)
+	}
+	if SystemContainerEnabled(spec) {
+		t.Fatal("pause sandbox received application system-container support")
+	}
+	before, _ := json.Marshal(spec)
+	if err := PrepareSystemdSecurity(spec, t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := json.Marshal(spec)
+	if string(before) != string(after) {
+		t.Fatal("pause sandbox security or mounts changed")
+	}
+	spec.Linux.UIDMappings = nil
+	if err := ValidateSystemContainer(spec); err == nil {
+		t.Fatal("sandbox without user mappings accepted")
+	}
+	spec.Linux = isolatedSystemLinux()
+	spec.Linux.Namespaces = nil
+	if err := ValidateSystemContainer(spec); err == nil {
+		t.Fatal("sandbox without user namespace accepted")
+	}
+	delete(spec.Annotations, "io.kubernetes.cri.container-type")
+	spec.Linux = isolatedSystemLinux()
+	spec.Linux.Namespaces = spec.Linux.Namespaces[:1]
+	if err := ValidateSystemContainer(spec); err == nil {
+		t.Fatal("application without cgroup namespace accepted")
+	}
+}

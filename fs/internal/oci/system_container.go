@@ -11,7 +11,7 @@ import (
 const SystemContainerAnnotation = "sysrunc.io/system-container"
 
 func SystemContainerEnabled(spec *specs.Spec) bool {
-	return spec.Annotations[SystemContainerAnnotation] == "true"
+	return spec.Annotations[SystemContainerAnnotation] == "true" && !systemContainerSandbox(spec)
 }
 
 // ValidateSystemContainer fails closed before any bundle or host-side changes.
@@ -24,7 +24,7 @@ func ValidateSystemContainer(spec *specs.Spec) error {
 	if exists && raw != "false" && raw != "true" {
 		return fmt.Errorf("%s must be true or false", SystemContainerAnnotation)
 	}
-	if !SystemContainerEnabled(spec) {
+	if raw != "true" {
 		if spec.Annotations[liteSystemdCgroupAnnotation] != "" {
 			return fmt.Errorf("systemd cgroup preparation requires explicit system-container opt-in")
 		}
@@ -66,7 +66,7 @@ func ValidateSystemContainer(spec *specs.Spec) error {
 			cgroupns = true
 		}
 	}
-	if !userns || !cgroupns || !isolatedMappings(spec.Linux.UIDMappings) || !isolatedMappings(spec.Linux.GIDMappings) {
+	if !userns || (!cgroupns && !systemContainerSandbox(spec)) || !isolatedMappings(spec.Linux.UIDMappings) || !isolatedMappings(spec.Linux.GIDMappings) {
 		return fmt.Errorf("system-container requires isolated user mappings (hostUsers:false) and a private cgroup namespace")
 	}
 	return nil
@@ -86,4 +86,10 @@ func isolatedMappings(mappings []specs.LinuxIDMapping) bool {
 		}
 	}
 	return root
+}
+
+// CRI applies Pod annotations to pause sandboxes too. They establish the Pod
+// user namespace but do not run system workloads or receive cgroup delegation.
+func systemContainerSandbox(spec *specs.Spec) bool {
+	return spec.Annotations["io.kubernetes.cri.container-type"] == "sandbox"
 }
