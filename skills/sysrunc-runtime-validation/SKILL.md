@@ -44,6 +44,8 @@ description: 验证 OCI adapter 的运行时选择、宿主与内层 K3s 安装�
 
 按照[安全约束](references/system-container-security.md)验证 Sysbox 风格的 capabilities、AppArmor、seccomp、挂载转换与 exec。必须检查最终 OCI 和真实进程，不能只看 Pod securityContext。RBAC 开关 `admission.systemContainer.requireRBAC` 默认 false；开启时额外验证请求者的 use 授权，关闭时仍必须通过隔离检查。
 
+统一注解后的现场结果见[统一 FS 验收记录](references/unified-fs-validation.md)。
+
 合并前的历史现场结果与未通过项见[验收记录](references/explicit-security-validation.md)。
 
 ## 测试与持久化
