@@ -142,3 +142,21 @@ func TestEnsureLiteMountTargetRejectsSymlink(t *testing.T) {
 		t.Fatal("special target followed a symlink in the image")
 	}
 }
+
+func TestSystemContainerDelegatesDefaultCgroupForK3s(t *testing.T) {
+	for _, kind := range []string{"cgroup", "cgroup2", "bind"} {
+		spec := &specs.Spec{Annotations: map[string]string{FSAnnotation: "true"}, Process: &specs.Process{Args: []string{"/bin/k3s", "server"}}, Linux: isolatedSystemLinux(), Mounts: []specs.Mount{{Destination: "/sys/fs/cgroup", Type: kind, Source: "cgroup", Options: []string{"nosuid", "ro"}}}}
+		got := PrepareSystemdCgroup(spec)
+		if got != (kind != "bind") {
+			t.Fatalf("%s: prepared=%v", kind, got)
+		}
+		if kind != "bind" && (liteMountReadOnly(spec.Mounts[0]) || !SystemdCgroupPrepared(spec)) {
+			t.Fatal("default cgroup not delegated")
+		}
+		delete(spec.Annotations, FSAnnotation)
+		delete(spec.Annotations, liteSystemdCgroupAnnotation)
+		if PrepareSystemdCgroup(spec) {
+			t.Fatal("ordinary container cgroup changed")
+		}
+	}
+}

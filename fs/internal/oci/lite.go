@@ -292,16 +292,20 @@ func liteWritableCgroup(spec *specs.Spec) {
 	}
 }
 
-// PrepareSystemdCgroup restores cgroup2 for CRI images that declare
-// VOLUME /sys/fs/cgroup. The anonymous image volume otherwise hides the
-// runtime's cgroup mount from systemd. Only a systemd init and a recognized
-// CRI-owned anonymous volume qualify; explicit Pod mounts remain untouched.
+// PrepareSystemdCgroup delegates the runtime-provided cgroup mount for system
+// containers, and restores anonymous image cgroup volumes for systemd.
+// Explicit Pod bind mounts remain untouched.
 func PrepareSystemdCgroup(spec *specs.Spec) bool {
-	if !SystemContainerEnabled(spec) || ValidateSystemContainer(spec) != nil || !startsSystemd(spec.Process.Args) {
+	if !SystemContainerEnabled(spec) || ValidateSystemContainer(spec) != nil {
 		return false
 	}
-	for _, mount := range spec.Mounts {
-		if filepath.Clean(mount.Destination) == "/sys/fs/cgroup" && mount.Type == "bind" && !liteMountReadOnly(mount) && liteCRIAnonymousVolume(mount.Source) {
+	for i, mount := range spec.Mounts {
+		if filepath.Clean(mount.Destination) == "/sys/fs/cgroup" && (mount.Type == "cgroup" || mount.Type == "cgroup2") {
+			spec.Mounts[i].Options = append(removeSystemPaths(mount.Options, "ro", "rw"), "rw")
+			spec.Annotations[liteSystemdCgroupAnnotation] = "true"
+			return true
+		}
+		if startsSystemd(spec.Process.Args) && filepath.Clean(mount.Destination) == "/sys/fs/cgroup" && mount.Type == "bind" && !liteMountReadOnly(mount) && liteCRIAnonymousVolume(mount.Source) {
 			liteWritableCgroup(spec)
 			if spec.Annotations == nil {
 				spec.Annotations = map[string]string{}

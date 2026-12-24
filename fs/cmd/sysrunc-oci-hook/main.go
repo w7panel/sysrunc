@@ -118,7 +118,7 @@ func delegateNestedCgroup(spec *specs.Spec, pid int) error {
 		}
 	}
 	for _, mount := range spec.Mounts {
-		if mount.Type != "cgroup" || filepath.Clean(mount.Destination) != "/sys/fs/cgroup" {
+		if (mount.Type != "cgroup" && mount.Type != "cgroup2") || filepath.Clean(mount.Destination) != "/sys/fs/cgroup" {
 			continue
 		}
 		hasWritableCgroup = true

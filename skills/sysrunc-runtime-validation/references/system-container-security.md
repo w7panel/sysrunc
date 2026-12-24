@@ -16,7 +16,7 @@
 - 清空 OCI AppArmor profile。不能再把 Pod 中的 RuntimeDefault AppArmor 当作仍在执行的限制。
 - 按 Sysbox 系统调用允许列表调整 seccomp，移除对应拒绝和参数限制，保留 personality 参数约束及列表外规则；随后合并必须的 FS notification。不是删除整个 seccomp 过滤器。显式 Unconfined seccomp 仍与必须安装 FS 过滤器的要求冲突。
 - 解除 `/proc`、`/proc/sys` 的 readonly/masked 限制，以及 `/proc/kcore`、`/proc/kallsyms`、`/proc/kmsg` 的 masked 限制；访问仍受 userns 和内核权限约束。
-- 检测 systemd 后补充 `/run`、`/run/lock` tmpfs 与 `container=private-users`；现有同路径挂载保留。修复 CRI 匿名可写 cgroup 卷、委派 cgroup，并提供 kmsg/journald 配置；显式只读或自定义 cgroup bind 不改写。
+- 检测 systemd 后补充 `/run`、`/run/lock` tmpfs 与 `container=private-users`；现有同路径挂载保留。将运行时默认 cgroup/cgroup2 挂载设为可写，修复 systemd 的 CRI 匿名可写 cgroup 卷、委派 cgroup，并提供 kmsg/journald 配置；用户自定义 cgroup bind（包括只读 bind）不改写。
 - 保留 SELinux、noNewPrivileges 和 kubelet OOM score。未照搬 Sysbox 的所有节点策略；Docker/K3s 实际可用性必须现场验证。
 
 因此无需为了启用系统容器再逐项添加 capabilities 或手写两个内存卷。此开关表示接受上述放权策略；Pod capabilities.drop 和 AppArmor 原配置不能覆盖运行时策略。若要普通容器权限，省略 FS 注解，仅按需使用 rootfs。
