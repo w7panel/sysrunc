@@ -28,17 +28,19 @@ const (
 )
 
 type Config struct {
-	Authorization authclient.SubjectAccessReviewsGetter
-	SandboxImage  string
-	PVCs          coreclient.PersistentVolumeClaimsGetter
-	Routes        *RouteResolver
+	SystemContainerRequireRBAC bool
+	Authorization              authclient.SubjectAccessReviewsGetter
+	SandboxImage               string
+	PVCs                       coreclient.PersistentVolumeClaimsGetter
+	Routes                     *RouteResolver
 }
 
 type Mutator struct {
-	authorization authclient.SubjectAccessReviewsGetter
-	sandboxImage  string
-	pvcs          coreclient.PersistentVolumeClaimsGetter
-	routes        *RouteResolver
+	systemContainerRequireRBAC bool
+	authorization              authclient.SubjectAccessReviewsGetter
+	sandboxImage               string
+	pvcs                       coreclient.PersistentVolumeClaimsGetter
+	routes                     *RouteResolver
 }
 
 type RootfsRwLayerEntry struct {
@@ -50,7 +52,7 @@ type RootfsRwLayerEntry struct {
 }
 
 func NewMutator(config Config) *Mutator {
-	return &Mutator{authorization: config.Authorization, sandboxImage: config.SandboxImage, pvcs: config.PVCs, routes: config.Routes}
+	return &Mutator{systemContainerRequireRBAC: config.SystemContainerRequireRBAC, authorization: config.Authorization, sandboxImage: config.SandboxImage, pvcs: config.PVCs, routes: config.Routes}
 }
 
 func (m *Mutator) Mutate(ctx context.Context, pod *corev1.Pod) (*corev1.Pod, error) {

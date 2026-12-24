@@ -51,7 +51,7 @@ func validateSystemContainer(annotations map[string]string, spec *corev1.PodSpec
 	return nil
 }
 
-// Every API caller, including controllers, needs an explicit grant. Owner
+// When RBAC checks are enabled, every caller including controllers needs a grant. Owner
 // references and workload service accounts are never proof of caller authority.
 func (s *Server) authorizeSystemContainer(ctx context.Context, request *admissionv1.AdmissionRequest) error {
 	var annotations map[string]string
@@ -86,7 +86,7 @@ func (s *Server) authorizeSystemContainer(ctx context.Context, request *admissio
 	if err := validateSystemContainer(annotations, &spec); err != nil {
 		return err
 	}
-	if annotations[AnnotationSystemContainer] != "true" {
+	if annotations[AnnotationSystemContainer] != "true" || !s.mutator.systemContainerRequireRBAC {
 		return nil
 	}
 	if s.mutator.authorization == nil || request.Namespace == "" || request.UserInfo.Username == "" {

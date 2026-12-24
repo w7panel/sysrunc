@@ -10,9 +10,21 @@ adapter 保留用户的 capabilities（包含所有 capability 集）、AppArmor
 
 显式启用后，可为 systemd 镜像的 CRI 匿名可写 cgroup 卷恢复 cgroup 挂载、执行委派，并提供 kmsg shim/journald 配置。显式只读 cgroup 或自定义 bind mount 不会被转成可写。rootfs 的持久化特殊目录不能覆盖显式只读挂载。
 
-## 授权
+## 授权开关
 
-准入使用 SubjectAccessReview 检查**本次 API 请求者**在目标 namespace 对 `sysrunc.io/systemcontainers` 的 `use` 权限。该资源用于 RBAC 授权，无须创建 CRD。Chart 只授予 webhook 发起授权查询的权限，不自动授权任何使用者。查询失败、拒绝或返回 evaluationError 均拒绝；`/validate` 最终校验会再次检查，防止后续 mutating webhook 改写对象。
+默认 `admission.systemContainer.requireRBAC: false`，允许直接添加系统容器注解，不查询 SubjectAccessReview，也不要求额外的 `systemcontainers/use` RoleBinding；正常创建/更新 Kubernetes 对象所需的权限仍由 API Server 检查。默认不会授予 webhook 创建 SAR 的权限。
+
+需要额外控制使用者时，设置：
+
+```yaml
+admission:
+  systemContainer:
+    requireRBAC: true
+```
+
+对应二进制参数为 `--system-container-require-rbac=true`。以下授权规则只在开关开启时执行。两种模式都执行 `hostUsers:false`、禁止 privileged/宿主命名空间、内部注解校验和 OCI 隔离检查；关闭授权不等于关闭安全检查。
+
+准入使用 SubjectAccessReview 检查**本次 API 请求者**在目标 namespace 对 `sysrunc.io/systemcontainers` 的 `use` 权限。该资源用于 RBAC 授权，无须创建 CRD。开关开启时 Chart 只授予 webhook 发起授权查询的权限，不自动授权任何使用者。查询失败、拒绝或返回 evaluationError 均拒绝；`/validate` 最终校验会再次检查，防止后续 mutating webhook 改写对象。
 
 管理员可在目标 namespace 创建以下 Role，并用 RoleBinding 精确绑定已审核的用户或 ServiceAccount：
 
@@ -34,10 +46,11 @@ Deployment → ReplicaSet → Pod、CronJob → Job → Pod 的每次创建/更�
 ## 验收矩阵
 
 - 普通 systemd、仅 FS、仅 rootfs：不新增 capabilities，不清空 AppArmor，不降低 OOM，不解除 `/proc` 掩码。
-- 显式开启但未授权、授权 API 不可用：准入拒绝。
+- 授权开关默认关闭：没有额外 use 权限、没有 SAR 客户端仍可使用合法的系统容器注解；安全限制仍然生效。
+- 授权开关开启：未授权、授权 API 不可用时准入拒绝；授权后允许。
 - 显式开启但 hostUsers 省略/true、privileged、宿主命名空间：准入拒绝。
 - 伪造内部注解、缺少 UID/GID 映射、复用宿主用户命名空间：拒绝，不走降级路径。
 - 显式开启且授权：检查 OCI 与 Pod 中的安全配置保持一致；若镜像需要额外权限，记录具体失败，人工审核后显式修改清单再测。
 - 安全设置满足后，按 workloads.md 验证 systemd、Docker pull/run、端口 80 与 PVC 重建持久化。源码测试通过不能替代这些现场结果。
 
-`sysrunc-k3s` Chart 提供 `systemContainer.enabled`（默认 false）和 `securityContext`（默认空）；开启前需完成上述授权与权限声明。此前依赖隐式放权的工作负载不会自动迁移。
+`sysrunc-k3s` Chart 提供 `systemContainer.enabled`（默认 false）和 `securityContext`（默认空）；开启前需声明权限；授权开关开启时还需完成上述 RBAC 授权。此前依赖隐式放权的工作负载不会自动迁移。

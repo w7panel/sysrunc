@@ -37,9 +37,11 @@ rules:
   verbs: ["get"]
 {{- end }}
 {{- if .Values.admission.enabled }}
+{{- if .Values.admission.systemContainer.requireRBAC }}
 - apiGroups: ["authorization.k8s.io"]
   resources: ["subjectaccessreviews"]
   verbs: ["create"]
+{{- end }}
 - apiGroups: ["node.k8s.io"]
   resources: ["runtimeclasses"]
   verbs: ["get"]

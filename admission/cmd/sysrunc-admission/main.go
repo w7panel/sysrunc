@@ -57,6 +57,7 @@ type serveConfig struct {
 }
 
 func main() {
+	systemContainerRequireRBAC := flag.Bool("system-container-require-rbac", false, "require use permission on sysrunc.io/systemcontainers for explicit system containers")
 	showVersion := flag.Bool("version", false, "print version and exit")
 	addr := flag.String("addr", ":9443", "https listen address")
 	tlsCert := flag.String("tls-cert", "", "tls certificate path")
@@ -84,7 +85,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	mutatorConfig := admission.Config{SandboxImage: sandboxImage}
+	mutatorConfig := admission.Config{SandboxImage: sandboxImage, SystemContainerRequireRBAC: *systemContainerRequireRBAC}
 	if inCluster, err := rest.InClusterConfig(); err == nil {
 		coreClient, err := corev1client.NewForConfig(inCluster)
 		if err != nil {

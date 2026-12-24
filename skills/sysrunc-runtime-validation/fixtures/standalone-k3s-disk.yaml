@@ -1,4 +1,4 @@
-# 先配置授权和经过审核的 securityContext；缺少运行权限时按失败处理，不补全权限。
+# 先配置经过审核的 securityContext；RBAC 开关开启时还需授权；缺少运行权限时按失败处理，不补全权限。
 # 通用验收模板：应用前设置目标 namespace、可用镜像及 StorageClass；持久化复测保留 PVC。
 # Standalone K3s acceptance target. No Ckm or k3k Cluster CR owns these objects.
 # Keep the PVC when recreating the Deployment to check persistent rootfs data.

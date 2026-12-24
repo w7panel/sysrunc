@@ -45,6 +45,8 @@ description: 验证 OCI adapter 的运行时选择、宿主与内层 K3s 安装�
 
 系统容器模式禁止所有应用、init 和临时调试容器使用 `privileged:true`，并禁止 hostPID、hostIPC、hostNetwork。仅 FS/rootfs 不触发这条新增系统容器规则；但 FS 自身仍拒绝 privileged 与 FS 同时启用。systemd、Docker、K3s 的实际启动权限需显式声明并验收，不由 adapter 自动补齐。
 
+RBAC 授权开关 `admission.systemContainer.requireRBAC` 默认 false，允许直接添加合法注解；设为 true 时才检查额外的 `use systemcontainers.sysrunc.io` 权限。验收必须覆盖默认无授权可用、开启后未授权拒绝/授权后通过，以及两种模式下隔离规则均不放宽。
+
 按照[安全约束](references/system-container-security.md)验证显式启用、请求者 RBAC、`hostUsers:false` 和 OCI 映射。分别测试普通 systemd、仅 rootfs、授权系统容器、未授权请求、伪造内部注解和缺失隔离；检查 capabilities、AppArmor、seccomp、OOM 与 `/proc` 限制保持不变。准入失败或实际启动失败不得通过自动增加权限、取消 LSM 或删除用户命名空间绕过。
 
 ## 测试与持久化

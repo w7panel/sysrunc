@@ -50,6 +50,7 @@ spec:
           command:
             - "/usr/local/bin/sysrunc-admission"
           args:
+            - -system-container-require-rbac={{ .Values.admission.systemContainer.requireRBAC }}
             - -addr=:9443
             - -bootstrap-webhook=true
             - -namespace={{ include "sysrunc.namespace" . }}

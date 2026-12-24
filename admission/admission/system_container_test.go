@@ -68,7 +68,7 @@ func TestSystemContainerAdmission(t *testing.T) {
 				}
 				return true, &authorizationv1.SubjectAccessReview{Status: status}, nil
 			})
-			config := Config{Authorization: client.AuthorizationV1()}
+			config := Config{SystemContainerRequireRBAC: true, Authorization: client.AuthorizationV1()}
 			if tc == "missing-client" {
 				config.Authorization = nil
 			}
@@ -101,7 +101,7 @@ func TestSystemContainerWorkloadAuthorization(t *testing.T) {
 			}
 			raw, _ := json.Marshal(workload)
 			request := &admissionv1.AdmissionRequest{Namespace: "tenant", Resource: metav1.GroupVersionResource{Resource: resource}, Object: runtime.RawExtension{Raw: raw}, UserInfo: authenticationv1.UserInfo{Username: "untrusted"}}
-			server := NewServer(NewMutator(Config{}))
+			server := NewServer(NewMutator(Config{SystemContainerRequireRBAC: true}))
 			if err := server.authorizeSystemContainer(context.Background(), request); err == nil {
 				t.Fatal("template bypassed authorization")
 			}
@@ -121,5 +121,34 @@ func TestSystemContainerPreservesExplicitSecurity(t *testing.T) {
 	after, _ := json.Marshal(changed.Spec.Containers[0].SecurityContext)
 	if string(before) != string(after) {
 		t.Fatal("explicit security changed")
+	}
+}
+
+func TestSystemContainerRBACDefaultsOffWithoutWeakeningIsolation(t *testing.T) {
+	for _, mode := range []string{"valid", "host-users", "privileged", "host-network", "forged"} {
+		t.Run(mode, func(t *testing.T) {
+			pod := systemPod()
+			yes := true
+			switch mode {
+			case "host-users":
+				pod.Spec.HostUsers = nil
+			case "privileged":
+				pod.Spec.Containers[0].SecurityContext = &corev1.SecurityContext{Privileged: &yes}
+			case "host-network":
+				pod.Spec.HostNetwork = true
+			case "forged":
+				pod.Annotations["sysrunc.io/nested-system-container"] = "true"
+			}
+			raw, _ := json.Marshal(pod)
+			request := &admissionv1.AdmissionRequest{Namespace: "tenant", Resource: metav1.GroupVersionResource{Resource: "pods"}, Object: runtime.RawExtension{Raw: raw}, UserInfo: authenticationv1.UserInfo{Username: "no-use-permission"}}
+			// No authorization client: default mode must never issue SARs.
+			server := NewServer(NewMutator(Config{}))
+			for _, path := range []string{"/mutate", "/validate"} {
+				response := server.mutate(httptest.NewRequest("POST", path, nil), &admissionv1.AdmissionReview{Request: request})
+				if response.Allowed != (mode == "valid") {
+					t.Fatalf("%s: allowed=%v result=%+v", path, response.Allowed, response.Result)
+				}
+			}
+		})
 	}
 }
