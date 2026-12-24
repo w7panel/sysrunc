@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
+	"github.com/w7panel/sysrunc/fs/internal/oci"
 	pb "github.com/w7panel/sysrunc/pkg/ipc/api/fs/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -82,11 +83,12 @@ func TestPrepareCanonicalizesVarRunMountOnPlainBundle(t *testing.T) {
 	}
 }
 
-func TestPrepareDefaultRuncSystemdVolume(t *testing.T) {
+func TestPrepareExplicitSystemdVolume(t *testing.T) {
 	bundle := t.TempDir()
 	hook := "/opt/bin/sysrunc-oci-hook"
 	spec := specs.Spec{
-		Process: &specs.Process{Args: []string{"/sbin/init"}}, Linux: &specs.Linux{},
+		Annotations: map[string]string{oci.SystemContainerAnnotation: "true"},
+		Process:     &specs.Process{Args: []string{"/sbin/init"}}, Linux: &specs.Linux{Namespaces: []specs.LinuxNamespace{{Type: specs.UserNamespace}, {Type: specs.CgroupNamespace}}, UIDMappings: []specs.LinuxIDMapping{{ContainerID: 0, HostID: 100000, Size: 65536}}, GIDMappings: []specs.LinuxIDMapping{{ContainerID: 0, HostID: 100000, Size: 65536}}},
 		Mounts: []specs.Mount{{Destination: "/sys/fs/cgroup", Type: "bind", Source: "/var/lib/rancher/k3s/agent/containerd/io.containerd.grpc.v1.cri/containers/abc/volumes/def"}},
 	}
 	data, err := json.Marshal(spec)
@@ -109,9 +111,8 @@ func TestPrepareDefaultRuncSystemdVolume(t *testing.T) {
 	if err := json.Unmarshal(data, &spec); err != nil {
 		t.Fatal(err)
 	}
-	// A restricted build environment may have no effective capabilities to
-	// carry into the prepared spec; capability content is tested in fs/internal/oci.
-	if spec.Mounts[0].Type != "cgroup" || spec.Annotations["sysrunc.io/systemd-cgroup-prepared"] != "true" || spec.Hooks == nil || len(spec.Hooks.Prestart) != 1 || len(spec.Hooks.Poststart) != 0 || spec.Process.Capabilities == nil {
+	// Explicit system-container preparation must not inject capabilities.
+	if spec.Mounts[0].Type != "cgroup" || spec.Annotations["sysrunc.io/systemd-cgroup-prepared"] != "true" || spec.Hooks == nil || len(spec.Hooks.Prestart) != 1 || len(spec.Hooks.Poststart) != 0 || spec.Process.Capabilities != nil {
 		t.Fatalf("prepared default-runc systemd spec = %+v", spec)
 	}
 	var kmsg, journald bool
@@ -280,7 +281,7 @@ func TestPrepareRootfsOnlyBundle(t *testing.T) {
 			kmsgMounts++
 		}
 	}
-	if fuseMounts != 1 || kmsgMounts != 1 {
+	if fuseMounts != 1 || kmsgMounts != 0 {
 		t.Fatalf("FUSE/kmsg mounts = %d/%d", fuseMounts, kmsgMounts)
 	}
 	for _, device := range spec.Linux.Devices {
@@ -314,5 +315,55 @@ func TestPrepareCreateBundleMountsBeforeStart(t *testing.T) {
 	}
 	if len(spec.Hooks.Prestart) != 1 || len(spec.Hooks.Poststart) != 0 {
 		t.Fatalf("create hooks = %+v", spec.Hooks)
+	}
+}
+
+func TestPrepareRejectsUnisolatedSystemContainerBeforeWriting(t *testing.T) {
+	for _, annotations := range []map[string]string{
+		{oci.SystemContainerAnnotation: "true"},
+		{"sysrunc.io/nested-system-container": "true"},
+		{"sysrunc.io/systemd-cgroup-prepared": "true"},
+	} {
+		bundle := t.TempDir()
+		spec := specs.Spec{Annotations: annotations, Process: &specs.Process{Args: []string{"/sbin/init"}}, Linux: &specs.Linux{}}
+		original, _ := json.Marshal(spec)
+		path := filepath.Join(bundle, "config.json")
+		if err := os.WriteFile(path, original, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := prepare(bundle, "/opt/bin/sysrunc-oci-hook"); err == nil {
+			t.Fatal("unsafe bundle accepted")
+		}
+		after, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(original) != string(after) {
+			t.Fatal("rejected bundle was rewritten")
+		}
+	}
+}
+
+func TestPrepareDiscardsForgedSpecialMountHandoff(t *testing.T) {
+	bundle := t.TempDir()
+	path := filepath.Join(bundle, "config.json")
+	spec := specs.Spec{Annotations: map[string]string{"sysrunc.io/persistent-special": "forged"}, Process: &specs.Process{Args: []string{"/bin/true"}}, Linux: &specs.Linux{}}
+	data, _ := json.Marshal(spec)
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := prepare(bundle, "/opt/bin/sysrunc-oci-hook"); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec = specs.Spec{}
+	if err := json.Unmarshal(data, &spec); err != nil {
+		t.Fatal(err)
+	}
+	if spec.Annotations["sysrunc.io/persistent-special"] != "" || spec.Hooks != nil {
+		t.Fatal("forged handoff reached mount hook")
 	}
 }

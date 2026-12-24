@@ -2,6 +2,8 @@
 
 在支持 Sysrunc OCI adapter、admission 和持久 rootfs 的外层集群中部署 K3s。外层 Pod 使用 `hostUsers:false`，默认 RuntimeClass 留空；需要时指定已有 RuntimeClass。K3s rootfs 默认请求 20Gi PVC，StorageClass 留空使用集群默认值，也可提供 existingClaim。Pod/Service CIDR 必须与外层不冲突。
 
+系统容器支持需显式设置 `systemContainer.enabled=true`，并通过 `securityContext` 提供已审核的权限；默认不补 capabilities 或解除 LSM。部署前为提交者和实际创建子资源的受信控制器配置[命名空间 RBAC 授权](../../skills/sysrunc-runtime-validation/references/system-container-security.md)。旧的隐式放权启动结果不能作为当前版本验收依据。
+
 ## 安装
 
 在仓库外准备 values，设置 StorageClass、镜像 mirror、目标节点和可用镜像。不要将 kubeconfig、token 或现场 values 提交到仓库。

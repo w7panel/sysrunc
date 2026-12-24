@@ -6,6 +6,10 @@ image:
   pullPolicy: IfNotPresent
 imagePullSecrets: []
 runtimeClassName: ""
+# 系统容器必须由使用者显式开启并获得准入授权；权限由 securityContext 单独声明。
+systemContainer:
+  enabled: false
+securityContext: {}
 nodeSelector: {}
 tolerations: []
 resources:

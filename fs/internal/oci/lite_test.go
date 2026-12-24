@@ -5,7 +5,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 
@@ -23,7 +22,7 @@ func TestPrepareSystemdCgroupOnlyReplacesCRIImageVolume(t *testing.T) {
 		{"explicit pod volume", "/sbin/init", "/var/lib/kubelet/pods/abc/volumes/data", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			spec := &specs.Spec{Process: &specs.Process{Args: []string{tc.command}}, Linux: &specs.Linux{}, Mounts: []specs.Mount{{Destination: "/sys/fs/cgroup", Source: tc.source, Type: "bind", Options: []string{"rbind", "rw"}}}}
+			spec := &specs.Spec{Annotations: map[string]string{SystemContainerAnnotation: "true"}, Process: &specs.Process{Args: []string{tc.command}}, Linux: isolatedSystemLinux(), Mounts: []specs.Mount{{Destination: "/sys/fs/cgroup", Source: tc.source, Type: "bind", Options: []string{"rbind", "rw"}}}}
 			if got := PrepareSystemdCgroup(spec); got != tc.want {
 				t.Fatalf("prepared = %v, want %v", got, tc.want)
 			}
@@ -90,7 +89,7 @@ func TestPrepareLiteSpecSeedsPVCAndHandsSpecialMountsToFS(t *testing.T) {
 	if err := json.Unmarshal([]byte(SpecialMounts(spec)), &special); err != nil {
 		t.Fatal(err)
 	}
-	if special.ImageRoot != rootfs || special.PodUID != "pod-uid" || len(special.Paths) < 8 || spec.Annotations[liteNestedContainerAnnotation] != "true" {
+	if special.ImageRoot != rootfs || special.PodUID != "pod-uid" || len(special.Paths) < 8 {
 		t.Fatalf("special FS handoff = %+v", special)
 	}
 	for _, path := range special.Paths {
@@ -104,10 +103,10 @@ func TestPrepareLiteSpecSeedsPVCAndHandsSpecialMountsToFS(t *testing.T) {
 			t.Fatal("old kubelet mount would shadow persistent layer")
 		}
 	}
-	if spec.Process.ApparmorProfile != "" || spec.Process.Capabilities == nil || len(spec.Linux.MaskedPaths) != 1 || spec.Linux.MaskedPaths[0] != "/hidden" {
+	if spec.Process.ApparmorProfile != "cri-default" || spec.Process.Capabilities != nil || len(spec.Linux.MaskedPaths) != 2 || len(spec.Linux.ReadonlyPaths) != 2 {
 		t.Fatalf("nested OCI security was not prepared: process=%+v linux=%+v", spec.Process, spec.Linux)
 	}
-	if spec.Process.OOMScoreAdj == nil || *spec.Process.OOMScoreAdj != -999 {
+	if spec.Process.OOMScoreAdj == nil || *spec.Process.OOMScoreAdj != 999 {
 		t.Fatalf("nested containerd cannot lower inherited oom_score_adj: %v", spec.Process.OOMScoreAdj)
 	}
 	var kmsg, cgroup int
@@ -119,7 +118,7 @@ func TestPrepareLiteSpecSeedsPVCAndHandsSpecialMountsToFS(t *testing.T) {
 			cgroup++
 		}
 	}
-	if kmsg != 1 || cgroup != 1 {
+	if kmsg != 0 || cgroup != 0 {
 		t.Fatalf("kmsg/cgroup mounts = %d/%d", kmsg, cgroup)
 	}
 	if err := os.WriteFile(filepath.Join(pvc, "nested", "image.txt"), []byte("persistent"), 0644); err != nil {
@@ -141,51 +140,5 @@ func TestEnsureLiteMountTargetRejectsSymlink(t *testing.T) {
 	}
 	if err := ensureLiteMountTarget(root, "/var/lib/docker"); err == nil {
 		t.Fatal("special target followed a symlink in the image")
-	}
-}
-
-func TestNestedUserNamespaceReceivesK3sCapabilities(t *testing.T) {
-	spec := &specs.Spec{
-		Process: &specs.Process{User: specs.User{UID: 0}},
-		Linux:   &specs.Linux{Namespaces: []specs.LinuxNamespace{{Type: specs.UserNamespace}}},
-	}
-	if err := applyNestedSystemSecurity(spec, []string{"CAP_CHOWN"}); err != nil {
-		t.Fatal(err)
-	}
-	for _, required := range []string{"CAP_SYS_ADMIN", "CAP_NET_ADMIN", "CAP_SYS_RESOURCE"} {
-		found := false
-		for _, got := range spec.Process.Capabilities.Effective {
-			if got == required {
-				found = true
-			}
-		}
-		if !found {
-			t.Fatalf("nested K3s lacks %s", required)
-		}
-	}
-}
-
-func TestNestedSystemCapsOmitRawIO(t *testing.T) {
-	input := []string{"CAP_SYS_ADMIN", "CAP_SYS_RAWIO", "CAP_NET_ADMIN"}
-	if got := nestedSystemCaps(input, true); !reflect.DeepEqual(got, []string{"CAP_SYS_ADMIN", "CAP_NET_ADMIN"}) {
-		t.Fatalf("nested capabilities = %v", got)
-	}
-	if got := nestedSystemCaps(input, false); !reflect.DeepEqual(got, input) {
-		t.Fatalf("host capabilities = %v", got)
-	}
-	if !reflect.DeepEqual(input, []string{"CAP_SYS_ADMIN", "CAP_SYS_RAWIO", "CAP_NET_ADMIN"}) {
-		t.Fatalf("mutated source capabilities: %v", input)
-	}
-	for _, tc := range []struct {
-		mapping string
-		nested  bool
-	}{
-		{"0 0 4294967295\n", false},
-		{"0 937099264 65536\n", true},
-		{"0 100000 65536\n1 200000 65536\n", true},
-	} {
-		if got := uidMapIsNested(tc.mapping); got != tc.nested {
-			t.Fatalf("mapping %q nested = %v", tc.mapping, got)
-		}
 	}
 }

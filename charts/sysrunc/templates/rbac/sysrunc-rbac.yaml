@@ -37,11 +37,14 @@ rules:
   verbs: ["get"]
 {{- end }}
 {{- if .Values.admission.enabled }}
+- apiGroups: ["authorization.k8s.io"]
+  resources: ["subjectaccessreviews"]
+  verbs: ["create"]
 - apiGroups: ["node.k8s.io"]
   resources: ["runtimeclasses"]
   verbs: ["get"]
 - apiGroups: ["admissionregistration.k8s.io"]
-  resources: ["mutatingwebhookconfigurations"]
+  resources: ["mutatingwebhookconfigurations", "validatingwebhookconfigurations"]
   verbs: ["get", "create", "update", "delete"]
 {{- end }}
 {{- if .Values.admission.enabled }}

@@ -28,7 +28,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		return
 	}
-	if r.URL.Path != "/mutate" {
+	if r.URL.Path != "/mutate" && r.URL.Path != "/validate" {
 		http.NotFound(w, r)
 		return
 	}
@@ -54,6 +54,12 @@ func (s *Server) mutate(r *http.Request, review *admissionv1.AdmissionReview) *a
 	if review.Request == nil {
 		return admissionError("", fmt.Errorf("missing admission request"))
 	}
+	if r.URL.Path == "/validate" {
+		if err := s.authorizeSystemContainer(r.Context(), review.Request); err != nil {
+			return admissionError(review.Request.UID, err)
+		}
+		return &admissionv1.AdmissionResponse{UID: review.Request.UID, Allowed: true}
+	}
 	patch, err := s.patch(r, review.Request)
 	if err != nil {
 		return admissionError(review.Request.UID, err)
@@ -68,6 +74,12 @@ func (s *Server) mutate(r *http.Request, review *admissionv1.AdmissionReview) *a
 }
 
 func (s *Server) patch(r *http.Request, request *admissionv1.AdmissionRequest) ([]byte, error) {
+	if err := s.authorizeSystemContainer(r.Context(), request); err != nil {
+		return nil, err
+	}
+	if request.SubResource == "ephemeralcontainers" {
+		return []byte("[]"), nil
+	}
 	switch request.Resource.Resource {
 	case "pods":
 		var pod corev1.Pod
@@ -79,7 +91,7 @@ func (s *Server) patch(r *http.Request, request *admissionv1.AdmissionRequest) (
 			return nil, err
 		}
 		return patchForPod(&pod, mutated)
-	case "deployments", "statefulsets", "daemonsets", "replicationcontrollers", "jobs", "cronjobs":
+	case "replicasets", "deployments", "statefulsets", "daemonsets", "replicationcontrollers", "jobs", "cronjobs":
 		return s.mutator.MutateWorkload(r.Context(), request.Object.Raw, request.Resource.Resource, request.Namespace, request.DryRun != nil && *request.DryRun)
 	default:
 		return nil, fmt.Errorf("unsupported resource %s", request.Resource.Resource)

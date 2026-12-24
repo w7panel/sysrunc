@@ -95,6 +95,7 @@ func main() {
 		if err != nil {
 			log.Fatal(err)
 		}
+		mutatorConfig.Authorization = routeClient.AuthorizationV1()
 		mutatorConfig.Routes = &admission.RouteResolver{Client: routeClient}
 	}
 	mutator := admission.NewMutator(mutatorConfig)
@@ -253,10 +254,11 @@ func inClusterLifecycleClients(namespace string) (admission.LifecycleClients, er
 		return admission.LifecycleClients{}, err
 	}
 	return admission.LifecycleClients{
-		Secrets:                       coreClient.Secrets(namespace),
-		Leases:                        coordinationClient.Leases(namespace),
-		LeaseClient:                   coordinationClient,
-		MutatingWebhookConfigurations: admissionregistrationClient.MutatingWebhookConfigurations(),
+		Secrets:                         coreClient.Secrets(namespace),
+		Leases:                          coordinationClient.Leases(namespace),
+		LeaseClient:                     coordinationClient,
+		MutatingWebhookConfigurations:   admissionregistrationClient.MutatingWebhookConfigurations(),
+		ValidatingWebhookConfigurations: admissionregistrationClient.ValidatingWebhookConfigurations(),
 	}, nil
 }
 

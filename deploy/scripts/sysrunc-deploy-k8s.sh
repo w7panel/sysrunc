@@ -906,6 +906,7 @@ function delete_sysrunc_pods() {
 function cleanup_sysrunc_admission_resources() {
 	echo "Cleaning up sysrunc-admission runtime-owned Kubernetes resources..."
 	kubectl delete mutatingwebhookconfiguration "${SYSRUNC_ADMISSION_WEBHOOK_NAME}" --ignore-not-found
+	kubectl delete validatingwebhookconfiguration "${SYSRUNC_ADMISSION_WEBHOOK_NAME}-security" --ignore-not-found
 	kubectl delete secret -n "${SYSRUNC_ADMISSION_NAMESPACE}" "${SYSRUNC_ADMISSION_CA_SECRET_NAME}" "${SYSRUNC_ADMISSION_TLS_SECRET_NAME}" --ignore-not-found
 	kubectl delete lease.coordination.k8s.io -n "${SYSRUNC_ADMISSION_NAMESPACE}" "${SYSRUNC_ADMISSION_LEASE_NAME}" --ignore-not-found
 }

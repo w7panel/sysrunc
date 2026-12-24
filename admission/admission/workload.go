@@ -40,6 +40,9 @@ func (m *Mutator) MutateWorkload(ctx context.Context, raw []byte, resourceName, 
 	} else {
 		template = &workload.Spec.Template
 	}
+	if err := validateSystemContainer(template.Annotations, &template.Spec); err != nil {
+		return nil, err
+	}
 	original := *template.DeepCopy()
 	if template.Annotations == nil {
 		template.Annotations = map[string]string{}

@@ -84,7 +84,13 @@ func prepareWithFuseAndMountMode(bundle, hook, fuseSource string, poststartMount
 	if err := json.Unmarshal(data, &spec); err != nil {
 		return fmt.Errorf("decode OCI spec: %w", err)
 	}
-	varRunRewritten := rewriteVarRunMounts(&spec, bundle)
+	if err := oci.ValidateSystemContainer(&spec); err != nil {
+		return err
+	}
+	// Regenerate internal mount handoffs from rootfs intent, never Pod input.
+	_, discardedHandoff := spec.Annotations["sysrunc.io/persistent-special"]
+	delete(spec.Annotations, "sysrunc.io/persistent-special")
+	varRunRewritten := rewriteVarRunMounts(&spec, bundle) || discardedHandoff
 	fsEnabled := oci.Enabled(&spec)
 	rootfsEnabled := oci.RootfsEnabled(&spec)
 	nestedSysfs, err := oci.PrepareNestedSysfs(&spec)
@@ -92,7 +98,7 @@ func prepareWithFuseAndMountMode(bundle, hook, fuseSource string, poststartMount
 		return err
 	}
 	systemdCgroup := oci.PrepareSystemdCgroup(&spec)
-	if !fsEnabled && !rootfsEnabled && spec.Annotations["sysrunc.io/nested-system-container"] != "true" && !nestedSysfs && !systemdCgroup {
+	if !fsEnabled && !rootfsEnabled && !oci.SystemContainerEnabled(&spec) && !nestedSysfs && !systemdCgroup {
 		if varRunRewritten {
 			return writeSpec(bundle, path, &spec)
 		}
@@ -103,7 +109,7 @@ func prepareWithFuseAndMountMode(bundle, hook, fuseSource string, poststartMount
 			return err
 		}
 	}
-	if rootfsEnabled || spec.Annotations["sysrunc.io/nested-system-container"] == "true" {
+	if rootfsEnabled || oci.SystemContainerEnabled(&spec) {
 		if err := oci.PrepareLiteSpec(&spec, bundle); err != nil {
 			return err
 		}

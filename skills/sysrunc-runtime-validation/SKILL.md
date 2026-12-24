@@ -32,6 +32,21 @@ description: 验证 OCI adapter 的运行时选择、宿主与内层 K3s 安装�
 
 卸载前移除 Sysrunc 注解工作负载；移除共享 snapshotter 前腾空相关普通 Pod。验证原 handler、platform、proxy 和 K3s 模板恢复，普通存活 shim 所需 wrapper 保留。
 
+## 系统容器安全验收
+
+`hostUsers:false` 的强制条件是显式开启 `sysrunc.io/system-container=true`，不是镜像名、进程名或仅配置 FS/rootfs。验收按下表区分，不能把普通 Pod 的可选配置当成系统容器的隔离豁免：
+
+| 场景 | 是否强制 `hostUsers:false` |
+| --- | --- |
+| `sysrunc.io/system-container=true` | 必须；L0/L1 均检查，不以外层已有用户命名空间代替 |
+| 仅 `/proc` 虚拟化：`sysrunc.io/fs=true` | 不强制 |
+| 仅 rootfs 持久化 | 不强制 |
+| 普通 Pod | 不强制 |
+
+系统容器模式禁止所有应用、init 和临时调试容器使用 `privileged:true`，并禁止 hostPID、hostIPC、hostNetwork。仅 FS/rootfs 不触发这条新增系统容器规则；但 FS 自身仍拒绝 privileged 与 FS 同时启用。systemd、Docker、K3s 的实际启动权限需显式声明并验收，不由 adapter 自动补齐。
+
+按照[安全约束](references/system-container-security.md)验证显式启用、请求者 RBAC、`hostUsers:false` 和 OCI 映射。分别测试普通 systemd、仅 rootfs、授权系统容器、未授权请求、伪造内部注解和缺失隔离；检查 capabilities、AppArmor、seccomp、OOM 与 `/proc` 限制保持不变。准入失败或实际启动失败不得通过自动增加权限、取消 LSM 或删除用户命名空间绕过。
+
 ## 测试与持久化
 
 1. 运行相关 Go 单元测试、部署 Bats、两套 Chart lint/render。构建镜像时使用项目 Makefile 与 Dockerfile。

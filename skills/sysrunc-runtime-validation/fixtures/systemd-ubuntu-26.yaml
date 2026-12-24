@@ -1,3 +1,4 @@
+# 先按 references/system-container-security.md 授权；此模板不自动授予 capabilities 或解除 LSM。
 # 通用验收模板：应用前设置目标 namespace、可用镜像及 StorageClass；持久化复测保留 PVC。
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -17,6 +18,7 @@ metadata:
   name: sysrunc-systemd-ubuntu-26
   namespace: default
   annotations:
+    sysrunc.io/system-container: "true"
     sysrunc.io/fs: "true"
     sysrunc.io/rootfs-rw-layer: '[{"name":"ubuntu","volumeName":"rootfs","path":"systemd-ubuntu-26/rootfs","persistentSpecialMounts":true}]'
 spec:

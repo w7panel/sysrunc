@@ -855,7 +855,23 @@ func testOCIRealFuseRuntimeWithIdle(t *testing.T, binDir, probe, runtimeEnv, sec
 	spec.Hooks = nil
 	spec.Annotations = map[string]string{"sysrunc.io/fs": "true"}
 	if security == "nested-system" {
-		spec.Annotations["sysrunc.io/nested-system-container"] = "true"
+		spec.Annotations["sysrunc.io/system-container"] = "true"
+		spec.Linux.Namespaces = append(spec.Linux.Namespaces, specs.LinuxNamespace{Type: specs.UserNamespace})
+		spec.Linux.UIDMappings = []specs.LinuxIDMapping{{ContainerID: 0, HostID: 100000, Size: 65536}}
+		spec.Linux.GIDMappings = []specs.LinuxIDMapping{{ContainerID: 0, HostID: 100000, Size: 65536}}
+		// The fixture explicitly owns its files in the isolated namespace.
+		if err := filepath.Walk(rootfs, func(path string, info os.FileInfo, err error) error {
+			if err != nil {
+				return err
+			}
+			return os.Lchown(path, 100000, 100000)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chown(outputDir, 100000, 100000); err != nil {
+			t.Fatal(err)
+		}
+
 	}
 	spec.Linux.Seccomp = nil
 	hasNetworkNS := false

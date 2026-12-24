@@ -223,3 +223,23 @@ func TestK3sTemplateDoesNotDuplicateCustomHandler(t *testing.T) {
 		t.Fatalf("custom handler was not restored: %v\n%s", err, restored)
 	}
 }
+
+func TestSystemContainerOptInForwardedByEveryWrappedHandler(t *testing.T) {
+	for _, binary := range []string{"/usr/bin/runc", "/usr/bin/crun"} {
+		handler, err := ForwardedHandler(map[string]any{"runtime_type": "io.containerd.runc.v2", "options": map[string]any{"BinaryName": binary}, "pod_annotations": []any{"vendor.example/setting"}}, "/usr/bin/wrapper")
+		if err != nil {
+			t.Fatal(err)
+		}
+		annotations := handler["pod_annotations"].([]any)
+		found := false
+		for _, key := range annotations {
+			found = found || key == "sysrunc.io/system-container"
+		}
+		if !found {
+			t.Fatalf("%s lost explicit opt-in", binary)
+		}
+		if annotations[0] != "vendor.example/setting" {
+			t.Fatal("existing annotations lost")
+		}
+	}
+}

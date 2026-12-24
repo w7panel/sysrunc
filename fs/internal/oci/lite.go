@@ -9,18 +9,16 @@ import (
 	"strings"
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
-	"github.com/w7panel/sysrunc/pkg/capability"
 	"golang.org/x/sys/unix"
 )
 
 const (
-	liteRootfsAnnotation          = "sysrunc.io/rootfs-rw-layer"
-	liteNestedContainerAnnotation = "sysrunc.io/nested-system-container"
-	liteContainerName             = "io.kubernetes.cri.container-name"
-	liteSandboxUID                = "io.kubernetes.cri.sandbox-uid"
-	liteSpecialAnnotation         = "sysrunc.io/persistent-special"
-	liteSystemdCgroupAnnotation   = "sysrunc.io/systemd-cgroup-prepared"
-	liteKubeletPodsDir            = "/var/lib/kubelet/pods"
+	liteRootfsAnnotation        = "sysrunc.io/rootfs-rw-layer"
+	liteContainerName           = "io.kubernetes.cri.container-name"
+	liteSandboxUID              = "io.kubernetes.cri.sandbox-uid"
+	liteSpecialAnnotation       = "sysrunc.io/persistent-special"
+	liteSystemdCgroupAnnotation = "sysrunc.io/systemd-cgroup-prepared"
+	liteKubeletPodsDir          = "/var/lib/kubelet/pods"
 )
 
 type liteRootfsEntry struct {
@@ -44,9 +42,12 @@ func PrepareLiteSpec(spec *specs.Spec, bundle string) error {
 }
 
 func prepareLiteSpecAt(spec *specs.Spec, bundle, podsDir string) error {
+	if err := ValidateSystemContainer(spec); err != nil {
+		return err
+	}
 	// This internal handoff is generated from the validated rootfs entry.
 	delete(spec.Annotations, liteSpecialAnnotation)
-	if liteRootfsEnabled(spec) {
+	if SystemContainerEnabled(spec) {
 		ensureKmsgShim(spec)
 	}
 	if err := initLiteVolumesAt(spec, bundle, podsDir); err != nil {
@@ -55,135 +56,7 @@ func prepareLiteSpecAt(spec *specs.Spec, bundle, podsDir string) error {
 	if err := addLiteSpecialMounts(spec, bundle); err != nil {
 		return err
 	}
-	if spec.Annotations[liteNestedContainerAnnotation] == "true" {
-		return prepareNestedSystemSpec(spec)
-	}
 	return nil
-}
-
-// prepareNestedSystemSpec restores the system-container OCI settings that
-// Sysbox applied before invoking runc. Rootfs intent identifies this path;
-// ordinary Sysrunc containers retain their requested security settings.
-func prepareNestedSystemSpec(spec *specs.Spec) error {
-	if spec.Process == nil || spec.Linux == nil {
-		return fmt.Errorf("nested system container requires process and linux specs")
-	}
-	runtimeCaps, err := nestedRuntimeCaps()
-	if err != nil {
-		return err
-	}
-	return applyNestedSystemSecurity(spec, runtimeCaps)
-}
-
-func nestedRuntimeCaps() ([]string, error) {
-	caps, err := capability.NewPid2(0)
-	if err != nil {
-		return nil, fmt.Errorf("read runtime capabilities: %w", err)
-	}
-	if err := caps.Load(); err != nil {
-		return nil, fmt.Errorf("load runtime capabilities: %w", err)
-	}
-	runtimeCaps := strings.FieldsFunc(caps.StringCap(capability.EFFECTIVE, capability.OCI_STRING), func(r rune) bool { return r == ',' || r == ' ' })
-	return runtimeCaps, nil
-}
-
-func applyNestedSystemSecurity(spec *specs.Spec, runtimeCaps []string) error {
-	userNamespace := false
-	for _, ns := range spec.Linux.Namespaces {
-		if ns.Type == specs.UserNamespace {
-			userNamespace = true
-			// These capabilities are valid inside the Pod user namespace even
-			// when the host-side prep process does not hold them. Nested K3s
-			// needs them for sysfs mounts, CNI and resource management.
-			for _, required := range []string{"CAP_SYS_ADMIN", "CAP_NET_ADMIN", "CAP_SYS_RESOURCE"} {
-				found := false
-				for _, existing := range runtimeCaps {
-					if existing == required {
-						found = true
-						break
-					}
-				}
-				if !found {
-					runtimeCaps = append(runtimeCaps, required)
-				}
-			}
-			break
-		}
-	}
-	if !userNamespace {
-		mapping, err := os.ReadFile("/proc/self/uid_map")
-		if err != nil {
-			return fmt.Errorf("read current user namespace mapping: %w", err)
-		}
-		userNamespace = uidMapIsNested(string(mapping))
-	}
-	applyNestedSystemProcessSecurity(spec.Process, nestedSystemCaps(runtimeCaps, userNamespace))
-	// The nested containerd must be able to lower oom_score_adj for its Pods.
-	// A process in the CKM user namespace cannot lower the kubelet's Burstable
-	// score (typically 999), so establish a low inherited score before runc
-	// enters that namespace. The bundled runtime did this during nsexec.
-	if spec.Process.OOMScoreAdj != nil {
-		lowScore := -999
-		spec.Process.OOMScoreAdj = &lowScore
-	}
-	spec.Linux.MaskedPaths = removeNestedPaths(spec.Linux.MaskedPaths, "/proc", "/proc/sys", "/proc/kcore", "/proc/kallsyms", "/proc/kmsg")
-	spec.Linux.ReadonlyPaths = removeNestedPaths(spec.Linux.ReadonlyPaths, "/proc", "/proc/sys")
-	return nil
-}
-
-func uidMapIsNested(mapping string) bool {
-	fields := strings.Fields(mapping)
-	return len(fields) != 3 || fields[0] != "0" || fields[1] != "0" || fields[2] != "4294967295"
-}
-
-func nestedSystemCaps(runtimeCaps []string, userNamespace bool) []string {
-	if !userNamespace {
-		return runtimeCaps
-	}
-	// These filesystems cannot be mounted from a user namespace. systemd
-	// guards their mount units with CAP_SYS_RAWIO, so let it skip them.
-	result := make([]string, 0, len(runtimeCaps))
-	for _, cap := range runtimeCaps {
-		if cap != "CAP_SYS_RAWIO" {
-			result = append(result, cap)
-		}
-	}
-	return result
-}
-
-func applyNestedSystemProcessSecurity(process *specs.Process, runtimeCaps []string) {
-	if process.Capabilities == nil {
-		process.Capabilities = &specs.LinuxCapabilities{}
-	}
-	process.Capabilities.Bounding = append([]string(nil), runtimeCaps...)
-	process.Capabilities.Effective = nil
-	process.Capabilities.Inheritable = nil
-	process.Capabilities.Permitted = nil
-	process.Capabilities.Ambient = nil
-	if process.User.UID == 0 {
-		process.Capabilities.Effective = append([]string(nil), runtimeCaps...)
-		process.Capabilities.Inheritable = append([]string(nil), runtimeCaps...)
-		process.Capabilities.Permitted = append([]string(nil), runtimeCaps...)
-		process.Capabilities.Ambient = append([]string(nil), runtimeCaps...)
-	}
-	process.ApparmorProfile = ""
-}
-
-func removeNestedPaths(paths []string, allowed ...string) []string {
-	result := paths[:0]
-	for _, path := range paths {
-		remove := false
-		for _, candidate := range allowed {
-			if path == candidate {
-				remove = true
-				break
-			}
-		}
-		if !remove {
-			result = append(result, path)
-		}
-	}
-	return result
 }
 
 func initLiteVolumesAt(spec *specs.Spec, bundle, podsDir string) error {
@@ -316,8 +189,7 @@ func addLiteSpecialMounts(spec *specs.Spec, bundle string) error {
 		if err != nil {
 			return err
 		}
-		spec.Annotations[liteNestedContainerAnnotation] = "true"
-		liteWritableCgroup(spec)
+
 		paths := []string{"/var/lib/docker", "/var/lib/kubelet", "/var/lib/k0s", "/var/lib/rancher/k3s", "/var/lib/rancher/rke2", "/var/lib/buildkit", "/var/lib/containerd/io.containerd.snapshotter.v1.overlayfs"}
 		paths = append(paths, entry.SpecialPath...)
 		for _, dest := range paths {
@@ -339,6 +211,9 @@ func addLiteSpecialMounts(spec *specs.Spec, bundle string) error {
 		for _, dest := range paths {
 			mounts := spec.Mounts[:0]
 			for _, mount := range spec.Mounts {
+				if filepath.Clean(mount.Destination) == filepath.Clean(dest) && liteMountReadOnly(mount) {
+					return fmt.Errorf("persistent special mount cannot replace read-only mount %s", dest)
+				}
 				if filepath.Clean(mount.Destination) != filepath.Clean(dest) {
 					mounts = append(mounts, mount)
 				}
@@ -408,18 +283,10 @@ func liteWritableCgroup(spec *specs.Spec) {
 		if filepath.Clean(m.Destination) != "/sys/fs/cgroup" {
 			continue
 		}
-		if m.Type == "bind" && liteCRIAnonymousVolume(m.Source) {
+		if m.Type == "bind" && !liteMountReadOnly(*m) && liteCRIAnonymousVolume(m.Source) {
 			*m = specs.Mount{
 				Destination: "/sys/fs/cgroup", Source: "cgroup", Type: "cgroup",
 				Options: []string{"nosuid", "noexec", "nodev", "relatime", "rw"},
-			}
-		}
-		if m.Type != "cgroup" {
-			continue
-		}
-		for j, option := range m.Options {
-			if option == "ro" {
-				m.Options[j] = "rw"
 			}
 		}
 	}
@@ -430,11 +297,11 @@ func liteWritableCgroup(spec *specs.Spec) {
 // runtime's cgroup mount from systemd. Only a systemd init and a recognized
 // CRI-owned anonymous volume qualify; explicit Pod mounts remain untouched.
 func PrepareSystemdCgroup(spec *specs.Spec) bool {
-	if spec.Process == nil || spec.Linux == nil || !startsSystemd(spec.Process.Args) {
+	if !SystemContainerEnabled(spec) || ValidateSystemContainer(spec) != nil || !startsSystemd(spec.Process.Args) {
 		return false
 	}
 	for _, mount := range spec.Mounts {
-		if filepath.Clean(mount.Destination) == "/sys/fs/cgroup" && mount.Type == "bind" && liteCRIAnonymousVolume(mount.Source) {
+		if filepath.Clean(mount.Destination) == "/sys/fs/cgroup" && mount.Type == "bind" && !liteMountReadOnly(mount) && liteCRIAnonymousVolume(mount.Source) {
 			liteWritableCgroup(spec)
 			if spec.Annotations == nil {
 				spec.Annotations = map[string]string{}
@@ -443,7 +310,7 @@ func PrepareSystemdCgroup(spec *specs.Spec) bool {
 			return true
 		}
 	}
-	return spec.Annotations[liteSystemdCgroupAnnotation] == "true"
+	return SystemContainerEnabled(spec) && spec.Annotations[liteSystemdCgroupAnnotation] == "true"
 }
 
 func startsSystemd(args []string) bool {
@@ -463,18 +330,23 @@ func startsSystemd(args []string) bool {
 }
 
 func SystemdCgroupPrepared(spec *specs.Spec) bool {
-	return spec.Annotations[liteSystemdCgroupAnnotation] == "true"
+	return SystemContainerEnabled(spec) && spec.Annotations[liteSystemdCgroupAnnotation] == "true"
 }
 
-// PrepareSystemdSecurity supplies the OCI process settings used by the
-// bundled system-container runtime. Mounting cgroup2 alone is insufficient:
-// PID 1 also needs the container's capabilities and a kmsg device shim.
+// PrepareSystemdSecurity prepares explicit system-container device shims.
+// Process permissions and Linux security restrictions remain unchanged.
 func PrepareSystemdSecurity(spec *specs.Spec, bundle string) error {
+	if err := ValidateSystemContainer(spec); err != nil {
+		return err
+	}
+	if !SystemContainerEnabled(spec) {
+		return nil
+	}
 	ensureKmsgShim(spec)
 	if err := prepareJournaldKmsgConfig(spec, bundle); err != nil {
 		return err
 	}
-	return prepareNestedSystemSpec(spec)
+	return nil
 }
 
 func liteCRIAnonymousVolume(source string) bool {

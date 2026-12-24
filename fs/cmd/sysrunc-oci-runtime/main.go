@@ -126,7 +126,7 @@ func nestedInitScopeForDelete(runtimePath string, args []string, deleteAt int) s
 		return ""
 	}
 	spec, err := readBundleSpec(state.Bundle)
-	if err != nil || spec.Annotations["sysrunc.io/nested-system-container"] != "true" {
+	if err != nil || !oci.SystemdCgroupPrepared(spec) {
 		return ""
 	}
 	cgroup, err := os.ReadFile(fmt.Sprintf("/proc/%d/cgroup", state.Pid))

@@ -10,6 +10,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	authclient "k8s.io/client-go/kubernetes/typed/authorization/v1"
 	coreclient "k8s.io/client-go/kubernetes/typed/core/v1"
 )
 
@@ -27,15 +28,17 @@ const (
 )
 
 type Config struct {
-	SandboxImage string
-	PVCs         coreclient.PersistentVolumeClaimsGetter
-	Routes       *RouteResolver
+	Authorization authclient.SubjectAccessReviewsGetter
+	SandboxImage  string
+	PVCs          coreclient.PersistentVolumeClaimsGetter
+	Routes        *RouteResolver
 }
 
 type Mutator struct {
-	sandboxImage string
-	pvcs         coreclient.PersistentVolumeClaimsGetter
-	routes       *RouteResolver
+	authorization authclient.SubjectAccessReviewsGetter
+	sandboxImage  string
+	pvcs          coreclient.PersistentVolumeClaimsGetter
+	routes        *RouteResolver
 }
 
 type RootfsRwLayerEntry struct {
@@ -47,7 +50,7 @@ type RootfsRwLayerEntry struct {
 }
 
 func NewMutator(config Config) *Mutator {
-	return &Mutator{sandboxImage: config.SandboxImage, pvcs: config.PVCs, routes: config.Routes}
+	return &Mutator{authorization: config.Authorization, sandboxImage: config.SandboxImage, pvcs: config.PVCs, routes: config.Routes}
 }
 
 func (m *Mutator) Mutate(ctx context.Context, pod *corev1.Pod) (*corev1.Pod, error) {
@@ -60,6 +63,9 @@ func (m *Mutator) Mutate(ctx context.Context, pod *corev1.Pod) (*corev1.Pod, err
 }
 
 func (m *Mutator) mutatePod(ctx context.Context, pod *corev1.Pod) ([]RootfsRwLayerEntry, bool, error) {
+	if err := validateSystemContainer(pod.Annotations, &pod.Spec); err != nil {
+		return nil, false, err
+	}
 	spec := &pod.Spec
 	if err := applyDiskPodAnnotations(pod); err != nil {
 		return nil, false, err
@@ -147,9 +153,9 @@ func (m *Mutator) routePod(ctx context.Context, spec *corev1.PodSpec) error {
 }
 
 func hasManagedAnnotations(annotations map[string]string) bool {
-	for _, key := range []string{AnnotationRootfsRwLayer, AnnotationRootfsSpecialMounts, AnnotationRootfsDiskSize, AnnotationRootfsDiskStorage, AnnotationRootfsDiskVolume, AnnotationFS, AnnotationTicker} {
+	for _, key := range []string{AnnotationSystemContainer, AnnotationRootfsRwLayer, AnnotationRootfsSpecialMounts, AnnotationRootfsDiskSize, AnnotationRootfsDiskStorage, AnnotationRootfsDiskVolume, AnnotationFS, AnnotationTicker} {
 		if value, present := annotations[key]; present && strings.TrimSpace(value) != "" {
-			if (key == AnnotationRootfsRwLayer || key == AnnotationFS || key == AnnotationTicker) && value == "false" {
+			if (key == AnnotationSystemContainer || key == AnnotationRootfsRwLayer || key == AnnotationFS || key == AnnotationTicker) && value == "false" {
 				continue
 			}
 			return true

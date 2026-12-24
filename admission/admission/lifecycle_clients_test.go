@@ -11,10 +11,11 @@ func TestLifecycleClients_acceptsTypedResourceInterfaces_whenConstructedFromClie
 	// Given: a test clientset exposing the same typed resources production wiring uses.
 	client := fake.NewSimpleClientset()
 	clients := LifecycleClients{
-		Secrets:                       client.CoreV1().Secrets("sysbox-system"),
-		Leases:                        client.CoordinationV1().Leases("sysbox-system"),
-		LeaseClient:                   client.CoordinationV1(),
-		MutatingWebhookConfigurations: client.AdmissionregistrationV1().MutatingWebhookConfigurations(),
+		Secrets:                         client.CoreV1().Secrets("sysbox-system"),
+		Leases:                          client.CoordinationV1().Leases("sysbox-system"),
+		LeaseClient:                     client.CoordinationV1(),
+		MutatingWebhookConfigurations:   client.AdmissionregistrationV1().MutatingWebhookConfigurations(),
+		ValidatingWebhookConfigurations: client.AdmissionregistrationV1().ValidatingWebhookConfigurations(),
 	}
 
 	// When: lifecycle helpers are built from typed resources instead of the aggregate clientset.

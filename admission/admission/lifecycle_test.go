@@ -51,6 +51,9 @@ func TestLifecycleManager_Ensure_createsLeaseAndSecretsAndWebhook_whenMissing(t 
 	webhook, err := client.AdmissionregistrationV1().MutatingWebhookConfigurations().Get(ctx, WebhookName, metav1.GetOptions{})
 	require.NoError(t, err)
 	require.Equal(t, caSecret.Data[CASecretCertKey], webhook.Webhooks[0].ClientConfig.CABundle)
+	security, err := client.AdmissionregistrationV1().ValidatingWebhookConfigurations().Get(ctx, WebhookName+"-security", metav1.GetOptions{})
+	require.NoError(t, err)
+	require.Equal(t, caSecret.Data[CASecretCertKey], security.Webhooks[0].ClientConfig.CABundle)
 }
 
 func TestLifecycleManager_Ensure_reusesExistingCASecretAndUpdatesWebhookCABundle(t *testing.T) {
@@ -278,9 +281,10 @@ func newTestLifecycleManager(client *fake.Clientset, config LifecycleConfig) *Li
 
 func testLifecycleClients(client *fake.Clientset, namespace string) LifecycleClients {
 	return LifecycleClients{
-		Secrets:                       client.CoreV1().Secrets(namespace),
-		Leases:                        client.CoordinationV1().Leases(namespace),
-		LeaseClient:                   client.CoordinationV1(),
-		MutatingWebhookConfigurations: client.AdmissionregistrationV1().MutatingWebhookConfigurations(),
+		Secrets:                         client.CoreV1().Secrets(namespace),
+		Leases:                          client.CoordinationV1().Leases(namespace),
+		LeaseClient:                     client.CoordinationV1(),
+		MutatingWebhookConfigurations:   client.AdmissionregistrationV1().MutatingWebhookConfigurations(),
+		ValidatingWebhookConfigurations: client.AdmissionregistrationV1().ValidatingWebhookConfigurations(),
 	}
 }

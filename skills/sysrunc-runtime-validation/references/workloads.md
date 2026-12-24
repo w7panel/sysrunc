@@ -4,7 +4,9 @@
 
 ## Systemd
 
-本 skill 提供[外层 Ubuntu fixture](../fixtures/systemd-ubuntu-26.yaml)和[检查脚本](../scripts/check-systemd.sh)。它创建同层 Pod，只能作为辅助对照，不能充当 L0 CKM 证据。fixture 使用 `registry.cdn.w7.cc/oowy/systemd:ubuntu-26.04`、默认 RuntimeClass（显式测试时设置 runc/crun）、`hostUsers:false`、Sysrunc FS 和专用 rootfs PVC。启动脚本生成 SSH host key；因 Pod 网络由 CNI 提供而 mask `netplan-configure.service`，随后执行 `/sbin/init`。OCI adapter 将 `/dev/kmsg` 映射至 `/dev/null` 时必须提供 `ReadKMsg=no`；处于用户命名空间时要移除 `CAP_SYS_RAWIO`，让 systemd 跳过 debugfs、tracefs、configfs 挂载。按目标调整 namespace、镜像、storage class 和 rootfs 路径，不复用被占用的 PVC。L1 情况省略 fixture 的 `hostUsers:false`：内层应用不需要第二层用户命名空间，设置后可能阻止创建新网络命名空间；通过内层 Kubernetes API 执行等价检查。若测试 L0 CKM 自身的 systemd，使用明确准备且运行 systemd 的 CKM Server 镜像，并核对具名 CKM Pod UID 与 CRI sandbox。
+先按[系统容器安全约束](system-container-security.md)配置显式注解、授权及权限。此前仅凭 systemd 镜像、rootfs 或 `nested-system-container` 注解自动补权限的验收结果不适用于当前代码。模板没有内置通用 Docker/K3s 权限集；必须按镜像和用途逐项声明并验证。
+
+本 skill 提供[外层 Ubuntu fixture](../fixtures/systemd-ubuntu-26.yaml)和[检查脚本](../scripts/check-systemd.sh)。它创建同层 Pod，只能作为辅助对照，不能充当 L0 CKM 证据。fixture 使用 `registry.cdn.w7.cc/oowy/systemd:ubuntu-26.04`、默认 RuntimeClass（显式测试时设置 runc/crun）、`hostUsers:false`、Sysrunc FS 和专用 rootfs PVC。启动脚本生成 SSH host key；因 Pod 网络由 CNI 提供而 mask `netplan-configure.service`，随后执行 `/sbin/init`。OCI adapter 将 `/dev/kmsg` 映射至 `/dev/null` 时必须提供 `ReadKMsg=no`；测试清单应显式 drop `SYS_RAWIO`，让 systemd 跳过 debugfs、tracefs、configfs 挂载；adapter 不再改写 capabilities。按目标调整 namespace、镜像、storage class 和 rootfs 路径，不复用被占用的 PVC。启用 `sysrunc.io/system-container=true` 时，L0/L1 均必须显式设置 `hostUsers:false` 并通过授权；目标不支持该隔离方式时记录失败，不能用外层已有用户命名空间代替。普通 L1 FS/rootfs 应用可省略此字段，但不获得系统容器支持。若测试 L0 CKM 自身的 systemd，使用明确准备且运行 systemd 的 CKM Server 镜像，并核对具名 CKM Pod UID 与 CRI sandbox。
 
 要求 Pod Ready、PID 1 为 `systemd`、`systemctl is-system-running=running`、失败单元为零、journald/SSH 活跃、`/sys/fs/cgroup` 为 cgroup2、委派的 `init.scope/cgroup.procs` 可写、`basic.target` 和 `multi-user.target` 活跃。记录应用容器重启数与 `startedAt`，稳定窗口内必须不变。需要 rootfs 层时，在专用 PVC 支持的路径写入标记，用同一 PVC 重建具名 Pod，并从新 UID 的 Pod 验证标记。
 
@@ -15,7 +17,7 @@ FS 服务重启后排查所报 systemd CPU 100% 症状时，至少 10 秒采样 
 
 ## Sysrunc 工作负载内的 Docker
 
-使用具有**自身** `dockerd` 和可写数据目录的一次性系统容器。L0 CKM 证据要求 daemon 位于具名 CKM Server Pod；同层 Pod 只能对照。L1 不要把外层 CKM 的 `hostUsers:false` 复制到内层 Docker Pod。不要挂载 L0/L1 宿主 `/var/run/docker.sock`，否则实际测试的是宿主 daemon。确认 daemon 进程属于工作负载、`docker version` 同时返回 client/server、`docker info` 报告预期 root 目录和存储驱动。使用 systemd 时还要确认 `docker.service` 活跃；其他情况用工作负载预定的进程管理方式启动 `dockerd`。
+使用具有**自身** `dockerd` 和可写数据目录的一次性系统容器。L0 CKM 证据要求 daemon 位于具名 CKM Server Pod；同层 Pod 只能对照。使用系统容器支持的 L1 Docker Pod 同样必须具备独立用户命名空间；无法创建时停止，不能降级为共享宿主用户空间。不要挂载 L0/L1 宿主 `/var/run/docker.sock`，否则实际测试的是宿主 daemon。确认 daemon 进程属于工作负载、`docker version` 同时返回 client/server、`docker info` 报告预期 root 目录和存储驱动。使用 systemd 时还要确认 `docker.service` 活跃；其他情况用工作负载预定的进程管理方式启动 `dockerd`。
 
 用本地已有或可拉取的已知镜像执行 `docker run --rm`，验证输出和退出码。只有存储在测试范围内时才增加 bind 或 named volume 子容器。持久化测试在工作负载的 Docker 数据卷中写入唯一标记，以同一 PVC 重建外层 Pod，用新 UID 证明 daemon 与标记仍在。镜像拉取失败与嵌套运行时失败分开记录。
 
