@@ -1,9 +1,13 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/w7panel/sysrunc/fs/internal/runtimeconfig"
 )
 
 func process(t *testing.T, root, pid, exe, comm, args string) {
@@ -33,6 +37,46 @@ func process(t *testing.T, root, pid, exe, comm, args string) {
 	}
 	if err := os.WriteFile(filepath.Join(dir, "cmdline"), []byte(args), 0644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRenderUsesStagedRoutesDuringWrapperUpgrade(t *testing.T) {
+	m, err := runtimeconfig.ParseEffective([]byte("version=3\n[plugins.'io.containerd.cri.v1.runtime'.containerd]\ndefault_runtime_name='runc'\n[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.runc]\nruntime_type='io.containerd.runc.v2'\n[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.runc.options]\nBinaryName='/usr/bin/sysrunc-oci-runtime-old'\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := runtimeconfig.RouteState{DefaultHandler: "runc", Routes: []runtimeconfig.HandlerRoute{{Handler: "runc", Wrapper: "/usr/bin/sysrunc-oci-runtime-new", Upstream: "/usr/bin/runc", Original: map[string]any{"runtime_type": "io.containerd.runc.v2", "options": map[string]any{"BinaryName": "/usr/bin/runc"}}, OriginalPresent: true}}}
+	statePath := filepath.Join(t.TempDir(), "routes.json")
+	data, _ := json.Marshal(state)
+	if err := os.WriteFile(statePath, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := os.CreateTemp(t.TempDir(), "render-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldStdout := os.Stdout
+	os.Stdout = out
+	defer func() { os.Stdout = oldStdout; out.Close() }()
+	if err := runMulti(m, os.Getpid(), "", "/usr/bin/sysrunc-oci-runtime", "", "config", "", statePath); err != nil {
+		t.Fatal(err)
+	}
+	rendered, err := os.ReadFile(out.Name())
+	if err != nil || !strings.Contains(string(rendered), "sysrunc-oci-runtime-new") {
+		t.Fatalf("staged wrapper missing: %s %v", rendered, err)
+	}
+	if err := out.Truncate(0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := out.Seek(0, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := runMulti(m, os.Getpid(), "", "/usr/bin/sysrunc-oci-runtime", "", "wrappers", "", statePath); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := os.ReadFile(out.Name())
+	if err != nil || string(rows) != "/usr/bin/sysrunc-oci-runtime-new\t/usr/bin/runc\n" {
+		t.Fatalf("unexpected staged wrappers: %q %v", rows, err)
 	}
 }
 

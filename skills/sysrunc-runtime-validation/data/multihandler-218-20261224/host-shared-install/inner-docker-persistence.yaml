@@ -1,0 +1,102 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: mh-inner-docker-runc-1224
+  namespace: default
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: mh-inner-docker-crun-1224
+  namespace: default
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mh-inner-docker-runc-1224
+  namespace: default
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: mh-inner-docker-runc-1224
+  template:
+    metadata:
+      labels:
+        app: mh-inner-docker-runc-1224
+    spec:
+      restartPolicy: Always
+      containers:
+        - name: docker
+          image: registry.cdn.w7.cc/library/docker:27-dind
+          imagePullPolicy: IfNotPresent
+          command: ["dockerd"]
+          args: ["--host=unix:///var/run/docker.sock", "--storage-driver=vfs", "--iptables=false", "--bridge=none"]
+          securityContext:
+            privileged: true
+          readinessProbe:
+            exec:
+              command: ["docker", "info"]
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          volumeMounts:
+            - name: docker-data
+              mountPath: /var/lib/docker
+      volumes:
+        - name: docker-data
+          persistentVolumeClaim:
+            claimName: mh-inner-docker-runc-1224
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mh-inner-docker-crun-1224
+  namespace: default
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: mh-inner-docker-crun-1224
+  template:
+    metadata:
+      labels:
+        app: mh-inner-docker-crun-1224
+    spec:
+      runtimeClassName: crun
+      restartPolicy: Always
+      containers:
+        - name: docker
+          image: registry.cdn.w7.cc/library/docker:27-dind
+          imagePullPolicy: IfNotPresent
+          command: ["dockerd"]
+          args: ["--host=unix:///var/run/docker.sock", "--storage-driver=vfs", "--iptables=false", "--bridge=none"]
+          securityContext:
+            privileged: true
+          readinessProbe:
+            exec:
+              command: ["docker", "info"]
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          volumeMounts:
+            - name: docker-data
+              mountPath: /var/lib/docker
+      volumes:
+        - name: docker-data
+          persistentVolumeClaim:
+            claimName: mh-inner-docker-crun-1224

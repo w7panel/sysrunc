@@ -1,0 +1,32 @@
+RUNTIME=runc
+active
+active
+/proc/1/status:Seccomp:	2
+/proc/self/status:Seccomp:	2
+cpuinfo_device=96469051
+26510 66003 0:23611 /proc/cpuinfo /proc/cpuinfo rw,nosuid,nodev,relatime - fuse sysruncfs rw,user_id=0,group_id=0,default_permissions,allow_other
+multihandler-ubuntu-runc-1224
+INNER_SYSTEMD_OK
+multihandler-rootfs-runc-20261224
+version=27.5.1 driver=vfs root=/var/lib/docker
+INNER_DOCKER_OK
+wget: note: TLS certificate validation not implemented
+INNER_EXTERNAL_OK
+b7231ad875cd05148123eb347314a58b26df19c6946ba21469320a4e84ccfa5c
+e7216ce9faba1ee3bfbf38c654139114951e779574084864372de963192c8905
+INNER_FINAL_runc
+INNER_FINAL_runc
+INNER_DOCKER_DATA_RUNC_1224
+INNER_DOCKER_PERSISTED_OK
+RUNTIME=crun
+active
+active
+/proc/1/status:Seccomp:	2
+/proc/self/status:Seccomp:	2
+cpuinfo_device=47186068
+17726 17698 0:11668 /proc/cpuinfo /proc/cpuinfo rw,nosuid,nodev,relatime - fuse sysruncfs rw,user_id=0,group_id=0,default_permissions,allow_other
+multihandler-ubuntu-crun-1224
+INNER_SYSTEMD_OK
+cat: can't open '/root/marker': No such file or directory
+command terminated with exit code 1
+command terminated with exit code 1

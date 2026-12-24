@@ -9,11 +9,12 @@ import (
 	"log"
 	"net/http"
 	"os"
-	"strings"
+	"path/filepath"
 	"time"
 
 	"github.com/w7panel/sysrunc/admission/admission"
 	containerdUtils "github.com/w7panel/sysrunc/libs/containerdUtils"
+	"k8s.io/client-go/kubernetes"
 	admissionregistrationv1client "k8s.io/client-go/kubernetes/typed/admissionregistration/v1"
 	coordinationv1client "k8s.io/client-go/kubernetes/typed/coordination/v1"
 	corev1client "k8s.io/client-go/kubernetes/typed/core/v1"
@@ -63,7 +64,6 @@ func main() {
 	bootstrapWebhook := flag.Bool("bootstrap-webhook", false, "bootstrap webhook certificates and Kubernetes webhook configuration")
 	allowInsecureHTTP := flag.Bool("allow-insecure-http", false, "allow plaintext HTTP without TLS; development only")
 	containerdConfigDir := flag.String("containerd-config-dir", "", "containerd config directory used to detect sandbox image")
-	additionalRuntimeClasses := flag.String("additional-runtime-classes", "", "comma-separated OCI adapter RuntimeClass names allowed to use Sysrunc annotations")
 	namespace := flag.String("namespace", defaultNamespace(), "namespace for webhook-owned runtime resources")
 	serviceName := flag.String("service-name", "sysrunc-admission", "Kubernetes Service name for webhook callbacks")
 	servicePort := flag.Int("service-port", 443, "Kubernetes Service port for webhook callbacks")
@@ -84,13 +84,18 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	mutatorConfig := admission.Config{SandboxImage: sandboxImage, AdditionalRuntimeClasses: strings.Split(*additionalRuntimeClasses, ",")}
+	mutatorConfig := admission.Config{SandboxImage: sandboxImage}
 	if inCluster, err := rest.InClusterConfig(); err == nil {
 		coreClient, err := corev1client.NewForConfig(inCluster)
 		if err != nil {
 			log.Fatal(err)
 		}
 		mutatorConfig.PVCs = coreClient
+		routeClient, err := kubernetes.NewForConfig(inCluster)
+		if err != nil {
+			log.Fatal(err)
+		}
+		mutatorConfig.Routes = &admission.RouteResolver{Client: routeClient}
 	}
 	mutator := admission.NewMutator(mutatorConfig)
 	server := admission.NewServer(mutator)
@@ -167,10 +172,17 @@ func defaultNamespace() string {
 }
 
 func sandboxImageFromConfig(containerdConfigDir string) (string, error) {
-	if containerdConfigDir == "" {
-		return containerdUtils.GetSandboxImage()
+	if containerdConfigDir != "" {
+		return containerdUtils.GetSandboxImageFromDir(containerdConfigDir)
 	}
-	return containerdUtils.GetSandboxImageFromDir(containerdConfigDir)
+	for _, dir := range []string{"/host/var/lib/rancher/k3s/agent/etc/containerd", "/host/etc/containerd"} {
+		if _, err := os.Stat(filepath.Join(dir, "config.toml")); err == nil {
+			return containerdUtils.GetSandboxImageFromDir(dir)
+		} else if !os.IsNotExist(err) {
+			return "", err
+		}
+	}
+	return containerdUtils.GetSandboxImage()
 }
 
 func leaderIdentity(override string) (string, error) {

@@ -37,11 +37,9 @@ list DaemonSets in `default`. Offline `helm template`/`helm lint` must use
 
 ### RuntimeClass
 
-The chart creates the `sysrunc` RuntimeClass in host and nested modes. Its FS
-and ticker features are selected with `sysrunc.io/fs` and `sysrunc.io/ticker`;
-both default to off. The nested installer installs the runtime and containerd handler
-from the installer image, then restarts K3s when the template changes.
-RuntimeClasses have no scheduling node selector.
+Chart 不创建 RuntimeClass。安装器代理节点上已有的兼容 OCI handler，保留默认 handler；工作负载可以省略 `runtimeClassName`，也可以指定已有的 `runc`、`crun` 等 RuntimeClass。FS 和 ticker 分别由 `sysrunc.io/fs`、`sysrunc.io/ticker` 注解启用。admission 为带 Sysrunc 注解的 Pod 添加对应 handler 的就绪节点约束。内层安装器更新 containerd 模板后会重启 K3s。
+
+启用 `snapshotter.enabled` 时，普通 `overlayfs/native` handler 接入 Sysrunc snapshotter，已有 Sysbox 等专用 snapshotter 保留。升级期间不会清空仍有效的 adapter 能力标签；仅配置工具更新不批量删除已有 Pod。
 
 ### Node Selector
 
@@ -65,7 +63,7 @@ To use a custom label, set `nodeSelector` to the desired key/value map.
 
 | Value | Default | Description |
 | --- | --- | --- |
-| `nodeSelector` | `{}` | Shared node selector for the installer DaemonSet and admission Deployment. RuntimeClasses in both modes have no node selector. |
+| `nodeSelector` | `{}` | 安装器 DaemonSet 和 admission Deployment 共用的节点选择器。 |
 
 ### Images
 
@@ -90,14 +88,7 @@ uninstall the Helm release or set `installer.action=install` to reinstall.
 The cleanup action is valid only in host mode. A node selector using the
 `sysrunc-runtime` label is rejected because cleanup removes that label.
 
-In nested mode, the Chart runs the installer from `installer.image`.
-The outer `sysrunc` supplies `/dev/fuse` to the CKM Server at runtime; its
-Pod does not declare a FUSE volume. The Server also needs persistent
-`/var/lib/rancher/k3s`. The agent stores release binaries there and reconciles
-them after K3s or agent restarts. Uninstall checks for active sysrunc Pods, stops
-the agent, and restores the previous containerd template. Restart the CKM
-Server after Helm uninstall completes so containerd loads that template;
-`w7panel-doc/sysrunc-in-sysrunc/07-uninstall-ckm-chart.sh` performs both steps.
+内层模式通过 `installer.image` 运行安装器。外层运行时向 CKM Server 提供 `/dev/fuse`，Server Pod 不需要声明 FUSE volume；`/var/lib/rancher/k3s` 需要持久化。agent 将发布二进制保存在该目录，并在 K3s 或 agent 重启后协调。卸载前检查仍在运行的 Sysrunc 注解 Pod，随后停止 agent、恢复原 containerd 模板。Helm 卸载完成后重启 CKM Server，使 containerd 加载恢复的模板；`w7panel-doc/sysrunc-in-sysrunc/07-uninstall-ckm-chart.sh` 包含这两个步骤。
 
 | Value | Default | Description |
 | --- | --- | --- |
@@ -107,24 +98,20 @@ Server after Helm uninstall completes so containerd loads that template;
 
 ### Admission
 
-The admission backend is rendered by this chart and uses `installer.image`.
-Set `admission.enabled=false` to
-skip the admission Deployment, Service, and admission-only RBAC.
+Chart 默认部署 admission backend，使用 `installer.image`。设置 `admission.enabled=false` 可关闭对应 Deployment、Service 和 RBAC；带 Sysrunc 注解的 Pod 将失去路由检查与节点约束。
 
 | Value | Default | Description |
 | --- | --- | --- |
-| `admission.enabled` | `false` | Render the admission backend Deployment, Service, and admission-only RBAC. |
+| `admission.enabled` | `true` | 部署 admission backend、Service 和所需 RBAC。 |
 | `admission.replicas` | `1` | Admission backend replica count. |
-| `admission.containerdConfigPath` | `/var/lib/rancher/k3s/agent/etc/containerd` | Host containerd config directory mounted read-only into the admission backend for sandbox image detection. |
+| `admission.containerdConfigPath` | `""` | 可选的宿主 containerd 配置目录绝对路径；留空时探测 K3s/containerd 常用路径。 |
 | `admission.podLabels` | `{}` | Extra labels for admission pods. |
 | `admission.podAnnotations` | `{}` | Extra annotations for admission pods. |
 
-For non-k3s clusters, set `admission.containerdConfigPath` to the host
-containerd config directory containing `config.toml`:
+非 K3s 集群可将 `admission.containerdConfigPath` 设为包含 `config.toml` 的宿主目录：
 
 ```bash
 helm upgrade --install w7panel-sysrunc ./charts/sysrunc \
-  --set admission.enabled=true \
   --set admission.containerdConfigPath=/etc/containerd
 ```
 

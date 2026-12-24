@@ -11,6 +11,7 @@ host_data=${SYSRUNC_INNER_HOST_DATA:-/host/var/lib/rancher/k3s}
 node_data=/var/lib/rancher/k3s
 agent_dir=$host_data/sysrunc-inner
 node_agent_dir=$node_data/sysrunc-inner
+routes=$agent_dir/runtime-routes.json
 template=$host_data/agent/etc/containerd/config-v3.toml.tmpl
 active_config=$host_data/agent/etc/containerd/config.toml
 pending=$agent_dir/restart-pending
@@ -19,10 +20,49 @@ original_absent=$agent_dir/original-config-v3.toml.tmpl.absent
 image_bins=/opt/sysrunc/bin/generic
 image_script=/opt/sysrunc/scripts/sysrunc-inner-k3s.sh
 upstream_runtime=${SYSRUNC_OCI_UPSTREAM_RUNTIME:-}
+snapshotter_enabled=${SYSRUNC_SNAPSHOTTER_ENABLED:-true}
 target_pid=
 
 die() { echo "sysrunc-inner-agent: $*" >&2; exit 1; }
 log() { echo "sysrunc-inner-agent: $*" >&2; }
+
+publish_routes() {
+  [ -r "$routes" ] || return 1
+  node=$(in_node /bin/kubectl get nodes -o jsonpath='{.items[0].metadata.name}') || return 1
+  [ -n "$node" ] || return 1
+  current=$(in_node /bin/kubectl get node "$node" -o json) || return 1
+  desired="sysrunc.io/adapter-default"
+	for handler in $(jq -r '.routes[].handler' "$routes"); do
+		suffix=$(printf '%s' "$handler" | sha256sum | cut -c1-12)
+    desired="$desired sysrunc.io/adapter-$suffix"
+  done
+  existing=$(printf '%s\n' "$current" | jq -r '(.metadata.labels // {}) | keys[] | select(startswith("sysrunc.io/adapter-"))') || return 1
+  set --
+  while IFS= read -r label; do
+    [ -n "$label" ] || continue
+    case " $desired " in *" $label "*) ;; *) set -- "$@" "$label-" ;; esac
+  done <<EOF
+$existing
+EOF
+  for label in $desired; do
+    value=$(printf '%s\n' "$current" | jq -r --arg key "$label" '.metadata.labels[$key] // ""')
+    [ "$value" = ready ] || set -- "$@" "$label=ready"
+  done
+  # 一次发布路由标签，避免 kubelet 在标签缺失窗口拒绝已有 Pod。
+  [ "$#" -eq 0 ] || in_node /bin/kubectl label node "$node" --overwrite "$@" || return 1
+}
+
+clear_routes() {
+  node=$(in_node /bin/kubectl get nodes -o jsonpath='{.items[0].metadata.name}') || return 1
+  current=$(in_node /bin/kubectl get node "$node" -o json) || return 1
+  existing=$(printf '%s\n' "$current" | jq -r '(.metadata.labels // {}) | keys[] | select(startswith("sysrunc.io/adapter-"))') || return 1
+  while IFS= read -r label; do
+    [ -n "$label" ] || continue
+    in_node /bin/kubectl label node "$node" "$label-" || return 1
+  done <<EOF
+$existing
+EOF
+}
 
 # hostPID makes the K3s server visible, but the agent still has its own
 # mount, network, PID, and cgroup namespaces. Enter the K3s namespaces before
@@ -66,10 +106,17 @@ in_node() {
 
 active_has_adapter() {
   [ -f "$active_config" ] || return 1
-  grep -Fq 'runtimes.sysrunc]' "$active_config" || return 1
-  expected_runtime=$node_bin_dir/sysrunc-oci-runtime
-  grep -Fq -e "BinaryName = \"$expected_runtime\"" -e "BinaryName = '$expected_runtime'" "$active_config" || return 1
-  grep -Fq -e 'snapshotter = "sysrunc"' -e "snapshotter = 'sysrunc'" "$active_config" || return 1
+  [ -r "$routes" ] || return 1
+  jq -e '.routes | length > 0' "$routes" >/dev/null || return 1
+  while IFS= read -r expected_runtime; do
+    [ -n "$expected_runtime" ] || return 1
+    grep -Fq -e "BinaryName = \"$expected_runtime\"" -e "BinaryName = '$expected_runtime'" "$active_config" || return 1
+  done <<EOF
+$(jq -r '.routes[].wrapper' "$routes")
+EOF
+  if [ "$snapshotter_enabled" = true ]; then
+    grep -Fq -e 'snapshotter = "sysrunc"' -e "snapshotter = 'sysrunc'" "$active_config" || return 1
+  fi
 }
 
 status() {
@@ -83,17 +130,16 @@ status() {
 		awk '\''$4 == "00010000" && $8 == "/run/sysrunc/sysfs.sock" { found=1 } END { exit !found }'\'' /proc/net/unix
 		test -S /run/sysrunc/fd-broker.sock
 		awk '\''$4 == "00010000" && $8 == "/run/sysrunc/fd-broker.sock" { found=1 } END { exit !found }'\'' /proc/net/unix
-    test -S /run/sysrunc/sysrunc-snapshotter.sock
-    awk '\''$4 == "00010000" && $8 == "/run/sysrunc/sysrunc-snapshotter.sock" { found=1 } END { exit !found }'\'' /proc/net/unix
-    # Query the snapshotter directly: containerd can serve an empty snapshot
-    # list from its metadata without ever contacting the snapshotter.
-    # A fresh snapshotter has no namespace bucket yet. This exact server
-    # response still proves the RPC worked; transport errors must fail.
-    reply=$(/bin/ctr --address /run/sysrunc/sysrunc-snapshotter.sock --timeout 3s snapshots ls 2>&1) ||
-      printf "%s\n" "$reply" | grep -Fxq "ctr: bucket does not exist: not found"
+    if [ "$2" = true ]; then
+      test -S /run/sysrunc/sysrunc-snapshotter.sock
+      awk '\''$4 == "00010000" && $8 == "/run/sysrunc/sysrunc-snapshotter.sock" { found=1 } END { exit !found }'\'' /proc/net/unix
+      # An empty snapshotter returns this exact RPC NotFound response.
+      reply=$(/bin/ctr --address /run/sysrunc/sysrunc-snapshotter.sock --timeout 3s snapshots ls 2>&1) ||
+        printf "%s\n" "$reply" | grep -Fxq "ctr: bucket does not exist: not found"
+    fi
     "$1" --check-fs
     /bin/crictl --runtime-endpoint unix:///run/k3s/containerd/containerd.sock info | grep -Fq "sysrunc"
-  ' sh "$node_bin_dir/sysrunc-oci-prep" >/dev/null 2>&1
+  ' sh "$node_bin_dir/sysrunc-oci-prep" "$snapshotter_enabled" >/dev/null 2>&1
 }
 
 stage_payload() {
@@ -159,6 +205,7 @@ launch_runtime() {
   SYSRUNC_INNER_BIN_DIR="$node_bin_dir" \
   SYSRUNC_HELPER_DIR=/bin/aux \
   SYSRUNC_INNER_START_DAEMONS=true \
+  SYSRUNC_SNAPSHOTTER_ENABLED="$snapshotter_enabled" \
   SYSRUNC_INNER_CONFIG_ONLY="${1:-false}" \
   in_node /bin/sh "$node_agent_dir/releases/$release/scripts/sysrunc-inner-k3s.sh"
 }
@@ -200,10 +247,15 @@ install_once() {
   cp "$image_bins/sysrunc-runtime-config" "$agent_dir/sysrunc-runtime-config.tmp"
   chmod 0755 "$agent_dir/sysrunc-runtime-config.tmp"
   mv "$agent_dir/sysrunc-runtime-config.tmp" "$agent_dir/sysrunc-runtime-config"
-  upstream_runtime=$(in_node "$node_agent_dir/sysrunc-runtime-config" --config "$node_data/agent/etc/containerd/config.toml" --upstream "$upstream_runtime") || return 1
+  upstream_runtime=$(in_node "$node_agent_dir/sysrunc-runtime-config" --multi --config "$node_data/agent/etc/containerd/config.toml" \
+    --state "$node_agent_dir/runtime-routes.json" --upstream "$upstream_runtime" --format delegate) || return 1
   stage_payload
+  in_node "$node_agent_dir/sysrunc-runtime-config" --multi --config "$node_data/agent/etc/containerd/config.toml" \
+    --state "$node_agent_dir/runtime-routes.json" --upstream "$upstream_runtime" \
+    --wrapper "$node_bin_dir/sysrunc-oci-runtime" --format routes >"$agent_dir/runtime-routes.desired.json" || return 1
   save_original
-  if status; then
+  if status && [ "$(cat "$routes")" = "$(cat "$agent_dir/runtime-routes.desired.json")" ]; then
+    publish_routes || return 1
     rm -f "$pending" "$agent_dir/restart-required"
     return 0
   fi
@@ -215,6 +267,7 @@ install_once() {
     launch_runtime false || return 1
   fi
   if status; then
+    publish_routes || return 1
     rm -f "$pending" "$agent_dir/restart-required"
     return 0
   fi
@@ -230,7 +283,10 @@ uninstall() {
   # A failed safety check must never remove the handler under running Pods.
   [ -d "$agent_dir" ] || return 0
   find_target || return 1
-  if [ -r "$agent_dir/current" ]; then
+  clear_routes || return 1
+  retain_releases=false
+  [ ! -r "$routes" ] || retain_releases=true
+  if [ "$retain_releases" = false ] && [ -r "$agent_dir/current" ]; then
     release=$(cat "$agent_dir/current")
     if [ -r "$agent_dir/releases/$release/scripts/sysrunc-inner-k3s.sh" ]; then
       in_node /bin/sh "$node_agent_dir/releases/$release/scripts/sysrunc-inner-k3s.sh" --stop-daemons
@@ -241,13 +297,15 @@ uninstall() {
     cp -p "$original" "$template"
     changed=true
   elif [ -f "$original_absent" ] && [ -f "$template" ] && \
-       grep -Fq '# Managed by Sysrunc nested runtime.' "$template"; then
+       { grep -Fq '# Managed by Sysrunc nested runtime.' "$template" || grep -Fq '# BEGIN SYSRUNC MANAGED RUNTIME HANDLERS' "$template"; }; then
     rm -f "$template"
     changed=true
   fi
-  rm -f "$agent_dir/current" "$pending"
+  rm -f "$agent_dir/current" "$pending" "$routes" "$agent_dir/runtime-routes.pending.json"
   rm -f "$host_data/agent/etc/kubelet.conf.d/99-sysrunc-inner-eviction.conf"
-  rm -rf "$agent_dir/releases"
+  # Existing shims may still invoke an adapter from a release directory.
+  # Keep releases and independent daemons until the parent K3s node exits.
+  [ "$retain_releases" = true ] || rm -rf "$agent_dir/releases"
   rm -f "$original" "$original_absent"
   if [ "$changed" = true ]; then
     # The pre-delete Job and Helm client run inside this K3s process. Killing

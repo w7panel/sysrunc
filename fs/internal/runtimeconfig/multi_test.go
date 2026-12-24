@@ -1,0 +1,225 @@
+package runtimeconfig
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestMultiHandlerRoutesAndRestore(t *testing.T) {
+	dir := t.TempDir()
+	runc := binary(t, filepath.Join(dir, "runc"))
+	crun := binary(t, filepath.Join(dir, "crun"))
+	config := "version=3\n[plugins.'" + V3 + "'.containerd]\ndefault_runtime_name='runc'\n" +
+		"[plugins.'" + V3 + "'.containerd.runtimes.runc]\nruntime_type='io.containerd.runc.v2'\n" +
+		"[plugins.'" + V3 + "'.containerd.runtimes.runc.options]\nBinaryName='" + runc + "'\nRoot='/state'\n" +
+		"[plugins.'" + V3 + "'.containerd.runtimes.vendor]\nruntime_type='io.containerd.runc.v2'\n" +
+		"[plugins.'" + V3 + "'.containerd.runtimes.vendor.options]\nBinaryName='" + crun + "'\nIoUid=7\n" +
+		"[plugins.'" + V3 + "'.containerd.runtimes.kata]\nruntime_type='io.containerd.kata.v2'\n" +
+		"[proxy_plugins.sysrunc]\ntype='snapshot'\naddress='/run/original.sock'\n"
+	m, err := ParseEffective([]byte(config))
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := PlanRoutes(m, RouteState{}, "/usr/bin/sysrunc-oci-runtime", "", "")
+	if err != nil || len(state.Routes) != 2 {
+		t.Fatalf("routes=%+v error=%v", state, err)
+	}
+	if state.Routes[0].Wrapper == state.Routes[1].Wrapper || state.Routes[1].Upstream != crun {
+		t.Fatalf("incorrect per-handler delegates: %+v", state.Routes)
+	}
+	data, err := ApplyRoutes(m, state, "/run/snapshotter.sock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "kata") || strings.Contains(string(data), "runtimes.sysrunc") {
+		t.Fatal("unrelated handler lost or unexpected sysrunc alias added")
+	}
+	if strings.Count(string(data), "containerd.runtimes.runc]") != 1 || strings.Count(string(data), "containerd.runtimes.vendor]") != 1 {
+		t.Fatalf("effective K3s template contains duplicate handler tables: %s", data)
+	}
+	installed, err := ParseEffective(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	serialized, _ := json.Marshal(state)
+	var prior RouteState
+	if err := json.Unmarshal(serialized, &prior); err != nil {
+		t.Fatal(err)
+	}
+	_, installedRuntimes, _ := RuntimeTables(installed)
+	table(installedRuntimes["runc"].(map[string]any), "options")["Root"] = "/updated-state"
+	again, err := PlanRoutes(installed, prior, "/usr/bin/sysrunc-oci-runtime", "", "")
+	if err != nil || len(again.Routes) != 2 {
+		t.Fatalf("repeat route plan failed: %+v %v", again, err)
+	}
+	if table(again.Routes[0].Original, "options")["Root"] != "/updated-state" {
+		t.Fatal("unmanaged handler option was lost during upgrade")
+	}
+	restored, err := RestoreRoutes(installed, prior)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(restored), "sysrunc-oci-runtime-") || !strings.Contains(string(restored), "IoUid = 7") || !strings.Contains(string(restored), "/run/original.sock") {
+		t.Fatalf("restore lost original values: %s", restored)
+	}
+	if _, err := os.Stat(crun); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMultiHandlerKeepsExistingSnapshotter(t *testing.T) {
+	dir := t.TempDir()
+	runc := binary(t, filepath.Join(dir, "runc"))
+	sysbox := binary(t, filepath.Join(dir, "sysbox-runc"))
+	config := "version=3\n[plugins.'" + V3 + "'.containerd]\ndefault_runtime_name='runc'\n" +
+		"[plugins.'" + V3 + "'.containerd.runtimes.runc]\nruntime_type='io.containerd.runc.v2'\n" +
+		"[plugins.'" + V3 + "'.containerd.runtimes.runc.options]\nBinaryName='" + runc + "'\n" +
+		"[plugins.'" + V3 + "'.containerd.runtimes.crun]\nruntime_type='io.containerd.runc.v2'\nsnapshotter='overlayfs'\n" +
+		"[plugins.'" + V3 + "'.containerd.runtimes.crun.options]\nBinaryName='" + runc + "'\n" +
+		"[plugins.'io.containerd.cri.v1.images'.runtime_platforms.crun]\nsnapshotter='overlayfs'\n" +
+		"[plugins.'" + V3 + "'.containerd.runtimes.native]\nruntime_type='io.containerd.runc.v2'\nsnapshotter='native'\n" +
+		"[plugins.'" + V3 + "'.containerd.runtimes.native.options]\nBinaryName='" + runc + "'\n" +
+		"[plugins.'" + V3 + "'.containerd.runtimes.sysbox-runc]\nruntime_type='io.containerd.runc.v2'\nsnapshotter='sysbox'\n" +
+		"[plugins.'" + V3 + "'.containerd.runtimes.sysbox-runc.options]\nBinaryName='" + sysbox + "'\n" +
+		"[plugins.'io.containerd.cri.v1.images'.runtime_platforms.sysbox-runc]\nsnapshotter='sysbox'\n"
+	m, err := ParseEffective([]byte(config))
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := PlanRoutes(m, RouteState{}, "/usr/bin/sysrunc-oci-runtime", "", "")
+	if err != nil || len(state.Routes) != 4 {
+		t.Fatalf("routes=%+v error=%v", state, err)
+	}
+	for _, render := range []func(map[string]any, RouteState, string) ([]byte, error){ApplyRoutes, RouteFragment} {
+		data, err := render(m, state, "/run/sysrunc-snapshotter.sock")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasPrefix(string(data), "version") {
+			data = append([]byte("version=3\n"), data...)
+		}
+		got, err := ParseEffective(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, runtimes, err := RuntimeTables(got)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if runtimes["runc"].(map[string]any)["snapshotter"] != "sysrunc" || runtimes["sysbox-runc"].(map[string]any)["snapshotter"] != "sysbox" {
+			t.Fatalf("snapshotter changed: %s", data)
+		}
+		platforms := table(table(table(got, "plugins"), "io.containerd.cri.v1.images"), "runtime_platforms")
+		if table(platforms, "sysbox-runc")["snapshotter"] != "sysbox" {
+			t.Fatalf("platform snapshotter changed: %s", data)
+		}
+		for _, name := range []string{"crun", "native"} {
+			if table(runtimes, name)["snapshotter"] != "sysrunc" || table(platforms, name)["snapshotter"] != "sysrunc" {
+				t.Fatalf("ordinary snapshotter bypassed persistent rootfs: %s", data)
+			}
+		}
+	}
+	data, err := ApplyRoutes(m, state, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := ParseEffective(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, runtimes, _ := RuntimeTables(got)
+	if table(runtimes, "crun")["snapshotter"] != "overlayfs" || table(runtimes, "native")["snapshotter"] != "native" {
+		t.Fatalf("disabled snapshotter changed source handler: %s", data)
+	}
+	platforms := table(table(table(got, "plugins"), "io.containerd.cri.v1.images"), "runtime_platforms")
+	if table(platforms, "crun")["snapshotter"] != "overlayfs" || platforms["native"] != nil || table(got, "proxy_plugins")["sysrunc"] != nil {
+		t.Fatalf("disabled snapshotter retained managed platform or proxy: %s", data)
+	}
+}
+
+func TestRouteTemplatePreservesOtherSections(t *testing.T) {
+	original := "{{ template \"base\" . }}\n[plugins.custom]\nvalue=1\n[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.runc]\nruntime_type='io.containerd.runc.v2'\n"
+	state := RouteState{Routes: []HandlerRoute{{Handler: "runc"}}}
+	first, err := TemplateRoutes(original, []byte("[plugins.runtimes.runc]\n"), state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := TemplateRoutes(first, []byte("[plugins.runtimes.crun]\n"), state)
+	if err != nil || !strings.Contains(second, "[plugins.custom]") || strings.Contains(second, "\n[plugins.runtimes.runc]") || !strings.Contains(second, savedTemplateLine) {
+		t.Fatalf("template replacement: %s %v", second, err)
+	}
+	if strings.Count(second, savedTemplateLine) != strings.Count(first, savedTemplateLine) {
+		t.Fatalf("upgrade duplicated saved source sections: %s", second)
+	}
+	restored, err := RemoveRouteTemplate(second)
+	if err != nil || restored != original {
+		t.Fatalf("template restore: %q %v", restored, err)
+	}
+}
+
+func TestExistingThirdPartyAdapterDelegate(t *testing.T) {
+	dir := t.TempDir()
+	runc := binary(t, filepath.Join(dir, "runc"))
+	crun := binary(t, filepath.Join(dir, "crun"))
+	adapter := binary(t, filepath.Join(dir, "sysrunc-oci-runtime-crun"))
+	if err := os.WriteFile(adapter+".runtime", []byte(crun+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	m, err := ParseEffective([]byte("version=3\n[plugins.'" + V3 + "'.containerd]\ndefault_runtime_name='runc'\n" +
+		"[plugins.'" + V3 + "'.containerd.runtimes.runc]\nruntime_type='io.containerd.runc.v2'\n" +
+		"[plugins.'" + V3 + "'.containerd.runtimes.runc.options]\nBinaryName='" + runc + "'\n" +
+		"[plugins.'" + V3 + "'.containerd.runtimes.vendor]\nruntime_type='io.containerd.runc.v2'\n" +
+		"[plugins.'" + V3 + "'.containerd.runtimes.vendor.options]\nBinaryName='" + adapter + "'\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := PlanRoutes(m, RouteState{}, "/usr/bin/sysrunc-oci-runtime", "", "")
+	if err != nil || len(state.Routes) != 2 || state.Routes[1].Upstream != crun {
+		t.Fatalf("existing delegate: %+v %v", state, err)
+	}
+}
+
+func TestK3sTemplateDoesNotDuplicateCustomHandler(t *testing.T) {
+	dir := t.TempDir()
+	runc := binary(t, filepath.Join(dir, "runc"))
+	crun := binary(t, filepath.Join(dir, "crun"))
+	config := "version=3\n[plugins.'" + V3 + "'.containerd]\ndefault_runtime_name='runc'\n" +
+		"[plugins.'" + V3 + "'.containerd.runtimes.runc]\nruntime_type='io.containerd.runc.v2'\n" +
+		"[plugins.'" + V3 + "'.containerd.runtimes.runc.options]\nBinaryName='" + runc + "'\n" +
+		"[plugins.'" + V3 + "'.containerd.runtimes.vendor]\nruntime_type='io.containerd.runc.v2'\n" +
+		"[plugins.'" + V3 + "'.containerd.runtimes.vendor.options]\nBinaryName='" + crun + "'\n"
+	m, err := ParseEffective([]byte(config))
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := PlanRoutes(m, RouteState{}, "/usr/bin/sysrunc-oci-runtime", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fragment, err := RouteFragment(m, state, "/run/snap")
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := TemplateRoutes(config, fragment, state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ParseEffective([]byte(result)); err != nil {
+		t.Fatalf("rendered template has duplicate tables: %v\n%s", err, result)
+	}
+	updated, err := TemplateRoutes(result, fragment, state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ParseEffective([]byte(updated)); err != nil {
+		t.Fatalf("updated template has duplicate tables: %v\n%s", err, updated)
+	}
+	result = updated
+	restored, err := RemoveRouteTemplate(result)
+	if err != nil || restored != config {
+		t.Fatalf("custom handler was not restored: %v\n%s", err, restored)
+	}
+}

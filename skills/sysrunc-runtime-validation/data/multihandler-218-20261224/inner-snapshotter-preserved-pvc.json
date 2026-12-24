@@ -1,0 +1,25 @@
+{
+  "kind": "PersistentVolumeClaim",
+  "metadata": {
+    "name": "sysrunc-multihandler-1224-k3s",
+    "namespace": "default",
+    "uid": "c2708b4d-92d4-4bc8-87bb-84d0a811f493"
+  },
+  "spec": {
+    "volumeName": "pvc-c2708b4d-92d4-4bc8-87bb-84d0a811f493",
+    "storageClassName": "disk-default"
+  },
+  "status": {
+    "phase": "Bound",
+    "conditions": [
+      {
+        "lastProbeTime": null,
+        "lastTransitionTime": "2026-12-24T05:06:22Z",
+        "message": "No pods are currently referencing this PVC",
+        "reason": "NoPodsUsingPVC",
+        "status": "True",
+        "type": "Unused"
+      }
+    ]
+  }
+}

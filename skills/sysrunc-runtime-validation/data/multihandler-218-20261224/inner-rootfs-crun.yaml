@@ -1,0 +1,51 @@
+# 外层 K3s Pod 使用 hostUsers:false；本内层工作负载省略 hostUsers。
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: multihandler-rootfs-crun-1224
+  namespace: default
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: multihandler-rootfs-crun-1224
+  namespace: default
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: multihandler-rootfs-crun-1224
+  template:
+    metadata:
+      labels:
+        app: multihandler-rootfs-crun-1224
+      annotations:
+        sysrunc.io/fs: "true"
+        sysrunc.io/rootfs-rw-layer: '[{"name":"app","volumeName":"rootfs","path":"rootfs/multihandler-rootfs-crun-1224"}]'
+    spec:
+      runtimeClassName: crun
+      restartPolicy: Always
+      containers:
+        - name: app
+          image: busybox:1.36
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              mkdir -p /root
+              exec sleep 360000
+          readinessProbe:
+            exec:
+              command: ["/bin/sh", "-ec", "test -d /root && test -r /proc/cpuinfo"]
+      volumes:
+        - name: rootfs
+          persistentVolumeClaim:
+            claimName: multihandler-rootfs-crun-1224

@@ -4,7 +4,7 @@
 
 ## 前置条件
 
-外层集群已安装支持 OCI adapter、rootfs、admission 和 snapshotter 的 Sysrunc，存在 `sysrunc` RuntimeClass，节点支持用户命名空间。配置可用的块存储 StorageClass，默认 `disk-default`；外层和内层 Pod/Service CIDR 不可冲突。该包不安装外层运行时。节点须能拉取 K3s 和 K3s Helm controller Job 镜像；内层还须能访问 `https://w7panel.com/installer/charts/w7panel-offline/w7panel-offline-1.1.115.tgz` 及其应用镜像。
+外层集群已安装支持 OCI adapter、rootfs、admission 和 snapshotter 的 Sysrunc，默认 OCI handler 已代理，节点支持用户命名空间。配置可用的块存储 StorageClass，默认 `disk-default`；外层和内层 Pod/Service CIDR 不可冲突。该包不安装外层运行时。节点须能拉取 K3s 和 K3s Helm controller Job 镜像；内层还须能访问 `https://w7panel.com/installer/charts/w7panel-offline/w7panel-offline-1.1.115.tgz` 及其应用镜像。
 
 ## 打包与安装
 
@@ -32,6 +32,7 @@ kubectl --kubeconfig ~/.kube/218.config -n default \
 - `certManager.enabled`、`higress.enabled` 默认 `true`，清单副本位于 `files/manifests/`；K3s 在 CRD 可用后重试应用同文件内的自定义资源。
 - `w7panelOffline.enabled` 默认 `true`；其 `chart`、`version`、`targetNamespace`、`createNamespace` 和 `set` 对应 HelmChart 字段。
 - `innerSysrunc.enabled` 默认 `false`。需要内层 FS/rootfs 功能时显式设为 `true`，`innerSysrunc.values` 覆盖其 values；启用时 `installMode` 必须为 `nested`。
+- 内层 Sysrunc HelmChart 使用 `failurePolicy: abort`。升级失败后中止自动重装，保留现有运行时；修正错误后再升级，避免自动卸载重装影响存活工作负载。
 - 关闭 addon 开关会用 K3s `.skip` 文件停止其持久清单的后续引导，不会自动卸载已安装的 release。
 - `registries` 是非敏感镜像源配置，不要放仓库密码；`imagePullSecrets` 只作用于外层 K3s 镜像。
 - 内层 values 或镜像源改变会触发外层 Deployment 重建。K3s 使用 `Recreate`，避免两只 server 同时写同一持久盘。

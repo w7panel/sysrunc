@@ -10,6 +10,11 @@ enter_pid_ns="${SYSRUNC_INNER_ENTER_PID_NS:-false}"
 config_template="${K3S_CONTAINERD_CONFIG_TEMPLATE:-/var/lib/rancher/k3s/agent/etc/containerd/config-v3.toml.tmpl}"
 fs_mountpoint="${SYSRUNC_INNER_FS_MOUNTPOINT:-/var/lib/sysruncfs-inner}"
 snapshotter_socket="${SYSRUNC_INNER_SNAPSHOTTER_SOCKET:-/run/sysrunc/sysrunc-snapshotter.sock}"
+snapshotter_enabled="${SYSRUNC_SNAPSHOTTER_ENABLED:-true}"
+snapshotter_config_socket=$snapshotter_socket
+if [ "$snapshotter_enabled" = false ]; then
+	snapshotter_config_socket=
+fi
 broker_socket="${SYSRUNC_INNER_FD_BROKER_SOCKET:-/run/sysrunc/fd-broker.sock}"
 snapshotter_root="${SYSRUNC_INNER_SNAPSHOTTER_ROOT:-/var/lib/rancher/k3s/agent/containerd/io.containerd.snapshotter.v1.sysrunc}"
 containerd_socket="${K3S_CONTAINERD_SOCKET:-/run/k3s/containerd/containerd.sock}"
@@ -183,6 +188,8 @@ if [ "${1:-}" = "--stop-daemons" ]; then
 fi
 
 runtime_binary=$bin_dir/sysrunc-oci-runtime
+route_state=/var/lib/rancher/k3s/sysrunc-inner/runtime-routes.json
+route_pending=/var/lib/rancher/k3s/sysrunc-inner/runtime-routes.pending.json
 upstream_runtime=${SYSRUNC_OCI_UPSTREAM_RUNTIME:-}
 [ -n "$upstream_runtime" ] || die "source runtime must be resolved before staging the release"
 [ "$(cat "$bin_dir/sysrunc-oci-runtime.runtime" 2>/dev/null)" = "$upstream_runtime" ] || die "OCI adapter runtime selection is missing from release"
@@ -361,9 +368,25 @@ if ! grep -q '^ID=' "$host_root/etc/os-release" 2>/dev/null; then
 	echo 'ID=k3s' >"$host_root/usr/lib/os-release"
 fi
 rm -f "$bin_dir/sysrunc-nested" "$bin_dir/sysrunc.real"
-"$bin_dir/sysrunc-runtime-config" --config /var/lib/rancher/k3s/agent/etc/containerd/config.toml \
-  --upstream "$upstream_runtime" --wrapper "$runtime_binary" --snapshotter-socket "$snapshotter_socket" \
-  --format handler --template "$config_template" >"$config_template.tmp" || die "cannot render independent sysrunc handler"
+"$bin_dir/sysrunc-runtime-config" --multi --config /var/lib/rancher/k3s/agent/etc/containerd/config.toml \
+  --upstream "$upstream_runtime" --wrapper "$runtime_binary" --state "$route_state" \
+  --format routes >"$route_pending" || die "cannot resolve inner OCI handlers"
+wrapper_rows=$("$bin_dir/sysrunc-runtime-config" --multi --config /var/lib/rancher/k3s/agent/etc/containerd/config.toml \
+  --upstream "$upstream_runtime" --wrapper "$runtime_binary" --state "$route_pending" --format wrappers) ||
+  die "cannot list inner OCI wrappers"
+while IFS="$(printf '\t')" read -r wrapper upstream; do
+  case "$wrapper" in "$runtime_binary"-[0-9a-f]*) ;; *) die "invalid inner OCI wrapper path" ;; esac
+  cp "$runtime_binary" "$wrapper.tmp"
+  chmod 0755 "$wrapper.tmp"
+  mv "$wrapper.tmp" "$wrapper"
+  printf '%s\n' "$upstream" >"$wrapper.runtime"
+done <<EOF
+$wrapper_rows
+EOF
+"$bin_dir/sysrunc-runtime-config" --multi --config /var/lib/rancher/k3s/agent/etc/containerd/config.toml \
+  --upstream "$upstream_runtime" --wrapper "$runtime_binary" --snapshotter-socket "$snapshotter_config_socket" \
+  --state "$route_pending" --format config >"$config_template.tmp" || die "cannot render inner OCI handlers"
+mv "$route_pending" "$route_state"
 mv "$config_template.tmp" "$config_template"
 
 
@@ -392,7 +415,7 @@ if [ "$start_full_daemons" = "true" ]; then
 		stop_daemon /run/sysrunc/sysfs.sock /run/sysrunc/sysfs.pid sysrunc-fs
 	fi
 fi
-if ! snapshotter_is_live; then
+if [ "$snapshotter_enabled" = true ] && ! snapshotter_is_live; then
 	stop_daemon "$snapshotter_socket" /run/sysrunc/sysrunc-snapshotter.pid sysrunc-snapshotter
 fi
 if ! daemon_is_live /run/sysrunc/sysfs.sock /run/sysrunc/sysfs.pid sysrunc-fs; then
@@ -406,7 +429,7 @@ if ! daemon_is_live /run/sysrunc/sysfs.sock /run/sysrunc/sysfs.pid sysrunc-fs; t
 	wait_for_socket "$pid" /run/sysrunc/sysfs.sock "$log_dir/sysrunc-fs.log"
 	fi
 fi
-if ! snapshotter_is_live; then
+if [ "$snapshotter_enabled" = true ] && ! snapshotter_is_live; then
 	start_snapshotter() {
 		# Replace the launcher shell with the real process. This is important
 		# when containerd is still booting: the pidfile is written before the
@@ -466,7 +489,9 @@ if [ "${SYSRUNC_INNER_KEEPALIVE:-false}" = "true" ]; then
 			kill -0 "$pid" 2>/dev/null || health_ok=false
 		done
 		daemon_is_live /run/sysrunc/sysfs.sock /run/sysrunc/sysfs.pid sysrunc-fs || health_ok=false
-		snapshotter_is_live || health_ok=false
+		if [ "$snapshotter_enabled" = true ]; then
+			snapshotter_is_live || health_ok=false
+		fi
 		if [ "$health_ok" = true ]; then
 			health_failures=0
 		else

@@ -14,10 +14,13 @@ metadata:
   labels:
     {{- include "sysrunc.labels" . | nindent 4 }}
 rules:
+- apiGroups: [""]
+  resources: ["nodes"]
+  verbs: ["get", "list"]
 {{- if eq (include "sysrunc.installMode" .) "host" }}
 - apiGroups: [""]
   resources: ["nodes"]
-  verbs: ["get", "patch"]
+  verbs: ["patch"]
 {{- end }}
 - apiGroups: [""]
   resources: ["pods"]
@@ -34,6 +37,9 @@ rules:
   verbs: ["get"]
 {{- end }}
 {{- if .Values.admission.enabled }}
+- apiGroups: ["node.k8s.io"]
+  resources: ["runtimeclasses"]
+  verbs: ["get"]
 - apiGroups: ["admissionregistration.k8s.io"]
   resources: ["mutatingwebhookconfigurations"]
   verbs: ["get", "create", "update", "delete"]

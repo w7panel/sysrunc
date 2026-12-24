@@ -9,7 +9,7 @@ import (
 
 const WebhookName = "sysrunc-webhook-mutator"
 
-const SysruncPodMatchConditionExpression = `(has(object.spec.runtimeClassName) && object.spec.runtimeClassName == "sysrunc") || (has(object.metadata.annotations) && ("sysrunc.io/rootfs-rw-layer" in object.metadata.annotations || "sysrunc.io/rootfs-specialmounts" in object.metadata.annotations || "sysrunc.io/rootfs-disk-size" in object.metadata.annotations || "sysrunc.io/rootfs-disk-storage" in object.metadata.annotations || "sysrunc.io/rootfs-disk-volume" in object.metadata.annotations || "sysrunc.io/fs" in object.metadata.annotations || "sysrunc.io/ticker" in object.metadata.annotations))`
+const SysruncPodMatchConditionExpression = `has(object.metadata.annotations) && ("sysrunc.io/rootfs-rw-layer" in object.metadata.annotations || "sysrunc.io/rootfs-specialmounts" in object.metadata.annotations || "sysrunc.io/rootfs-disk-size" in object.metadata.annotations || "sysrunc.io/rootfs-disk-storage" in object.metadata.annotations || "sysrunc.io/rootfs-disk-volume" in object.metadata.annotations || "sysrunc.io/fs" in object.metadata.annotations || "sysrunc.io/ticker" in object.metadata.annotations)`
 
 type WebhookConfig struct {
 	Name        string
@@ -66,7 +66,7 @@ func BuildMutatingWebhookConfiguration(config WebhookConfig) (*admissionregistra
 				SideEffects:        &sideEffects,
 				TimeoutSeconds:     &timeoutSeconds,
 				MatchConditions: []admissionregistrationv1.MatchCondition{
-					{Name: "uses-sysrunc-runtime", Expression: SysruncPodMatchConditionExpression},
+					{Name: "uses-sysrunc-annotations", Expression: SysruncPodMatchConditionExpression},
 				},
 			},
 			{

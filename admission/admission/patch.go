@@ -29,6 +29,13 @@ func patchForPod(original *corev1.Pod, mutated *corev1.Pod) ([]byte, error) {
 		}
 		patches = append(patches, jsonPatch{Op: op, Path: "/spec/hostUsers", Value: mutated.Spec.HostUsers})
 	}
+	if !reflect.DeepEqual(original.Spec.Affinity, mutated.Spec.Affinity) {
+		op := "add"
+		if original.Spec.Affinity != nil {
+			op = "replace"
+		}
+		patches = append(patches, jsonPatch{Op: op, Path: "/spec/affinity", Value: mutated.Spec.Affinity})
+	}
 	if !reflect.DeepEqual(original.Spec.Containers, mutated.Spec.Containers) {
 		patches = append(patches, jsonPatch{Op: "replace", Path: "/spec/containers", Value: mutated.Spec.Containers})
 	}

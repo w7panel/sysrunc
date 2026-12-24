@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	coreclient "k8s.io/client-go/kubernetes/typed/core/v1"
 )
 
@@ -26,15 +27,15 @@ const (
 )
 
 type Config struct {
-	SandboxImage             string
-	PVCs                     coreclient.PersistentVolumeClaimsGetter
-	AdditionalRuntimeClasses []string
+	SandboxImage string
+	PVCs         coreclient.PersistentVolumeClaimsGetter
+	Routes       *RouteResolver
 }
 
 type Mutator struct {
-	sandboxImage    string
-	pvcs            coreclient.PersistentVolumeClaimsGetter
-	managedRuntimes map[string]struct{}
+	sandboxImage string
+	pvcs         coreclient.PersistentVolumeClaimsGetter
+	routes       *RouteResolver
 }
 
 type RootfsRwLayerEntry struct {
@@ -46,16 +47,7 @@ type RootfsRwLayerEntry struct {
 }
 
 func NewMutator(config Config) *Mutator {
-	managedRuntimes := map[string]struct{}{
-		RuntimeClassSysrunc:     {},
-		RuntimeClassSysruncCrun: {},
-	}
-	for _, name := range config.AdditionalRuntimeClasses {
-		if name = strings.TrimSpace(name); name != "" {
-			managedRuntimes[name] = struct{}{}
-		}
-	}
-	return &Mutator{sandboxImage: config.SandboxImage, pvcs: config.PVCs, managedRuntimes: managedRuntimes}
+	return &Mutator{sandboxImage: config.SandboxImage, pvcs: config.PVCs, routes: config.Routes}
 }
 
 func (m *Mutator) Mutate(ctx context.Context, pod *corev1.Pod) (*corev1.Pod, error) {
@@ -76,10 +68,15 @@ func (m *Mutator) mutatePod(ctx context.Context, pod *corev1.Pod) ([]RootfsRwLay
 	if strings.TrimSpace(pod.Annotations[AnnotationRootfsSpecialMounts]) != "" && (rootfs == "" || rootfs == "false") {
 		return nil, false, fmt.Errorf("%s requires an enabled %s", AnnotationRootfsSpecialMounts, AnnotationRootfsRwLayer)
 	}
-	if hasManagedAnnotations(pod.Annotations) && (spec.RuntimeClassName == nil || !m.isManagedRuntime(*spec.RuntimeClassName)) {
-		return nil, false, fmt.Errorf("Sysrunc annotations require an explicit supported runtimeClassName (for example sysrunc)")
+	managedAnnotations := hasManagedAnnotations(pod.Annotations)
+	if managedAnnotations {
+		if m.routes != nil {
+			if err := m.routePod(ctx, spec); err != nil {
+				return nil, false, err
+			}
+		}
 	}
-	if !m.isManagedPod(pod) {
+	if !managedAnnotations {
 		return nil, false, nil
 	}
 	fs := false
@@ -128,16 +125,25 @@ func (m *Mutator) mutatePod(ctx context.Context, pod *corev1.Pod) ([]RootfsRwLay
 	return entries, true, nil
 }
 
-func (m *Mutator) isManagedRuntime(name string) bool {
-	_, ok := m.managedRuntimes[name]
-	return ok
-}
-
-func (m *Mutator) isManagedPod(pod *corev1.Pod) bool {
-	if pod.Spec.RuntimeClassName != nil {
-		return m.isManagedRuntime(*pod.Spec.RuntimeClassName)
+func (m *Mutator) routePod(ctx context.Context, spec *corev1.PodSpec) error {
+	class := ""
+	if spec.RuntimeClassName != nil {
+		class = *spec.RuntimeClassName
 	}
-	return hasManagedAnnotations(pod.Annotations)
+	label, err := m.routes.NodeLabel(ctx, class)
+	if err != nil {
+		return err
+	}
+	if spec.NodeName != "" {
+		node, err := m.routes.Client.CoreV1().Nodes().Get(ctx, spec.NodeName, metav1.GetOptions{})
+		if err != nil {
+			return err
+		}
+		if node.Labels[label] != "ready" {
+			return fmt.Errorf("node %q has no ready Sysrunc OCI adapter for RuntimeClass %q", spec.NodeName, class)
+		}
+	}
+	return requireAdapterNode(spec, label)
 }
 
 func hasManagedAnnotations(annotations map[string]string) bool {

@@ -17,11 +17,14 @@ spec:
     metadata:
       labels:
         {{- include "sysrunc-k3s.selector" . | nindent 8 }}
+        w7.cc/group-name: {{ .Release.Name | quote }}
       annotations:
         checksum/bootstrap: {{ include (print $.Template.BasePath "/bootstrap.yaml") . | sha256sum }}
         sysrunc.io/rootfs-rw-layer: {{ list (dict "name" "k3s-server" "volumeName" "system-rootfs" "path" $path "persistentSpecialMounts" true "specialPath" (list "/run/k3s")) | toJson | quote }}
     spec:
-      runtimeClassName: {{ .Values.runtimeClassName | quote }}
+      {{- with .Values.runtimeClassName }}
+      runtimeClassName: {{ . | quote }}
+      {{- end }}
       hostUsers: false
       automountServiceAccountToken: false
       enableServiceLinks: false
@@ -69,6 +72,62 @@ spec:
                   touch "$manifest.skip"
                 fi
               done
+              {{- if .Values.innerSysrunc.enabled }}
+              # The nested installer restarts this container to load its CRI
+              # template. Bootstrap the persisted daemons before K3s recreates
+              # Pods through the adapter; the installer reconciles them later.
+              if [ -r /var/lib/rancher/k3s/sysrunc-inner/current ]; then
+                release=$(cat /var/lib/rancher/k3s/sysrunc-inner/current)
+                bin_dir="/var/lib/rancher/k3s/sysrunc-inner/releases/$release/bin/generic"
+                if [ -x "$bin_dir/sysrunc-fs" ] && [ -x "$bin_dir/sysrunc-fd-broker" ]; then
+                  mkdir -p /run/sysrunc /var/lib/sysruncfs-inner
+                  rm -f /run/sysrunc/fd-broker.sock /run/sysrunc/sysfs.sock /run/sysrunc/sysfs-seccomp.sock /run/sysrunc/sysfs.pid
+                  "$bin_dir/sysrunc-fd-broker" /run/sysrunc/fd-broker.sock >>/var/log/sysrunc-fd-broker-bootstrap.log 2>&1 &
+                  attempts=0
+                  until [ -S /run/sysrunc/fd-broker.sock ]; do
+                    attempts=$((attempts + 1))
+                    [ "$attempts" -lt 30 ] || exit 1
+                    sleep 1
+                  done
+                  SYSRUNC_FD_BROKER_SOCKET=/run/sysrunc/fd-broker.sock PATH="$bin_dir:$PATH" \
+                    "$bin_dir/sysrunc-fs" --session-recovery --mountpoint /var/lib/sysruncfs-inner \
+                    >>/var/log/sysrunc-fs-bootstrap.log 2>&1 &
+                  attempts=0
+                  until [ -S /run/sysrunc/sysfs.sock ] && [ -S /run/sysrunc/sysfs-seccomp.sock ]; do
+                    attempts=$((attempts + 1))
+                    [ "$attempts" -lt 30 ] || exit 1
+                    sleep 1
+                  done
+                fi
+                {{- if .Values.innerSysrunc.values.snapshotter.enabled }}
+                (
+                  snapshotter="$bin_dir/sysrunc-snapshotter"
+                  if [ -x "$snapshotter" ]; then
+                    attempts=0
+                    until /bin/ctr --address /run/k3s/containerd/containerd.sock --timeout 2s version >/dev/null 2>&1; do
+                      attempts=$((attempts + 1))
+                      if [ "$attempts" -ge 120 ]; then
+                        echo "inner containerd did not become ready for snapshotter bootstrap" >&2
+                        exit 1
+                      fi
+                      sleep 1
+                    done
+                    mkdir -p /run/sysrunc /var/lib/rancher/k3s/agent/containerd/io.containerd.snapshotter.v1.sysrunc
+                    if reply=$(/bin/ctr --address /run/sysrunc/sysrunc-snapshotter.sock --timeout 2s snapshots ls 2>&1); then
+                      exit 0
+                    fi
+                    case "$reply" in
+                      *"bucket does not exist: not found"*) exit 0 ;;
+                    esac
+                    rm -f /run/sysrunc/sysrunc-snapshotter.sock
+                    exec "$snapshotter" --socket /run/sysrunc/sysrunc-snapshotter.sock \
+                      --root /var/lib/rancher/k3s/agent/containerd/io.containerd.snapshotter.v1.sysrunc \
+                      --containerd-socket /run/k3s/containerd/containerd.sock
+                  fi
+                ) >>/var/log/sysrunc-snapshotter-bootstrap.log 2>&1 &
+                {{- end }}
+              fi
+              {{- end }}
               exec /bin/k3s server --snapshotter="$K3S_SNAPSHOTTER" \
                 --cluster-cidr="$K3S_CLUSTER_CIDR" --service-cidr="$K3S_SERVICE_CIDR" \
                 --node-name="$K3S_NODE_NAME" --node-ip="$POD_IP" \

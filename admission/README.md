@@ -1,6 +1,6 @@
 # sysrunc-admission
 
-Webhook 处理使用 `sysrunc` RuntimeClass 或显式设置 FS、rootfs、系统盘、特殊挂载、ticker 注解的 Pod，保留 `hostUsers`。未配置 RuntimeClass 时，默认 handler 必须使用 OCI adapter 并转发相关注解，Admission 同时开启 `-default-runc-adapter=true`。默认 handler 使用 Sysrunc snapshotter 时才能开启 `-default-runc-rootfs=true`。其他未受管理的 RuntimeClass 使用这些注解时会被拒绝。
+Webhook 处理显式设置 FS、rootfs、系统盘、特殊挂载、ticker 注解的 Pod，保留 `hostUsers`。未配置 RuntimeClass 时使用节点默认 handler；指定 `runc`、`crun` 等已有 RuntimeClass 时使用其对应 handler。带 Sysrunc 注解的 Pod 仅能调度到该 handler 的 adapter 已就绪的节点；不兼容的 handler 会被拒绝。
 
 ## Adapter 统一配置 FS seccomp
 
@@ -10,7 +10,7 @@ Admission 保留用户已有的 Pod、应用和 init 容器 seccompProfile。ada
 
 启用 FS 时，Admission 拒绝 privileged 容器及有效 seccompProfile 为 `Unconfined` 的容器，避免与请求的通知机制冲突。无 FS 的容器维持原策略。只使用 rootfs 的 sidecar 不安装 FS listener。
 
-额外 RuntimeClass 统一通过 `admission.additionalRuntimeClasses` 配置，加入前必须验证 handler 使用 adapter，并验证 PID 1 与 `kubectl exec` 的真实通知处理。只检查 `Seccomp: 2` 不足以证明 FS 接收了目标 syscall。
+Admission 根据 RuntimeClass 的 handler 和节点就绪标签自动识别路由。验收新 handler 时应验证 PID 1 与 `kubectl exec` 的真实通知处理。只检查 `Seccomp: 2` 不足以证明 FS 接收了目标 syscall。
 
 `sysrunc-admission` validates the `sysrunc.io/rootfs-rw-layer` Pod annotation
 and injects a canonical `sysrunc-rootfs` sidecar so `sysrunc-snapshotter` can
@@ -23,28 +23,15 @@ storage paths are skipped.
 
 Pod `CREATE` 请求满足任一条件时会进入 Webhook：
 
-- `spec.runtimeClassName` 为 `sysrunc`。
 - 包含 `sysrunc.io/rootfs-rw-layer`、`sysrunc.io/rootfs-specialmounts`、`sysrunc.io/rootfs-disk-*`、`sysrunc.io/fs` 或 `sysrunc.io/ticker` 注解。
 
-The webhook never selects a RuntimeClass. A nonempty, enabled rootfs annotation
-requires either the `sysrunc` RuntimeClass or an absent RuntimeClass with the
-configured default OCI adapter. An empty value or `false` disables
-the rootfs rw-layer and does not create persistent special mounts.
-Any of these annotations on another explicit RuntimeClass is rejected, so a
-Pod cannot appear opted in without receiving the requested FS or seccomp setup.
-On a directly created Pod, system disk annotations require an existing claim
-name in `sysrunc.io/rootfs-disk-volume`; the workload webhook creates claims
-for controller templates. Nonempty `sysrunc.io/rootfs-specialmounts` requires
-an enabled rootfs rw-layer.
+Webhook 保留 Pod 原有的 `runtimeClassName`，未指定时也不会补写。启用 rootfs 注解需要所选 handler 已安装 OCI adapter；空值或 `false` 关闭 rootfs rw-layer，不创建持久化特殊挂载。直接创建的 Pod 使用系统盘注解时，必须在 `sysrunc.io/rootfs-disk-volume` 提供已有 PVC；工作负载 webhook 会为控制器模板创建 PVC。非空 `sysrunc.io/rootfs-specialmounts` 需要启用 rootfs rw-layer。
 
 PVC initialization works without a rootfs annotation. The sidecar is injected
 only when that annotation contains a valid, enabled entry list.
 
 The workload webhook handles Deployments, StatefulSets, DaemonSets, ReplicationControllers, Jobs, and CronJobs. Set `sysrunc.io/rootfs-disk-size` and `sysrunc.io/rootfs-disk-storage` on the workload or its Pod template. It creates or expands a PVC, fills `sysrunc.io/rootfs-disk-volume`, and supplies a rootfs entry for each app container when no custom entry is provided. PVC shrinking is rejected. Kubernetes dry-run requests do not persist PVC changes.
-When both default-runc adapter and rootfs options are enabled, the generated
-Pod template keeps `runtimeClassName` absent and uses the configured default
-handler. Otherwise the workload webhook supplies `runtimeClassName: sysrunc`
-for a template that did not select a RuntimeClass.
+工作负载 webhook 保留模板中的 `runtimeClassName`；未指定时使用节点默认 handler。FS/rootfs 注解还会为模板添加已就绪 adapter 节点的调度约束。
 
 ## Rootfs Rw-Layer Annotation
 
@@ -64,7 +51,7 @@ metadata:
         }
       ]
 spec:
-  runtimeClassName: sysrunc
+  runtimeClassName: crun # 可省略，使用节点默认 handler
   containers:
     - name: c1
       image: alpine:3.23.5
@@ -107,10 +94,10 @@ contains a `sysrunc-rootfs` container, it is removed and replaced with the
 canonical sidecar. This prevents users from tampering with sidecar image,
 command, environment, or mounts.
 
-The sidecar does not carry rootfs rw-layer intent in environment variables. Rootfs configuration remains in the Pod annotation, which containerd forwards into each container OCI spec when the runtime is configured with:
+sidecar 不通过环境变量传递 rootfs rw-layer 意图。配置保留在 Pod 注解中；安装器为每个兼容 handler 配置 containerd 注解转发，例如：
 
 ```toml
-[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.sysrunc]
+[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.crun]
   pod_annotations = ["sysrunc.io/rootfs-rw-layer", "sysrunc.io/rootfs-specialmounts"]
 ```
 

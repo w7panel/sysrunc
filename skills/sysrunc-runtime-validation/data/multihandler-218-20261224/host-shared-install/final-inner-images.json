@@ -1,0 +1,14 @@
+[
+  {
+    "pod": "sysrunc-admission-7b749cf8b7-gkkjm",
+    "container": "sysrunc-admission",
+    "imageID": "ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc@sha256:5037cb6560330f5a2fbfdf0648bee3122147c26c08ff2962187af380bfe5d90e",
+    "ready": true
+  },
+  {
+    "pod": "sysrunc-installer-scpj8",
+    "container": "installer",
+    "imageID": "ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc@sha256:5037cb6560330f5a2fbfdf0648bee3122147c26c08ff2962187af380bfe5d90e",
+    "ready": true
+  }
+]

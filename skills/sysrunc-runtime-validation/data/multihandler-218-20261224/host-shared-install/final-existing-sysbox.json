@@ -1,0 +1,266 @@
+[
+  {
+    "namespace": "default",
+    "name": "oowy-ubuntu-rrpmevoi-756f6db969-gjsx5",
+    "runtimeClass": "sysbox-runc",
+    "sameUID": true,
+    "readyBefore": [
+      true,
+      true
+    ],
+    "readyAfter": [
+      true,
+      true
+    ],
+    "restartsBefore": [
+      1,
+      0
+    ],
+    "restartsAfter": [
+      1,
+      0
+    ]
+  },
+  {
+    "namespace": "default",
+    "name": "w7-cloudfedora-pzilwuua-5b797d9869-9qznv",
+    "runtimeClass": "sysbox-runc",
+    "sameUID": true,
+    "readyBefore": [
+      true,
+      true
+    ],
+    "readyAfter": [
+      true,
+      true
+    ],
+    "restartsBefore": [
+      0,
+      1
+    ],
+    "restartsAfter": [
+      0,
+      1
+    ]
+  },
+  {
+    "namespace": "default",
+    "name": "w7-prov-ehzalfyq-66c749964-hxcv7",
+    "runtimeClass": "sysbox-runc-lite",
+    "sameUID": true,
+    "readyBefore": [
+      false,
+      false,
+      false
+    ],
+    "readyAfter": [
+      false,
+      false,
+      false
+    ],
+    "restartsBefore": [
+      0,
+      1,
+      0
+    ],
+    "restartsAfter": [
+      0,
+      1,
+      0
+    ]
+  },
+  {
+    "namespace": "default",
+    "name": "w7-prov-fmlounzp-64b96cbb58-bm8sc",
+    "runtimeClass": "sysbox-runc-lite",
+    "sameUID": true,
+    "readyBefore": [
+      true,
+      true,
+      true
+    ],
+    "readyAfter": [
+      true,
+      true,
+      true
+    ],
+    "restartsBefore": [
+      0,
+      1,
+      0
+    ],
+    "restartsAfter": [
+      0,
+      1,
+      0
+    ]
+  },
+  {
+    "namespace": "default",
+    "name": "w7-sitemanager-site-manager-nginx-58b758787d-vrphw",
+    "runtimeClass": "sysbox-runc",
+    "sameUID": true,
+    "readyBefore": [
+      true
+    ],
+    "readyAfter": [
+      true
+    ],
+    "restartsBefore": [
+      0
+    ],
+    "restartsAfter": [
+      0
+    ]
+  },
+  {
+    "namespace": "default",
+    "name": "w7-traditiontool-ehzalfyq-5689bb7dbf-gb8qn",
+    "runtimeClass": "sysbox-runc",
+    "sameUID": true,
+    "readyBefore": [
+      false
+    ],
+    "readyAfter": [
+      false
+    ],
+    "restartsBefore": [
+      3619
+    ],
+    "restartsAfter": [
+      3646
+    ]
+  },
+  {
+    "namespace": "default",
+    "name": "w7-tradphp-wzdxjfcd-f54b99969-fbtmt",
+    "runtimeClass": "sysbox-runc-lite",
+    "sameUID": true,
+    "readyBefore": [
+      true,
+      true
+    ],
+    "readyAfter": [
+      true,
+      true
+    ],
+    "restartsBefore": [
+      1,
+      2
+    ],
+    "restartsAfter": [
+      1,
+      2
+    ]
+  },
+  {
+    "namespace": "default",
+    "name": "w7-tradwphp-aadsdmej-6d7745fb84-h85ps",
+    "runtimeClass": "sysbox-runc-lite",
+    "sameUID": true,
+    "readyBefore": [
+      true,
+      true
+    ],
+    "readyAfter": [
+      true,
+      true
+    ],
+    "restartsBefore": [
+      0,
+      1
+    ],
+    "restartsAfter": [
+      0,
+      1
+    ]
+  },
+  {
+    "namespace": "k3k-console-117057",
+    "name": "k3k-ckm-mdjzs-server-ccf56fd59-s4sf4",
+    "runtimeClass": "sysbox-runc",
+    "sameUID": true,
+    "readyBefore": [
+      true,
+      true
+    ],
+    "readyAfter": [
+      true,
+      true
+    ],
+    "restartsBefore": [
+      1,
+      0
+    ],
+    "restartsAfter": [
+      1,
+      0
+    ]
+  },
+  {
+    "namespace": "k3k-console-117057",
+    "name": "k3k-ckm-xpdon-server-5c687bd4d7-hdbh4",
+    "runtimeClass": "sysbox-runc",
+    "sameUID": true,
+    "readyBefore": [
+      true,
+      true
+    ],
+    "readyAfter": [
+      true,
+      true
+    ],
+    "restartsBefore": [
+      8,
+      0
+    ],
+    "restartsAfter": [
+      16,
+      0
+    ]
+  },
+  {
+    "namespace": "k3k-console-117057",
+    "name": "k3k-ckm-xsqmy-server-5dd6bcd85d-f5r9c",
+    "runtimeClass": "sysbox-runc",
+    "sameUID": true,
+    "readyBefore": [
+      true,
+      true
+    ],
+    "readyAfter": [
+      true,
+      true
+    ],
+    "restartsBefore": [
+      1,
+      0
+    ],
+    "restartsAfter": [
+      1,
+      0
+    ]
+  },
+  {
+    "namespace": "k3k-console-164315",
+    "name": "k3k-ckm-bnuou-server-5cd45cb64c-jfx59",
+    "runtimeClass": "sysbox-runc",
+    "sameUID": true,
+    "readyBefore": [
+      true,
+      true
+    ],
+    "readyAfter": [
+      true,
+      true
+    ],
+    "restartsBefore": [
+      1,
+      0
+    ],
+    "restartsAfter": [
+      1,
+      0
+    ]
+  }
+]

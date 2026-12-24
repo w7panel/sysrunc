@@ -45,7 +45,7 @@ data:
       targetNamespace: kube-system
       createNamespace: false
       timeout: 15m
-      failurePolicy: reinstall
+      failurePolicy: abort
       chartContent: {{ $chart | b64enc | quote }}
       valuesContent: |
         {{- toYaml .Values.innerSysrunc.values | nindent 8 }}

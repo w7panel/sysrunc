@@ -10,9 +10,6 @@
 {{- if and (eq $action "cleanup") (hasKey (.Values.nodeSelector | default dict) "sysrunc-runtime") }}
 {{- fail "installer.action=cleanup cannot use a nodeSelector on the sysrunc-runtime label, which cleanup removes" }}
 {{- end }}
-{{- if or .Values.ociAdapter.defaultRuncSystemd .Values.ociAdapter.defaultRuncRootfs }}
-{{- fail "default runc takeover was removed; restore the original handler and explicitly set runtimeClassName: sysrunc" }}
-{{- end }}
 {{- if or .Values.installer.enabled $nested }}
 ---
 apiVersion: apps/v1
@@ -71,9 +68,9 @@ spec:
           value: {{ if $nested }}nested{{ else }}host{{ end }}
         - name: SYSRUNC_OCI_UPSTREAM_RUNTIME
           value: {{ $upstreamRuntime | quote }}
-        {{- if not $nested }}
         - name: SYSRUNC_SNAPSHOTTER_ENABLED
           value: {{ .Values.snapshotter.enabled | quote }}
+        {{- if not $nested }}
         - name: SYSRUNC_ADMISSION_ENABLED
           value: {{ .Values.admission.enabled | quote }}
         - name: SYSRUNC_ADMISSION_NAMESPACE

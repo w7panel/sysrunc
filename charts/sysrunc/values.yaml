@@ -4,11 +4,8 @@ imagePullSecrets: []
 # auto detects CKM's child panel agent; explicit host/nested overrides detection.
 installMode: auto
 
-runtimeClassName: sysrunc
-# Enable after the old chart relinquishes ownership of its RuntimeClasses.
-
-# 留空时继承源 runc handler 的 BinaryName，或按 containerd 进程 PATH 解析。
-# 可指定节点上的绝对路径；不自动回退到镜像携带的 runc。
+# 仅覆盖节点默认 handler 的上游 OCI binary；其他 handler 继承各自的 BinaryName。
+# 留空时继承默认 handler 的 BinaryName，或按 containerd 进程 PATH 解析。
 ociAdapter:
   upstreamRuntimePath: ""
 
@@ -24,11 +21,10 @@ installer:
   podAnnotations: {}
 
 admission:
-  enabled: false
+  enabled: true
   replicas: 1
-  containerdConfigPath: /var/lib/rancher/k3s/agent/etc/containerd
-  # 仅填写使用 OCI adapter 且已验证 init/exec 的 FS seccomp 通知的 RuntimeClass。
-  additionalRuntimeClasses: []
+  # 留空时从节点上的 K3s/containerd 标准路径探测 sandbox image。
+  containerdConfigPath: ""
   podLabels: {}
   podAnnotations: {}
 

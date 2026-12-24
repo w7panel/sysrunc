@@ -1,4 +1,7 @@
 {{- if .Values.admission.enabled }}
+{{- if and .Values.admission.containerdConfigPath (not (hasPrefix "/" .Values.admission.containerdConfigPath)) }}
+{{- fail "admission.containerdConfigPath must be an absolute host path" }}
+{{- end }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -56,9 +59,8 @@ spec:
             - -ca-secret-name={{ include "sysrunc.admissionCASecretName" . }}
             - -tls-secret-name={{ include "sysrunc.admissionTLSSecretName" . }}
             - -lease-name={{ include "sysrunc.admissionLeaseName" . }}
-            - -containerd-config-dir=/host/containerd
-            {{- if .Values.admission.additionalRuntimeClasses }}
-            - {{ printf "-additional-runtime-classes=%s" (join "," .Values.admission.additionalRuntimeClasses) | quote }}
+            {{- if .Values.admission.containerdConfigPath }}
+            - -containerd-config-dir=/host{{ .Values.admission.containerdConfigPath }}
             {{- end }}
           env:
             - name: POD_NAMESPACE
@@ -80,12 +82,12 @@ spec:
               port: https
               scheme: HTTPS
           volumeMounts:
-            - name: containerd-config
-              mountPath: /host/containerd
+            - name: host-root
+              mountPath: /host
               readOnly: true
       volumes:
-        - name: containerd-config
+        - name: host-root
           hostPath:
-            path: {{ .Values.admission.containerdConfigPath | quote }}
+            path: /
             type: Directory
 {{- end }}

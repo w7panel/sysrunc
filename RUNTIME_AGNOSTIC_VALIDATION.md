@@ -2,6 +2,60 @@
 
 Branch: `experiment/runtime-agnostic-fs`
 
+## 2026-12-24：多 handler OCI adapter 的 218 实测
+
+用户明确授权直接修改 218 测试集群。本轮安装器保留 `default_runtime_name`，代理兼容的 `io.containerd.runc.v2` handler；Pod 省略 RuntimeClass 时使用默认 runc，指定 `runc` 或 `crun` 时使用对应上游。未创建旧 `sysrunc` RuntimeClass，也未加入旧用法兼容层。已有第三方 handler 的专用 snapshotter 保留。
+
+### 最终制品与共享宿主
+
+最终镜像为 `ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:it-218-multihandler-v11-20261224`，远端 manifest digest 为 `sha256:5037cb6560330f5a2fbfdf0648bee3122147c26c08ff2962187af380bfe5d90e`。共享宿主 release 为 `default/w7panel-sysrunc` revision **137**，installer imageID 与远端 digest 一致，日志输出 `Done.`。v11 升级未重启 K3s；13 只受观察的宿主与 K3s 载体 Pod 的 UID、Ready、重启数均未变化。
+
+宿主配置工具、OCI wrapper、FS 的 SHA-256 分别为 `b76c1dcf6c058b063089a151c97231e410312b4e58c491aa6238d543f9fcab5b`、`2fc8a514a08fab5a7fe96ff45f1f09fc8214160aef13f4f849e788a5957087be`、`8117f3953c1938783f2a0d2cd21b50f08d164b3d6f67ee31237a48954b73031e`。默认名仍为 `runc`；runc/crun 的 `BinaryName` 分别为 `/usr/bin/sysrunc-oci-runtime-09a4812966c8`、`/usr/bin/sysrunc-oci-runtime-5459d0c0bfa6`，相邻 `.runtime` 分别指向 K3s 数据目录中的上游 runc 和 `/usr/local/bin/crun-1.30.1`。`sysbox-runc`、`sysbox-runc-lite` 均保留 `snapshotter=sysbox`。见[已加载路由](skills/sysrunc-runtime-validation/data/multihandler-218-20261224/host-shared-install/final-host-routes.json)和[当前 sandbox](skills/sysrunc-runtime-validation/data/multihandler-218-20261224/host-shared-install/final-host-sandboxes.json)。
+
+| 共享宿主检查 | 结果 |
+| --- | --- |
+| Ubuntu 22.04，无 FS | 默认 runc 与 crun 两只 Pod：systemd `running`、SSH/journald active、cgroup2fs、非恒等 UID map |
+| Ubuntu 22.04，启用 FS | 默认 runc、显式 `runc`、显式 `crun` 三只 Pod：同上；真实 `sysruncfs` 设备号与 `/proc/cpuinfo` 匹配，PID 1/exec 均为 `Seccomp: 2` |
+| Docker 27.5.1 | 默认 runc/crun 均使用独立 dockerd 和 vfs；拉取 busybox、无网络子容器、外部 DNS/HTTPS、具名 bridge 的容器名解析、HTTP 响应与发布端口通过。busybox 的 HTTPS 请求未验证服务端证书，不作为 TLS 验证结果 |
+| rootfs 持久化 | 两个专用 `disk-default` PVC 保留。仅重建应用 Pod 后读回 `HOST_ROOTFS_RUNC_1224`、`HOST_ROOTFS_CRUN_1224`；后续安装与恢复后仍可读回 |
+| Sysbox handler | 新建 `sysbox-runc` 和 `sysbox-runc-lite` 两只无 PVC Pod，均 Ready、可 exec 和读取 procfs；只证明基础启动路径 |
+| 升级与稳定窗口 | v8→v9 的 10 只已有测试 Pod，UID、Ready、重启数未变化；v9 最终 11 只验收 Pod 在 90 秒窗口内全部 Ready、UID 和重启数不变 |
+
+[应用原始输出](skills/sysrunc-runtime-validation/data/multihandler-218-20261224/host-shared-install/final-host-checks.txt)、[稳定窗口结果](skills/sysrunc-runtime-validation/data/multihandler-218-20261224/host-shared-install/final-host-stability-result.json)、[升级前](skills/sysrunc-runtime-validation/data/multihandler-218-20261224/host-shared-install/v9-upgrade-before.json)和[升级后](skills/sysrunc-runtime-validation/data/multihandler-218-20261224/host-shared-install/v9-upgrade-after.json)保留供复核。显式 `runc` RuntimeClass 是本次测试创建的映射，handler 为已有 `runc`。
+
+12 只原有 Sysbox Pod 的 UID 均保留，原先 Ready 的 Pod 最终仍 Ready；两只原有失败 Pod 仍失败。整个安装与排障期间，一只原有 CrashLoop Pod 和一只 CKM Server 的重启数增长，不能把本轮称为所有既有工作负载无中断。见[原有 Sysbox 对比](skills/sysrunc-runtime-validation/data/multihandler-218-20261224/host-shared-install/final-existing-sysbox.json)。
+
+### 独立内层 K3s
+
+专用 release `default/sysrunc-multihandler-1224` 为 revision **11**，内层 `kube-system/sysrunc` 为 revision **9**，均为 deployed。宿主和内层 installer/admission 的 imageID 均与同一 v11 manifest digest 一致，内层配置工具、wrapper、FS 的哈希与宿主一致。见[最终制品记录](skills/sysrunc-runtime-validation/data/multihandler-218-20261224/host-shared-install/final-artifact.json)和[内层二进制](skills/sysrunc-runtime-validation/data/multihandler-218-20261224/host-shared-install/final-inner-binaries.txt)。外层 Pod 省略 RuntimeClass，复用原 20Gi PVC（UID `c2708b4d-92d4-4bc8-87bb-84d0a811f493`）和 token Secret。
+
+内层默认名称保持 `runc`，默认 runc 与 crun 都使用对应 adapter 和 `snapshotter=sysrunc`，上游分别为内层 `/bin/runc` 和持久目录中的 crun 1.30.1。最终 8 只应用 Pod 包括两只 Ubuntu、两只网络 Docker、两只持久 Docker 和两个 rootfs Deployment；全部 Ready。
+
+- 默认 runc/crun Ubuntu 均为 systemd `running`、SSH/journald active、cgroup2fs，PID 1/exec 均为 `Seccomp: 2`，真实 `sysruncfs` 设备号与应用 `/proc/cpuinfo` 一致。
+- Docker 27.5.1 两种运行时均通过镜像拉取、无网络子容器、外部 DNS、具名 bridge 容器名解析、HTTP 服务及发布端口；最终外部 HTTPS 使用 `www.qq.com`，两者均成功。`example.com` 的 HTTP 成功，但其 HTTPS 曾超时；busybox 未验证服务端证书，不能将本项作为 TLS 证书校验通过。
+- 两套专用 rootfs PVC 的原标记为 `multihandler-rootfs-runc-20261224`、`multihandler-rootfs-crun-20261224`。v10 的 crun 因错误使用 overlayfs，应用看不到原标记，但原 PVC upperdir 中的文件仍在。v11 修正路由后，只重建该 crun 应用 Pod，即从应用 `/root/marker` 读回原标记；随后再次重建外层 K3s 载体，两种运行时仍读回原标记。
+- 两套 Docker 数据 PVC 此前已仅重建各自应用 Pod。最终外层载体重建后，仍读回 `INNER_DOCKER_DATA_RUNC_1224`、`INNER_DOCKER_DATA_CRUN_1224`，并用保留的 busybox 镜像完成 `docker run --pull=never`。PVC 和原标记均未重建。
+
+[内层应用原始输出](skills/sysrunc-runtime-validation/data/multihandler-218-20261224/host-shared-install/final-inner-checks.txt)、[加载路由](skills/sysrunc-runtime-validation/data/multihandler-218-20261224/host-shared-install/final-inner-routes.json)及[最终稳定窗口](skills/sysrunc-runtime-validation/data/multihandler-218-20261224/host-shared-install/final-stability-result.json)保留供复核。
+
+最终 v11 窗口：宿主 11 只验收 Pod 连续 **485 秒**、内层 8 只应用及 5 只系统 Pod 连续 **125 秒**、外层 K3s 载体连续 **125 秒**，全部 Ready，UID 和重启数均不变。宿主 K3s、Sysrunc、FS、broker、snapshotter 均 active；K3s 自 14:34:15 的配置重启后 `NRestarts=0`。本地相关配置工具 Go 测试、36 项 Bats、两个 Chart lint、脚本语法及 `git diff --check` 均通过。
+
+v9/revision 8 的 inner-agent 曾在重启前清除标签，导致两只裸 Ubuntu Pod 的 `NodeAffinity` 失败；已修复并重建这两只无 PVC Pod。为先验证修复而临时更新 installer 镜像，随后触发 Helm SSA 字段归属冲突；已恢复 Helm 管理并直接升级至 deployed，最终内层 Helm controller 安装 Job Completed。Chart 的 `failurePolicy` 已改为 `abort`，避免失败 release 自动卸载重装。此前自动重装尝试被存活工作负载保护钩子拦住，未卸载运行时或删除 PVC；这段过程包含人工恢复，不能作为无人值守升级全程成功的证据。
+
+### 安装中发现并修复的问题
+
+- v6 错误覆盖了 Sysbox handler 的 snapshotter；v7–v10 又过度保留普通 `overlayfs`，导致内层 crun rootfs 绕过持久层。v11 在启用 snapshotter 时接管空值、`overlayfs` 和 `native`，保留 Sysbox 等专用驱动；关闭时恢复源 handler、runtime platform 与 proxy。原 crun 标记仍在 PVC upperdir，未重写或重建标记。
+- installer 镜像没有 `cmp`，导致每轮误报路由变化。路由状态改用已有的 `sha256sum` 比较。
+- mountinfo 预检遇到一个尚显示 sleeping、但 mount namespace 和 root 已消失的 K3s 进程，内核返回 `EINVAL`。预检只跳过已消失进程、zombie 或已无 mount namespace/root 的进程；其他未知读取错误仍拒绝升级。宿主扫描及后续真实安装通过。
+- 宿主安装器与 inner-agent 曾在更新前清空 adapter 节点标签，K3s/kubelet 重启后会以 `NodeAffinity` 拒绝已有 FS Pod。两处均改为保留有效标签，成功后在一次节点更新中发布新路由并移除失效路由；卸载仍清理标签。Bats 覆盖原子标签更新与内层请求重启前保留标签。
+- 独立 K3s 的启动模板现在先清理旧 `sysfs.pid`，再启动持久 release 的 broker、FS 和 snapshotter。FS 就绪后自行写 pidfile；提前写 pidfile 曾造成误报“已有进程”并循环重启，已删除该写法。
+
+安装时间线为：revision 132/v6 完成首次共享宿主安装；revision 133/v7 因上述预检失败；revision 134/v8 恢复完成并加载 Sysbox 修复；revision 135/v9 完成宿主标签修复，配置未变、未重启 K3s、未刷新既有 Pod；revision 136/v10 同步内层标签修复；revision 137/v11 修复普通 snapshotter 分流，并避免仅配置工具更新触发 Pod 刷新。迁移期间已移除三个受控 CKM Server 和七个旧 Deployment 模板的 `runtimeClassName: sysrunc`，这些 Deployment 随后 Ready。旧裸 Pod 未批量重建，PVC 未删除；新建验收资源与原受控工作负载分别记录。
+
+宿主不存在 `runc.service`。安装改变 containerd 配置时重启的是 `k3s.service`；原先的标签清空又使部分已有 Pod 在 kubelet 恢复时失败。另有安装前 13:03、13:05、13:46 及安装期间 14:13 的 K3s 状态 1 退出，日志显示 etcd/lease 超时和 leader election 丢失；13:46 时专用 K3s Deployment 仍为 0、候选尚未安装，不能把这些退出全部归为安装导致。根因尚未定位，不能声称整个升级过程无中断。相关历史节选见[宿主日志](skills/sysrunc-runtime-validation/data/multihandler-218-20261224/host-k3s-instability.txt)。
+
+完整集群资源快照已移到本机 `/tmp/sysrunc-218-raw-20261224`，仓库只保留定向清单、精简状态及不含环境变量的验收结果。早期隔离 containerd 的真实 FUSE 验证仍可引用，但不能替代上述共享 Kubernetes 验收。
+
 ## 2026-12-23：218 共享宿主升级及 default 人工验收环境
 
 按用户授权升级外层 218 的 `default/w7panel-sysrunc`，Helm revision **131**，Chart **0.1.13**。使用下节同一 v6 候选镜像，installer imageID 为 `sha256:6851a8cb9ce474b905adf55e1c6e0fef386294e2a949524d0e680338e6db3bd9`；五个宿主二进制及运行中 FS 进程哈希匹配，安装完成标记和 `Done.` 已核对。Sysrunc、FS、broker、snapshotter 四项服务均 active。

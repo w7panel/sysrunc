@@ -52,11 +52,18 @@ func (m *Mutator) MutateWorkload(ctx context.Context, raw []byte, resourceName, 
 			template.Annotations[key] = value
 		}
 	}
-	if hasManagedAnnotations(template.Annotations) && (template.Spec.RuntimeClassName == nil || !m.isManagedRuntime(*template.Spec.RuntimeClassName)) {
-		return nil, fmt.Errorf("Sysrunc annotations require an explicit supported runtimeClassName (for example sysrunc)")
+	if hasManagedAnnotations(template.Annotations) {
+		if m.routes != nil {
+			if err := m.routePod(ctx, &template.Spec); err != nil {
+				return nil, err
+			}
+		}
 	}
 	if strings.TrimSpace(template.Annotations[AnnotationRootfsDiskSize]) == "" && strings.TrimSpace(template.Annotations[AnnotationRootfsDiskStorage]) == "" {
-		return []byte("[]"), nil
+		if reflect.DeepEqual(original, *template) {
+			return []byte("[]"), nil
+		}
+		return json.Marshal([]jsonPatch{{Op: "replace", Path: path, Value: template}})
 	}
 	if namespace == "" {
 		namespace = workload.Metadata.Namespace

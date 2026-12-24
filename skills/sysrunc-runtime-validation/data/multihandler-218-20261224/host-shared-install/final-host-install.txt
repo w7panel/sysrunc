@@ -1,0 +1,43 @@
+Warning: Sysrunc is not officially supported on this host's distro (ubuntu-26.04).
+Detected Kubernetes version v1.37
+Will use K3s containerd as the container runtime for Sysrunc.
+Sysrunc artifact sysrunc-runtime-config changed; updating.
+Adding K8s label "sysrunc-runtime=installing" to node ...
+node/server1 labeled
+Deploying Sysrunc installer helper on the host ...
+Running Sysrunc installer helper on the host (may take several seconds) ...
+Stopping the Sysrunc installer helper on the host ...
+The unit files have no installation config (WantedBy=, RequiredBy=, UpheldBy=,
+Also=, or Alias= settings in the [Install] section, and DefaultInstance= for
+template units). This means they are not meant to be enabled or disabled using systemctl.
+
+Possible reasons for having these kinds of units are:
+• A unit may be statically enabled by being symlinked from another unit's
+  .wants/, .requires/, or .upholds/ directory.
+• A unit's purpose may be to act as a helper for some other unit which has
+  a requirement dependency on it.
+• A unit may be started when needed via activation (socket, path, timer,
+  D-Bus, udev, scripted systemctl call, ...).
+• In case of template units, the unit is meant to be enabled with some
+  instance name specified.
+Removing Sysrunc installer helper from the host ...
+Configuring fusermount3 AppArmor rules for Sysrunc ...
+Stopping Sysrunc ...
+Installing Sysrunc on host ...
+Configuring host sysctls ...
+kernel.unprivileged_userns_clone = 1
+fs.inotify.max_queued_events = 1048576
+fs.inotify.max_user_watches = 1048576
+fs.inotify.max_user_instances = 1048576
+kernel.keys.maxkeys = 20000
+kernel.keys.maxbytes = 1400000
+kernel.pid_max = 4194304
+vm.max_map_count = 262144
+Starting Sysrunc ...
+Adding Sysrunc to K3s containerd config ...
+K3s containerd config unchanged; no K3s restart needed.
+node/server1 not labeled
+Adding K8s label "sysrunc-runtime=running" to node ...
+node/server1 labeled
+Sysrunc update completed (version 0.1.13-0).
+Done.

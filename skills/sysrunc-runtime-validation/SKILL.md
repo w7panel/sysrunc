@@ -7,15 +7,17 @@ description: 在 runtime-agnostic 实验分支验证宿主或 CKM 内不依赖�
 
 验证实际处理工作负载的运行时、真实 FS 行为和应用行为。L0/L1 表示测试位置，systemd/Docker 表示工作负载类型；只执行本次任务涉及的组合，并分别报告结果。218 上新建的内层 K3s 测试使用带 20Gi `disk-default` PVC 的[独立 Deployment](fixtures/standalone-k3s-disk-218.yaml)和[验收说明](references/standalone-k3s.md)。它不依赖 `Ckm` 或 k3k `Cluster` 资源，控制器不会附加变更或轮换测试 Pod。本 skill 中历史 CKM 结果只证明对应的具名 CKM，不能作为独立 Deployment 的证据。
 
-本 skill 适用于 FS 管理 OCI adapter 的实验。`charts/sysrunc/values.yaml` 的 `ociAdapter.upstreamRuntimePath` 指定上游运行时的绝对路径。留空时继承源 `runc.options.BinaryName`；未指定 BinaryName 时，通过目标 containerd 进程的 PATH 解析 runc，不能使用 installer PATH 或固定路径。安装只新增独立 `sysrunc` handler，保留源 runc 和默认 handler。新工作负载启用 FS/rootfs 时必须显式指定 `runtimeClassName: sysrunc`；下文旧默认接管结果仅作历史记录。安装前后保存并比较源 handler；旧默认接管配置需先恢复，禁止在仍有依赖的共享节点直接迁移。wrapper、准备工具及 hook 位于 `fs/cmd/sysrunc-oci-*`。RuntimeClass 名称、Ready Pod 或 FS socket 单独存在，都不能证明工作负载使用了未修改的 runc/crun。内层 rootfs 验收使用[独立 fixture](fixtures/standalone-inner-rootfs-218.yaml)：内层 Pod 省略 `hostUsers`，创建专用 PVC，验证注入 sidecar、应用 Ready，并在**仅重建内层应用 Pod、保留 PVC**后从镜像 rootfs 的 `/root/marker` 读回原标记。普通 PVC 的显式挂载测试不能替代此项；操作和 218 结果见[独立 K3s 验收说明](references/standalone-k3s.md)。
+本 skill 适用于 FS 管理 OCI adapter 的实验。安装器代理目标 containerd/K3s 中兼容的 `io.containerd.runc.v2` handler，保留 `default_runtime_name`；Pod 可不指定 RuntimeClass，也可指定已有的第三方 RuntimeClass。`ociAdapter.upstreamRuntimePath` 只覆盖默认 handler 的上游运行时；其他 handler 继承自己的 `options.BinaryName`。未指定 BinaryName 时，通过目标 containerd 进程的 PATH 解析 runc，不能使用 installer PATH 或固定路径。安装前后保存并比较各源 handler、对应 adapter 副本和节点就绪标签；旧默认接管配置需先恢复，禁止在仍有依赖的共享节点直接迁移。wrapper、准备工具及 hook 位于 `fs/cmd/sysrunc-oci-*`。RuntimeClass 名称、Ready Pod 或 FS socket 单独存在，都不能证明工作负载使用了未修改的 runc/crun。内层 rootfs 验收使用[独立 fixture](fixtures/standalone-inner-rootfs-218.yaml)：内层 Pod 省略 `hostUsers`，创建专用 PVC，验证注入 sidecar、应用 Ready，并在**仅重建内层应用 Pod、保留 PVC**后从镜像 rootfs 的 `/root/marker` 读回原标记。普通 PVC 的显式挂载测试不能替代此项；操作和 218 结果见[独立 K3s 验收说明](references/standalone-k3s.md)。
 
-## 独立 handler 的现行验收
+## 多 handler 的现行验收
 
-新增或改动安装逻辑时，先记录源 runc 和默认名称，再在独立环境安装候选。宿主存在旧默认接管依赖时，用私有 mount/PID namespace 的隔离 containerd 测试配置工具和真实 CRI，同时验证共享配置被明确拒绝迁移。最新 218 宿主、独立 K3s、FS/rootfs、systemd/Docker 与冗余清理结果见 `RUNTIME_AGNOSTIC_VALIDATION.md` 的 2026-12-23 独立 handler 小节。测试镜像需与实际进程哈希对应。
+新增或改动安装逻辑时，先记录所有源 handler、默认名称、各自的 `BinaryName` 和 snapshotter，再验证默认及用户指定的 RuntimeClass。已有专用 snapshotter（例如 Sysbox 的 `sysbox`）必须保留；启用 Sysrunc snapshotter 时，普通 `overlayfs/native` 则应被接管，否则 rootfs 注解虽然通过准入，应用仍会使用临时根目录。分别检查 runtime 与 runtime platform 的配置，并从应用 `/root` 读取原 PVC 标记，不能只看 sidecar Ready。新增的显式 `runc` RuntimeClass 只映射到已有 `runc` handler，不要求用户改用 `sysrunc`。最新 218 共享宿主和独立 K3s 的实测见 `RUNTIME_AGNOSTIC_VALIDATION.md` 的 2026-12-24 小节；2026-12-23 的独立 handler 行为仅作历史记录。测试镜像需与实际进程哈希对应。
+
+升级时保留仍有效的 adapter 能力标签，成功后一次更新新增与失效标签。不能先清空再逐个发布：K3s/kubelet 重启时会按当前标签校验已有 Pod，导致 `NodeAffinity` 失败。记录升级前后已有 Pod 的 UID、Ready 和重启数，并分别说明是否重启 K3s、是否主动刷新 Pod。挂载预检遇到不可读 mountinfo 时，仅对已退出进程、zombie 或 mount namespace 与 root 均已消失的进程放行；其他读取错误仍拒绝升级。
 
 ## 当前 seccomp 配置入口
 
-FS seccomp 由 OCI adapter 统一配置；新测试仅设置 `sysrunc.io/fs=true`，不再使用 `sysrunc.io/seccomp-profile` 或注入 `Localhost/sysrunc-fs.json`。服务端 dry-run 应确认用户的 securityContext 未被改写；运行后检查 OCI 规则、PID 1 和 exec 的 `Seccomp: 2`、真实 FS 通知行为。默认及自定义限制必须保留，无 FS 的对照容器不得增加 FS listener。下文旧版本的 profile 注入记录仅作历史证据，不是当前验收要求；额外类统一使用 `admission.additionalRuntimeClasses` 并先验证 init/exec。
+FS seccomp 由 OCI adapter 统一配置；新测试仅设置 `sysrunc.io/fs=true`，不再使用 `sysrunc.io/seccomp-profile` 或注入 `Localhost/sysrunc-fs.json`。服务端 dry-run 应确认用户的 securityContext 和 `runtimeClassName` 未被改写，并检查新增节点约束；运行后检查 OCI 规则、PID 1 和 exec 的 `Seccomp: 2`、真实 FS 通知行为。默认及自定义限制必须保留，无 FS 的对照容器不得增加 FS listener。不兼容 RuntimeClass 的 FS Pod 应在准入时被拒绝。下文旧版本的 profile 注入记录仅作历史证据，不是当前验收要求。
 
 ## 选择目标与证据
 
@@ -39,7 +41,7 @@ Pod 级 cgroup 资源限额由 kubelet 管理，Sysrunc 已废弃自行改写 Po
 
 218 的最终测试镜像也必须推送到 CCR。推送后核对远端 manifest digest，让测试 Helm release 的 `installer.image.repository/tag` 指向该镜像并使用 `Always` 拉取策略；检查 installer Pod 的 `imageID` 与远端 digest、安装日志 `Done.`、宿主二进制与镜像内哈希。高频短命 FS 容器回归使用 `scripts/compare-oci-overhead.py` 的 `--modes adapter-fs --runtimes runc,crun,youki --warmup 3 --rounds 30`，在宿主私有 **mount** namespace 中使用已安装的 FS、wrapper 和相同 rootfs；通过 `ctr images mount --rw` 挂载可写测试 rootfs，默认只读挂载会在创建 `/proc` 时失败。不要给共享 FS 的测试进程另建 PID namespace，否则 FS 无法用宿主 PID 校验容器。每种运行时的计时和 RSS 阶段均须完成 30 轮，记录卡住位置和 `fusermount3` 错误。FS reaper 修复后还要检查原 FS Pod 的 UID/Ready/重启数、FS/broker 服务及 FD Store。218 revision 84 的当前已发布镜像和 180 条通过记录见验收文档；该数据只证明直接 OCI 路径，不能代替 Kubernetes 启动指标。
 
-218 上，如果安装器更新 OCI 运行时或其他宿主二进制，会删除 `runtimeClassName: sysrunc` 的 Pod；该规则不选择默认 runc Pod。只更新 `sysrunc-fs`、broker 或 snapshotter 时应保留这些 Pod；FS 更新须恢复既有 FUSE 挂载，snapshotter 更新须核对原有容器身份与挂载不变。版本号改变本身无需刷新 Pod。升级前记录旧 UID；若删除具名 systemd 测试 Pod，按保存的 manifest 和同一 PVC 重建，并检查新 UID。将已删除容器的恢复错误与删除日志关联后，再判断存活工作负载是否失败。218 FS 单独升级结果见 `RUNTIME_AGNOSTIC_VALIDATION.md`。
+安装器升级前记录默认和自定义 RuntimeClass 工作负载的 UID、Ready 与重启数，以及各 handler 的上游路径。更新 OCI adapter 或其他宿主二进制后核对旧 Pod 与新建 Pod；只更新 `sysrunc-fs`、broker 或 snapshotter 时应保留存活 Pod，FS 更新须恢复既有 FUSE 挂载。版本号改变本身无需刷新 Pod。若删除具名 systemd 测试 Pod，按保存的 manifest 和同一 PVC 重建，并检查新 UID。将已删除容器的恢复错误与删除日志关联后，再判断存活工作负载是否失败。218 旧独立 handler 的刷新范围和 FS 单独升级结果见 `RUNTIME_AGNOSTIC_VALIDATION.md`，不作为多 handler 代理的通过证据。
 
 同版本只更新 systemd unit 时，确认安装器识别 unit 变化但不删除 `sysrunc` Pod。使用 broker 时，FS 自身的 systemd FD Store 通常为零，因为 listener 在 broker 中。安装器重启前，确认 FS 进程指向存活 broker，且有挂载时 broker **确实保留 seccomp listener FD**；unit 和 socket 活跃不足以证明可恢复。比较更新前后所有 FS 和 `sysrunc` Pod 的 UID、Ready 和重启数。218 unit 单独更新与旧版预检修复见验收文档。
 

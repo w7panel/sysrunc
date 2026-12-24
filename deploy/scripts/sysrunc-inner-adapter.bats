@@ -3,6 +3,7 @@
 setup() {
   source <(sed '/^case "${1:-}" in$/,$d' "$BATS_TEST_DIRNAME/sysrunc-inner-agent.sh")
   agent_dir="$BATS_TEST_TMPDIR/agent"
+  routes="$agent_dir/runtime-routes.json"
   node_agent_dir="$agent_dir"
   image_bins="$BATS_TEST_TMPDIR/image/bin"
   image_script="$BATS_TEST_TMPDIR/image/sysrunc-inner-k3s.sh"
@@ -31,14 +32,22 @@ setup() {
   stage_payload
   [ "$release" = "$selected_release" ]
   [ "$(cat "$node_bin_dir/sysrunc-oci-runtime.runtime")" = /bin/runc ]
+  suffix=$(printf '%s' runc | sha256sum | cut -c1-12)
+  wrapper="$node_bin_dir/sysrunc-oci-runtime-$suffix"
+  printf '{"defaultHandler":"runc","routes":[{"handler":"runc","wrapper":"%s","upstream":"/bin/runc"}]}\n' "$wrapper" >"$routes"
   cat >"$active_config" <<EOF
-[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.sysrunc]
+[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.runc]
   snapshotter = "sysrunc"
-[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.sysrunc.options]
-  BinaryName = "$node_bin_dir/sysrunc-oci-runtime"
+[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.runc.options]
+  BinaryName = "$wrapper"
 EOF
   active_has_adapter
   sed -i "s/\"/'/g" "$active_config"
+  active_has_adapter
+
+  printf '{"defaultHandler":"runc","routes":[{"handler":"runc","wrapper":"%s","upstream":"/bin/runc"},{"handler":"vendor","wrapper":"/bin/sysrunc-oci-runtime-vendor","upstream":"/bin/crun"}]}\n' "$wrapper" >"$routes"
+  ! active_has_adapter
+  printf '\n[plugins.\x27io.containerd.cri.v1.runtime\x27.containerd.runtimes.vendor.options]\n  BinaryName = \x27/bin/sysrunc-oci-runtime-vendor\x27\n' >>"$active_config"
   active_has_adapter
 
   sed -i 's@sysrunc-oci-runtime@runc@g' "$active_config"
@@ -54,4 +63,44 @@ EOF
     [ "$SYSRUNC_INNER_BIN_DIR" = "$node_bin_dir" ]
   }
   launch_runtime true
+}
+
+@test "内层发布标签保留有效路由并一次更新新增与失效路由" {
+  printf '{"defaultHandler":"runc","routes":[{"handler":"runc"}]}' > "$routes"
+  in_node() {
+    case "$*" in
+      *'get nodes'*) echo inner ;;
+      *'get node inner'*) printf '{"metadata":{"labels":{"sysrunc.io/adapter-default":"ready","sysrunc.io/adapter-stale":"ready"}}}' ;;
+      *'label node'*) printf '%s\n' "$*" >> "$agent_dir/label-calls" ;;
+      *) return 1 ;;
+    esac
+  }
+  publish_routes
+  [ "$(wc -l < "$agent_dir/label-calls")" -eq 1 ]
+  call=$(cat "$agent_dir/label-calls")
+  [[ "$call" == *'sysrunc.io/adapter-501e03083c73=ready'* ]]
+  [[ "$call" == *'sysrunc.io/adapter-stale-'* ]]
+  [[ "$call" != *'sysrunc.io/adapter-default-'* ]]
+}
+
+@test "内层配置升级请求重启前保留已有路由标签" {
+  template="$agent_dir/config.tmpl"
+  find_target() { return 0; }
+  stage_payload() { node_bin_dir="$image_bins"; }
+  save_original() { :; }
+  status() { return 1; }
+  active_has_adapter() { return 1; }
+  clear_routes() { echo unexpected-clear > "$agent_dir/cleared"; }
+  in_node() {
+    case "$*" in
+      *'--format delegate'*) echo /bin/runc ;;
+      *'--format routes'*) echo '{"defaultHandler":"runc","routes":[]}' ;;
+      *) return 1 ;;
+    esac
+  }
+  launch_runtime() { echo updated > "$template"; }
+  request_restart() { touch "$agent_dir/requested"; }
+  install_once
+  [ -e "$agent_dir/requested" ]
+  [ ! -e "$agent_dir/cleared" ]
 }

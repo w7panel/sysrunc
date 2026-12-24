@@ -1,0 +1,40 @@
+RUNTIME=runc
+active
+active
+/proc/1/status:Seccomp:	2
+/proc/self/status:Seccomp:	2
+cpuinfo_device=96469110
+65502 65918 0:23670 /proc/cpuinfo /proc/cpuinfo rw,nosuid,nodev,relatime - fuse sysruncfs rw,user_id=0,group_id=0,default_permissions,allow_other
+multihandler-ubuntu-runc-1224
+INNER_SYSTEMD_OK
+multihandler-rootfs-runc-20261224
+version=27.5.1 driver=vfs root=/var/lib/docker
+INNER_DOCKER_OK
+wget: note: TLS certificate validation not implemented
+INNER_EXTERNAL_OK
+494b57c2165492df3f5fc21f528431fa387e0f6f4e3533dd91805c0fdfdec589
+681863a6297aa38eb8f3c2602fb80927925cdc93ffedcab97a4237f75ddce576
+INNER_FINAL_runc
+INNER_FINAL_runc
+INNER_DOCKER_DATA_RUNC_1224
+INNER_DOCKER_PERSISTED_OK
+RUNTIME=crun
+active
+active
+/proc/1/status:Seccomp:	2
+/proc/self/status:Seccomp:	2
+cpuinfo_device=93323502
+43964 43762 0:23022 /proc/cpuinfo /proc/cpuinfo rw,nosuid,nodev,relatime - fuse sysruncfs rw,user_id=0,group_id=0,default_permissions,allow_other
+multihandler-ubuntu-crun-1224
+INNER_SYSTEMD_OK
+multihandler-rootfs-crun-20261224
+version=27.5.1 driver=vfs root=/var/lib/docker
+INNER_DOCKER_OK
+wget: note: TLS certificate validation not implemented
+INNER_EXTERNAL_OK
+dbed3a09cf2bb3cf59bf799b49366cde7b4b8c83c00b363539ed8a6e1fd32c90
+bc341a3d18d499afe8e0b7ffd277effd5e8a48468a25b37f527579870eaab66d
+INNER_FINAL_crun
+INNER_FINAL_crun
+INNER_DOCKER_DATA_CRUN_1224
+INNER_DOCKER_PERSISTED_OK

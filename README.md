@@ -2,15 +2,21 @@
 
 Kubernetes-focused system-container runtime based on Sysbox. The repository keeps the OCI runtime, FS service, IPC, shared libraries, admission webhook, snapshotter, Helm chart, and Kubernetes deployment scripts together.
 
-## 实验分支：独立运行时 handler
+## 实验分支：多运行时 OCI adapter
 
-`experiment/runtime-agnostic-fs` 通过 OCI adapter 调用未修改的上游运行时。安装只配置独立 `sysrunc` handler，保留原 `runc` 和 `default_runtime_name`。启用 FS 或持久 rootfs 的 Pod 必须显式设置 `runtimeClassName: sysrunc`；admission 不再自动选择运行时。
+`experiment/runtime-agnostic-fs` 通过 OCI adapter 调用未修改的上游运行时。安装代理目标 containerd/K3s 中现有的 `io.containerd.runc.v2` handler，保留 `default_runtime_name` 和业务 Pod 原有的 `runtimeClassName`。Pod 可不指定 RuntimeClass，也可指定已有的 `runc`、`crun` 等 RuntimeClass。Kata、runsc 等不兼容 handler 保持原配置。
 
-上游路径按以下顺序确定：`ociAdapter.upstreamRuntimePath`、源 `runc.options.BinaryName`、目标 containerd 进程的 PATH。解析在节点文件系统视图中执行；配置导入由目标 containerd 自身的 `config dump` 处理。无法确定唯一目标、路径不可执行或指向 adapter 时安装失败。随包 runc 仍可显式选择 `/usr/bin/sysrunc`。当前独立 handler 安装支持 containerd/K3s。
+每个 handler 独立保存原上游路径；`ociAdapter.upstreamRuntimePath` 只覆盖节点默认 handler。其余 handler 继承自己的 `options.BinaryName`，缺省时在目标 containerd 进程的 PATH 中解析 runc。配置导入由目标 containerd 自身的 `config dump` 处理。新增 handler 在下次升级或重装时纳入代理。随包 runc 仍可显式选择 `/usr/bin/sysrunc`。当前代理安装支持 containerd/K3s。
 
-`ociAdapter.defaultRuncSystemd` 和 `ociAdapter.defaultRuncRootfs` 已移除；传入 true 会拒绝安装。旧默认 runc 接管环境必须先核对依赖并恢复原配置，不能直接覆盖共享节点。配置和验收步骤见 [运行时验收 skill](skills/sysrunc-runtime-validation/SKILL.md)。
+K3s 需要代理已存在的 handler，因此安装器将有效 containerd 配置写成完整的静态模板，避免与 `{{ template "base" . }}` 生成的表重复。卸载时恢复安装前的模板。升级 K3s 后应重新核对有效配置与新版本默认值，再重新安装 adapter。
+
+admission 默认启用。FS/rootfs 注解 Pod 会校验所选 handler 是否已在节点上安装 adapter，并限制到对应就绪节点；不兼容 RuntimeClass 会在准入时被拒绝。配置和验收步骤见 [运行时验收 skill](skills/sysrunc-runtime-validation/SKILL.md)。
+
+清理前须移除节点上仍带 Sysrunc 注解的 Pod。清理会恢复原 handler 配置，并保留 OCI wrapper 与辅助文件，供清理前已启动的普通 Pod 完成 `exec`、`delete` 等操作；节点腾空后方可手工移除这些文件。
 
 无持久 rootfs 的容器使用普通快照路径；仅启用 FS 时，虚拟 `/proc` 可使用 `sysruncfs`，不应因此启用根目录 `fuse-overlayfs`。
+
+启用 `snapshotter.enabled` 后，普通 `overlayfs/native` handler 使用 Sysrunc snapshotter 处理持久 rootfs；Sysbox 等专用 snapshotter 保留。升级时保留仍有效的 adapter 能力标签，避免 K3s 重启后已有 Pod 因节点约束失败。
 
 使用 Go 1.25 或更新版本执行 `make build`，产物位于 `dist/bin/generic`。
 

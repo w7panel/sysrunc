@@ -23,6 +23,11 @@ state = "$proof_dir/state"
 [plugins."io.containerd.grpc.v1.cri".containerd.runtimes.runc.options]
   BinaryName = ""
   SystemdCgroup = false
+[plugins."io.containerd.grpc.v1.cri".containerd.runtimes.crun]
+  runtime_type = "io.containerd.runc.v2"
+[plugins."io.containerd.grpc.v1.cri".containerd.runtimes.crun.options]
+  BinaryName = "/usr/local/bin/crun-1.30.1"
+  SystemdCgroup = false
 EOF
 containerd --config "$proof_dir/config.toml" >"$proof_dir/containerd.log" 2>&1 &
 pid=$!
@@ -51,10 +56,20 @@ while ! "$crictl" --runtime-endpoint "unix://$socket" --image-endpoint "unix://$
   sleep 1
 done
 printf 'CRI available: %s\n' "$socket"
-# 用实际目标进程解析 PATH，并经正式工具新增 handler。
+# 用实际目标进程解析 PATH，并经正式工具代理默认及 crun handler。
 cp "$proof_dir/info.json" "$proof_dir/before-info.json"
-"$bin_dir/sysrunc-runtime-config" --pid "$pid" --config "$proof_dir/config.toml" >"$proof_dir/delegate"
-"$bin_dir/sysrunc-runtime-config" --pid "$pid" --config "$proof_dir/config.toml" --wrapper "$proof_dir/bin/sysrunc-oci-runtime" --format config >"$proof_dir/config.new"
+"$bin_dir/sysrunc-runtime-config" --multi --pid "$pid" --config "$proof_dir/config.toml" --wrapper "$proof_dir/bin/sysrunc-oci-runtime" --format routes >"$proof_dir/routes.json"
+python3 - "$proof_dir" <<'PYTEST'
+import json,pathlib,shutil,sys
+p=pathlib.Path(sys.argv[1]); state=json.loads((p/'routes.json').read_text())
+assert state['defaultHandler']=='runc'
+assert {route['handler'] for route in state['routes']}=={'runc','crun'}
+for route in state['routes']:
+    wrapper=pathlib.Path(route['wrapper'])
+    shutil.copy2(p/'bin/sysrunc-oci-runtime',wrapper)
+    wrapper.with_name(wrapper.name+'.runtime').write_text(route['upstream']+'\n')
+PYTEST
+"$bin_dir/sysrunc-runtime-config" --multi --pid "$pid" --config "$proof_dir/config.toml" --wrapper "$proof_dir/bin/sysrunc-oci-runtime" --state "$proof_dir/routes.json" --format config >"$proof_dir/config.new"
 kill "$pid"
 wait "$pid" || true
 mv "$proof_dir/config.new" "$proof_dir/config.toml"
@@ -70,13 +85,12 @@ p=pathlib.Path(sys.argv[1])
 before=json.loads((p/'before-info.json').read_text())['config']['containerd']
 after=json.loads((p/'info.json').read_text())['config']['containerd']
 assert before['defaultRuntimeName']==after['defaultRuntimeName']=='runc'
-# config dump 将未配置的注解切片规范化为空数组，语义与 null 相同。
-for runtime in (before['runtimes']['runc'], after['runtimes']['runc']):
-    for key in ('PodAnnotations', 'ContainerAnnotations'):
-        runtime[key] = runtime.get(key) or []
-assert before['runtimes']['runc']==after['runtimes']['runc']
-assert after['runtimes']['sysrunc']['options']['BinaryName']==str(p/'bin/sysrunc-oci-runtime')
-print('CRI_DEFAULT_RUNC_UNCHANGED')
+assert 'sysrunc' not in after['runtimes']
+routes={route['handler']:route for route in json.loads((p/'routes.json').read_text())['routes']}
+for handler in ('runc','crun'):
+    assert after['runtimes'][handler]['options']['BinaryName']==routes[handler]['wrapper']
+    assert pathlib.Path(routes[handler]['wrapper']+'.runtime').read_text().strip()==routes[handler]['upstream']
+print('CRI_DEFAULT_RUNC_AND_CRUN_WRAPPED')
 PYTEST
 
 mkdir -p "$proof_dir/image/bin" "$proof_dir/image/proc" "$proof_dir/image/sys" "$proof_dir/image/dev" "$proof_dir/image/tmp"
@@ -126,7 +140,7 @@ mkdir -p "$proof_dir/logs"
 cat >"$proof_dir/container.json" <<'EOF'
 {"metadata":{"name":"app","attempt":1},"image":{"image":"localhost/proof:cri"},"command":["/bin/probe"],"log_path":"app.log"}
 EOF
-# 不指定 handler 的普通容器必须走原生 runc，且没有 FS 挂载。
+# 不指定 handler 的普通容器经过默认 adapter，但没有 FS 挂载。
 python3 - "$proof_dir" <<'PYTEST'
 import json,pathlib,sys
 p=pathlib.Path(sys.argv[1]);pod=json.loads((p/'pod.json').read_text());pod['annotations']={};pod['metadata']['uid']='native-proof'
@@ -145,9 +159,12 @@ printf 'CRI_NATIVE_OK\n'
 cleanup_containers
 container_id=
 sandbox_id=
-for runtime in "$(cat "$proof_dir/delegate")" $SYSRUNC_OCI_RUNTIMES; do
-  printf '%s\n' "$runtime" >"$proof_dir/bin/sysrunc-oci-runtime.runtime"
-  sandbox_id=$("$crictl" --timeout 30s --runtime-endpoint "unix://$socket" --image-endpoint "unix://$socket" runp --runtime sysrunc "$proof_dir/pod.json")
+for handler in runc crun; do
+  if [ "$handler" = runc ]; then
+    sandbox_id=$("$crictl" --timeout 30s --runtime-endpoint "unix://$socket" --image-endpoint "unix://$socket" runp "$proof_dir/pod.json")
+  else
+    sandbox_id=$("$crictl" --timeout 30s --runtime-endpoint "unix://$socket" --image-endpoint "unix://$socket" runp --runtime "$handler" "$proof_dir/pod.json")
+  fi
   container_id=$("$crictl" --timeout 30s --runtime-endpoint "unix://$socket" --image-endpoint "unix://$socket" create "$sandbox_id" "$proof_dir/container.json" "$proof_dir/pod.json")
   "$crictl" --timeout 30s --runtime-endpoint "unix://$socket" --image-endpoint "unix://$socket" start "$container_id" >/dev/null
   i=0
@@ -166,7 +183,7 @@ for runtime in "$(cat "$proof_dir/delegate")" $SYSRUNC_OCI_RUNTIMES; do
     fi
     sleep 0.1
   done
-  printf 'CRI app read real FUSE at startup with %s\n' "$runtime"
+  printf 'CRI app read real FUSE at startup with handler=%s\n' "$handler"
   "$crictl" --runtime-endpoint "unix://$socket" stop "$container_id" >/dev/null
   "$crictl" --runtime-endpoint "unix://$socket" rm "$container_id" >/dev/null
   container_id=

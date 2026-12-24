@@ -1,0 +1,142 @@
+=== RUN   TestOCIRealFuseIntegration
+=== RUN   TestOCIRealFuseIntegration/runc
+=== RUN   TestOCIRealFuseIntegration/runc/standard
+=== RUN   TestOCIRealFuseIntegration/runc/standard/create
+=== RUN   TestOCIRealFuseIntegration/runc/standard/run-detached
+=== RUN   TestOCIRealFuseIntegration/runc/standard/run-foreground
+=== RUN   TestOCIRealFuseIntegration/runc/standard/run-foreground-exit
+=== RUN   TestOCIRealFuseIntegration/runc/standard/run-foreground-cleanup
+=== RUN   TestOCIRealFuseIntegration/runc/standard/run-foreground-signal
+=== RUN   TestOCIRealFuseIntegration/runc/standard/run-foreground-fd
+=== RUN   TestOCIRealFuseIntegration/runc/standard/run-foreground-tty
+=== RUN   TestOCIRealFuseIntegration/runc/standard/run-foreground-sysctl
+=== RUN   TestOCIRealFuseIntegration/runc/standard/run-foreground-offset
+=== RUN   TestOCIRealFuseIntegration/runc/standard/run-foreground-nonblock
+=== RUN   TestOCIRealFuseIntegration/runc/standard/run-foreground-journald
+=== RUN   TestOCIRealFuseIntegration/runc/nested-system
+=== RUN   TestOCIRealFuseIntegration/runc/nested-system/create
+=== RUN   TestOCIRealFuseIntegration/runc/nested-system/run-detached
+=== RUN   TestOCIRealFuseIntegration/runc/nested-system/run-foreground
+=== RUN   TestOCIRealFuseIntegration/runc/nested-system/run-foreground-exit
+=== RUN   TestOCIRealFuseIntegration/runc/nested-system/run-foreground-cleanup
+=== RUN   TestOCIRealFuseIntegration/runc/nested-system/run-foreground-signal
+=== RUN   TestOCIRealFuseIntegration/runc/nested-system/run-foreground-fd
+=== RUN   TestOCIRealFuseIntegration/runc/nested-system/run-foreground-tty
+=== RUN   TestOCIRealFuseIntegration/runc/nested-system/run-foreground-sysctl
+=== RUN   TestOCIRealFuseIntegration/runc/nested-system/run-foreground-offset
+=== RUN   TestOCIRealFuseIntegration/runc/nested-system/run-foreground-nonblock
+=== RUN   TestOCIRealFuseIntegration/runc/nested-system/run-foreground-journald
+=== RUN   TestOCIRealFuseIntegration/runc/rootfs-only
+=== RUN   TestOCIRealFuseIntegration/runc/fs-and-rootfs
+=== RUN   TestOCIRealFuseIntegration/crun-1.30.1
+=== RUN   TestOCIRealFuseIntegration/crun-1.30.1/standard
+=== RUN   TestOCIRealFuseIntegration/crun-1.30.1/standard/create
+=== RUN   TestOCIRealFuseIntegration/crun-1.30.1/standard/run-detached
+=== RUN   TestOCIRealFuseIntegration/crun-1.30.1/standard/run-foreground
+=== RUN   TestOCIRealFuseIntegration/crun-1.30.1/standard/run-foreground-exit
+=== RUN   TestOCIRealFuseIntegration/crun-1.30.1/standard/run-foreground-cleanup
+=== RUN   TestOCIRealFuseIntegration/crun-1.30.1/standard/run-foreground-signal
+=== RUN   TestOCIRealFuseIntegration/crun-1.30.1/standard/run-foreground-fd
+=== RUN   TestOCIRealFuseIntegration/crun-1.30.1/standard/run-foreground-tty
+=== RUN   TestOCIRealFuseIntegration/crun-1.30.1/standard/run-foreground-sysctl
+=== RUN   TestOCIRealFuseIntegration/crun-1.30.1/standard/run-foreground-offset
+=== RUN   TestOCIRealFuseIntegration/crun-1.30.1/standard/run-foreground-nonblock
+=== RUN   TestOCIRealFuseIntegration/crun-1.30.1/standard/run-foreground-journald
+=== RUN   TestOCIRealFuseIntegration/crun-1.30.1/nested-system
+=== RUN   TestOCIRealFuseIntegration/crun-1.30.1/nested-system/create
+=== RUN   TestOCIRealFuseIntegration/crun-1.30.1/nested-system/run-detached
+=== RUN   TestOCIRealFuseIntegration/crun-1.30.1/nested-system/run-foreground
+=== RUN   TestOCIRealFuseIntegration/crun-1.30.1/nested-system/run-foreground-exit
+=== RUN   TestOCIRealFuseIntegration/crun-1.30.1/nested-system/run-foreground-cleanup
+=== RUN   TestOCIRealFuseIntegration/crun-1.30.1/nested-system/run-foreground-signal
+=== RUN   TestOCIRealFuseIntegration/crun-1.30.1/nested-system/run-foreground-fd
+=== RUN   TestOCIRealFuseIntegration/crun-1.30.1/nested-system/run-foreground-tty
+=== RUN   TestOCIRealFuseIntegration/crun-1.30.1/nested-system/run-foreground-sysctl
+=== RUN   TestOCIRealFuseIntegration/crun-1.30.1/nested-system/run-foreground-offset
+=== RUN   TestOCIRealFuseIntegration/crun-1.30.1/nested-system/run-foreground-nonblock
+=== RUN   TestOCIRealFuseIntegration/crun-1.30.1/nested-system/run-foreground-journald
+=== RUN   TestOCIRealFuseIntegration/crun-1.30.1/rootfs-only
+=== RUN   TestOCIRealFuseIntegration/crun-1.30.1/fs-and-rootfs
+=== RUN   TestOCIRealFuseIntegration/containerd-shim
+=== RUN   TestOCIRealFuseIntegration/containerd-shim/runc
+=== RUN   TestOCIRealFuseIntegration/containerd-shim/crun-1.30.1
+=== RUN   TestOCIRealFuseIntegration/containerd-CRI
+    oci_fuse_integration_test.go:389: CRI available: /tmp/TestOCIRealFuseIntegrationcontainerd-CRI2988791370/001/containerd.sock
+        CRI_DEFAULT_RUNC_AND_CRUN_WRAPPED
+        localhost/proof:cri                     	saved
+        application/vnd.docker.distribution.manifest.v2+json sha256:6b228b6f5a75a92296e7bae13b27ccb62311b725c39197e21a2ffed15c507617
+        Importing	elapsed: 0.1 s	total:   0.0 B	(0.0 B/s)
+        CRI image imported
+        time="2026-12-24T11:26:55+08:00" level=warning msg="cgroup_parent is not set. Use `runtime-config` to get the runtime cgroup driver"
+        time="2026-12-24T11:26:55+08:00" level=warning msg="cgroup_parent is not set. Use `runtime-config` to get the runtime cgroup driver"
+        CRI_NATIVE_OK
+        time="2026-12-24T11:26:57+08:00" level=warning msg="cgroup_parent is not set. Use `runtime-config` to get the runtime cgroup driver"
+        time="2026-12-24T11:26:57+08:00" level=warning msg="cgroup_parent is not set. Use `runtime-config` to get the runtime cgroup driver"
+        CRI app read real FUSE at startup with handler=runc
+        time="2026-12-24T11:26:58+08:00" level=warning msg="cgroup_parent is not set. Use `runtime-config` to get the runtime cgroup driver"
+        time="2026-12-24T11:26:59+08:00" level=warning msg="cgroup_parent is not set. Use `runtime-config` to get the runtime cgroup driver"
+        CRI app read real FUSE at startup with handler=crun
+--- PASS: TestOCIRealFuseIntegration (31.76s)
+    --- PASS: TestOCIRealFuseIntegration/runc (12.25s)
+        --- PASS: TestOCIRealFuseIntegration/runc/standard (4.94s)
+            --- PASS: TestOCIRealFuseIntegration/runc/standard/create (0.50s)
+            --- PASS: TestOCIRealFuseIntegration/runc/standard/run-detached (0.47s)
+            --- PASS: TestOCIRealFuseIntegration/runc/standard/run-foreground (0.41s)
+            --- PASS: TestOCIRealFuseIntegration/runc/standard/run-foreground-exit (0.40s)
+            --- PASS: TestOCIRealFuseIntegration/runc/standard/run-foreground-cleanup (0.40s)
+            --- PASS: TestOCIRealFuseIntegration/runc/standard/run-foreground-signal (0.40s)
+            --- PASS: TestOCIRealFuseIntegration/runc/standard/run-foreground-fd (0.40s)
+            --- PASS: TestOCIRealFuseIntegration/runc/standard/run-foreground-tty (0.40s)
+            --- PASS: TestOCIRealFuseIntegration/runc/standard/run-foreground-sysctl (0.38s)
+            --- PASS: TestOCIRealFuseIntegration/runc/standard/run-foreground-offset (0.40s)
+            --- PASS: TestOCIRealFuseIntegration/runc/standard/run-foreground-nonblock (0.39s)
+            --- PASS: TestOCIRealFuseIntegration/runc/standard/run-foreground-journald (0.38s)
+        --- PASS: TestOCIRealFuseIntegration/runc/nested-system (4.94s)
+            --- PASS: TestOCIRealFuseIntegration/runc/nested-system/create (0.48s)
+            --- PASS: TestOCIRealFuseIntegration/runc/nested-system/run-detached (0.42s)
+            --- PASS: TestOCIRealFuseIntegration/runc/nested-system/run-foreground (0.40s)
+            --- PASS: TestOCIRealFuseIntegration/runc/nested-system/run-foreground-exit (0.38s)
+            --- PASS: TestOCIRealFuseIntegration/runc/nested-system/run-foreground-cleanup (0.41s)
+            --- PASS: TestOCIRealFuseIntegration/runc/nested-system/run-foreground-signal (0.42s)
+            --- PASS: TestOCIRealFuseIntegration/runc/nested-system/run-foreground-fd (0.41s)
+            --- PASS: TestOCIRealFuseIntegration/runc/nested-system/run-foreground-tty (0.40s)
+            --- PASS: TestOCIRealFuseIntegration/runc/nested-system/run-foreground-sysctl (0.40s)
+            --- PASS: TestOCIRealFuseIntegration/runc/nested-system/run-foreground-offset (0.41s)
+            --- PASS: TestOCIRealFuseIntegration/runc/nested-system/run-foreground-nonblock (0.39s)
+            --- PASS: TestOCIRealFuseIntegration/runc/nested-system/run-foreground-journald (0.41s)
+        --- PASS: TestOCIRealFuseIntegration/runc/rootfs-only (1.18s)
+        --- PASS: TestOCIRealFuseIntegration/runc/fs-and-rootfs (1.19s)
+    --- PASS: TestOCIRealFuseIntegration/crun-1.30.1 (7.72s)
+        --- PASS: TestOCIRealFuseIntegration/crun-1.30.1/standard (3.15s)
+            --- PASS: TestOCIRealFuseIntegration/crun-1.30.1/standard/create (0.33s)
+            --- PASS: TestOCIRealFuseIntegration/crun-1.30.1/standard/run-detached (0.25s)
+            --- PASS: TestOCIRealFuseIntegration/crun-1.30.1/standard/run-foreground (0.23s)
+            --- PASS: TestOCIRealFuseIntegration/crun-1.30.1/standard/run-foreground-exit (0.26s)
+            --- PASS: TestOCIRealFuseIntegration/crun-1.30.1/standard/run-foreground-cleanup (0.24s)
+            --- PASS: TestOCIRealFuseIntegration/crun-1.30.1/standard/run-foreground-signal (0.26s)
+            --- PASS: TestOCIRealFuseIntegration/crun-1.30.1/standard/run-foreground-fd (0.28s)
+            --- PASS: TestOCIRealFuseIntegration/crun-1.30.1/standard/run-foreground-tty (0.28s)
+            --- PASS: TestOCIRealFuseIntegration/crun-1.30.1/standard/run-foreground-sysctl (0.27s)
+            --- PASS: TestOCIRealFuseIntegration/crun-1.30.1/standard/run-foreground-offset (0.27s)
+            --- PASS: TestOCIRealFuseIntegration/crun-1.30.1/standard/run-foreground-nonblock (0.25s)
+            --- PASS: TestOCIRealFuseIntegration/crun-1.30.1/standard/run-foreground-journald (0.23s)
+        --- PASS: TestOCIRealFuseIntegration/crun-1.30.1/nested-system (2.92s)
+            --- PASS: TestOCIRealFuseIntegration/crun-1.30.1/nested-system/create (0.35s)
+            --- PASS: TestOCIRealFuseIntegration/crun-1.30.1/nested-system/run-detached (0.26s)
+            --- PASS: TestOCIRealFuseIntegration/crun-1.30.1/nested-system/run-foreground (0.24s)
+            --- PASS: TestOCIRealFuseIntegration/crun-1.30.1/nested-system/run-foreground-exit (0.23s)
+            --- PASS: TestOCIRealFuseIntegration/crun-1.30.1/nested-system/run-foreground-cleanup (0.24s)
+            --- PASS: TestOCIRealFuseIntegration/crun-1.30.1/nested-system/run-foreground-signal (0.23s)
+            --- PASS: TestOCIRealFuseIntegration/crun-1.30.1/nested-system/run-foreground-fd (0.30s)
+            --- PASS: TestOCIRealFuseIntegration/crun-1.30.1/nested-system/run-foreground-tty (0.22s)
+            --- PASS: TestOCIRealFuseIntegration/crun-1.30.1/nested-system/run-foreground-sysctl (0.21s)
+            --- PASS: TestOCIRealFuseIntegration/crun-1.30.1/nested-system/run-foreground-offset (0.22s)
+            --- PASS: TestOCIRealFuseIntegration/crun-1.30.1/nested-system/run-foreground-nonblock (0.22s)
+            --- PASS: TestOCIRealFuseIntegration/crun-1.30.1/nested-system/run-foreground-journald (0.20s)
+        --- PASS: TestOCIRealFuseIntegration/crun-1.30.1/rootfs-only (0.79s)
+        --- PASS: TestOCIRealFuseIntegration/crun-1.30.1/fs-and-rootfs (0.86s)
+    --- PASS: TestOCIRealFuseIntegration/containerd-shim (1.90s)
+        --- PASS: TestOCIRealFuseIntegration/containerd-shim/runc (0.46s)
+        --- PASS: TestOCIRealFuseIntegration/containerd-shim/crun-1.30.1 (0.38s)
+    --- PASS: TestOCIRealFuseIntegration/containerd-CRI (9.16s)
+PASS

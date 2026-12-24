@@ -8,23 +8,27 @@ setup() {
   host_bin="$test_root/bin"
   host_etc="$test_root/etc"
   host_var_lib_sysrunc_deploy_k8s="$test_root/var"
+  sysrunc_route_state="$test_root/var/runtime-routes.json"
+  sysrunc_route_pending="$test_root/var/runtime-routes.pending.json"
   host_k3s_containerd_conf_dir="$test_root/containerd"
   host_k3s_containerd_conf_template="$host_k3s_containerd_conf_dir/config-v3.toml.tmpl"
   host_k3s_containerd_conf_template_backup="$host_k3s_containerd_conf_template.orig"
+  host_k3s_containerd_conf_template_absent="$host_k3s_containerd_conf_template_backup.absent"
   get_artifacts_dir() { echo "$test_root/artifacts"; }
   restart_k3s() { :; }
   render_runtime_config() {
+    printf '{"defaultHandler":"runc","routes":[]}\n' >"$sysrunc_route_pending"
     if [ -f "$host_k3s_containerd_conf_template" ]; then
-      sed '/runtimes.sysrunc.options]/,/^$/d; /runtimes.sysrunc]/,/^$/d' "$host_k3s_containerd_conf_template"
+      sed '/runtimes.runc.options]/,/^$/d; /runtimes.runc]/,/^$/d' "$host_k3s_containerd_conf_template"
     else
       printf '{{ template "base" . }}\n'
     fi
     cat <<EOF
 
-[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.sysrunc]
+[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.runc]
   runtime_type = "io.containerd.runc.v2"
 
-[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.sysrunc.options]
+[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.runc.options]
   BinaryName = "$host_bin/sysrunc-oci-runtime"
 
 EOF
@@ -38,16 +42,6 @@ EOF
   printf 'old Sysbox lite runtime\n' > "$host_bin/sysbox-runc-lite"
   sysrunc_snapshotter_enabled=false
   sysrunc_upstream_runtime=""
-  sysrunc_default_runc_systemd=false
-  sysrunc_default_runc_rootfs=false
-}
-
-@test "removed default runc switches fail before writing config" {
-  sysrunc_default_runc_systemd=true
-  run prepare_source_runtime
-  [ "$status" -ne 0 ]
-  [[ "$output" == *'default runc takeover was removed'* ]]
-  [ ! -e "$host_k3s_containerd_conf_template" ]
 }
 
 @test "failed source rendering preserves the existing K3s template" {
@@ -57,6 +51,28 @@ EOF
   run config_k3s_containerd_for_sysrunc
   [ "$status" -ne 0 ]
   cmp "$host_k3s_containerd_conf_template" "$test_root/before"
+}
+
+@test "发布路由标签时原子保留已有能力并移除失效路由" {
+  NODE_NAME=server1
+  printf '{"defaultHandler":"runc","routes":[{"handler":"runc","wrapper":"/usr/bin/adapter"}]}' > "$sysrunc_route_state"
+  kubectl() {
+    if [[ "$1" == get ]]; then
+      printf '{"metadata":{"labels":{"sysrunc.io/adapter-default":"ready","sysrunc.io/adapter-501e03083c73":"ready","sysrunc.io/adapter-obsolete":"ready","other":"keep"}}}'
+    else
+      printf '%s\n' "$*" >> "$test_root/label-calls"
+    fi
+  }
+  publish_adapter_node_labels
+  [ "$(wc -l < "$test_root/label-calls")" -eq 1 ]
+  local call
+  call=$(cat "$test_root/label-calls")
+  [[ "$call" == *'sysrunc.io/adapter-default=ready'* ]]
+  [[ "$call" == *'sysrunc.io/adapter-501e03083c73=ready'* ]]
+  [[ "$call" == *'sysrunc.io/adapter-obsolete-'* ]]
+  [[ "$call" != *'sysrunc.io/adapter-default-'* ]]
+  [[ "$call" != *'sysrunc.io/adapter-501e03083c73-'* ]]
+  [[ "$call" != *'other-'* ]]
 }
 
 @test "host installer selects the OCI adapter only with an explicit upstream runtime" {
@@ -73,7 +89,7 @@ EOF
   run is_sysrunc_config_changed
   [ "$status" -eq 0 ]
   rm_sysrunc_from_host
-  [ ! -e "$host_bin/sysrunc-oci-runtime.runtime" ]
+  [ -e "$host_bin/sysrunc-oci-runtime.runtime" ] # Keep the delegate for surviving shims.
 }
 
 @test "packaged upstream runc can be selected before its first host install" {
@@ -82,6 +98,21 @@ EOF
   [ -x "$host_bin/sysrunc" ]
   [ "$(cat "$host_bin/sysrunc-oci-runtime.runtime")" = "$host_bin/sysrunc" ]
   [ "$(selected_host_runtime_binary)" = "$host_bin/sysrunc-oci-runtime" ]
+}
+
+@test "packaged runtime route is recalculated after the host copy" {
+  host_etc=/etc
+  sysrunc_upstream_runtime="$host_bin/sysrunc"
+  printf '{"defaultHandler":"runc","routes":[{"handler":"runc","wrapper":"%s/sysrunc-oci-runtime-old","upstream":"/var/lib/sysrunc-deploy-k8s/sysrunc"}]}\n' "$host_bin" >"$sysrunc_route_pending"
+  sysrunc_config_tool=/bin/sysrunc-runtime-config
+  sysrunc_source_config=/etc/containerd/config.toml
+  nsenter() {
+    printf '{"defaultHandler":"runc","routes":[{"handler":"runc","wrapper":"%s/sysrunc-oci-runtime-new","upstream":"%s"}]}\n' "$host_bin" "$sysrunc_upstream_runtime"
+  }
+  copy_sysrunc_to_host
+  [ -x "$host_bin/sysrunc-oci-runtime-new" ]
+  [ "$(cat "$host_bin/sysrunc-oci-runtime-new.runtime")" = "$sysrunc_upstream_runtime" ]
+  [ ! -e "$host_bin/sysrunc-oci-runtime-old" ]
 }
 
 @test "invalid upstream runtime is rejected before host binaries change" {
@@ -155,6 +186,13 @@ EOF
   printf 'rebuilt OCI adapter\n' > "$test_root/artifacts/sysrunc-oci-runtime"
   is_sysrunc_artifact_changed
   [ "$sysrunc_artifact_needs_pod_refresh" = true ]
+}
+
+@test "仅配置工具更新安装二进制但不刷新存活 Pod" {
+  copy_sysrunc_to_host
+  printf 'rebuilt configuration tool\n' > "$test_root/artifacts/sysrunc-runtime-config"
+  is_sysrunc_artifact_changed
+  [ "$sysrunc_artifact_needs_pod_refresh" = false ]
 }
 
 @test "same-version systemd unit changes trigger host update" {
@@ -311,7 +349,7 @@ EOF
   [ "$do_sysrunc_pod_refresh" = true ]
 }
 
-@test "K3s configuration preserves old handler and adds sysrunc only" {
+@test "K3s configuration restores the original template on cleanup" {
   cat > "$host_k3s_containerd_conf_template" <<'EOF'
 version = 3
 
@@ -324,10 +362,20 @@ version = 3
 EOF
   config_k3s_containerd_for_sysrunc
   grep -q 'BinaryName = "/usr/bin/sysbox-runc"' "$host_k3s_containerd_conf_template"
-  grep -q 'runtimes.sysrunc]' "$host_k3s_containerd_conf_template"
+  grep -q 'runtimes.runc]' "$host_k3s_containerd_conf_template"
   unconfig_k3s_containerd_for_sysrunc
   grep -q 'BinaryName = "/usr/bin/sysbox-runc"' "$host_k3s_containerd_conf_template"
-  ! grep -q 'runtimes.sysrunc]' "$host_k3s_containerd_conf_template"
+  ! grep -q 'runtimes.runc]' "$host_k3s_containerd_conf_template"
+  [ ! -e "$host_k3s_containerd_conf_template_backup" ]
+}
+
+@test "K3s cleanup removes a generated template when none existed" {
+  [ ! -e "$host_k3s_containerd_conf_template" ]
+  config_k3s_containerd_for_sysrunc
+  [ -f "$host_k3s_containerd_conf_template_absent" ]
+  unconfig_k3s_containerd_for_sysrunc
+  [ ! -e "$host_k3s_containerd_conf_template" ]
+  [ ! -e "$host_k3s_containerd_conf_template_absent" ]
 }
 
 @test "same K3s handler configuration does not restart shared K3s" {
@@ -345,13 +393,14 @@ EOF
   [ "$(wc -l < "$test_root/restarts")" -eq 1 ]
 }
 
-@test "runtime refresh deletes only sysrunc Pods on the target node" {
+@test "runtime refresh deletes only annotated Pods on the target node" {
   NODE_NAME=server1
   cat > "$test_root/pods.json" <<'EOF'
 {"items":[
   {"metadata":{"name":"old","namespace":"business"},"spec":{"nodeName":"server1","runtimeClassName":"sysbox-runc"}},
-  {"metadata":{"name":"new","namespace":"integration"},"spec":{"nodeName":"server1","runtimeClassName":"sysrunc"}},
-  {"metadata":{"name":"other-node","namespace":"integration"},"spec":{"nodeName":"server2","runtimeClassName":"sysrunc"}}
+  {"metadata":{"name":"new","namespace":"integration","annotations":{"sysrunc.io/fs":"true"}},"spec":{"nodeName":"server1","runtimeClassName":"crun"}},
+  {"metadata":{"name":"other-node","namespace":"integration","annotations":{"sysrunc.io/fs":"true"}},"spec":{"nodeName":"server2"}},
+  {"metadata":{"name":"plain","namespace":"integration"},"spec":{"nodeName":"server1"}}
 ]}
 EOF
   kubectl() {

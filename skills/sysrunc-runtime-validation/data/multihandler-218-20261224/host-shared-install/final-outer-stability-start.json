@@ -1,0 +1,15 @@
+[
+  {
+    "name": "sysrunc-multihandler-1224-k3s-78c597956d-zm5vj",
+    "uid": "2af01b0e-5f0e-4aef-936d-194cab430f83",
+    "phase": "Running",
+    "ready": [
+      true,
+      true
+    ],
+    "restarts": [
+      0,
+      0
+    ]
+  }
+]

@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
@@ -29,6 +30,8 @@ func run() error {
 	socket := flag.String("snapshotter-socket", "", "Sysrunc snapshotter socket; empty inherits source snapshotter")
 	format := flag.String("format", "delegate", "delegate, handler, config, or path")
 	template := flag.String("template", "", "K3s template to preserve; a missing file uses the base template")
+	multi := flag.Bool("multi", false, "proxy every compatible OCI handler")
+	stateFile := flag.String("state", "", "previous route state JSON")
 	flag.Parse()
 	selected, path, err := findContainerd(*pid, *config)
 	if err != nil {
@@ -45,6 +48,9 @@ func run() error {
 	m, err := runtimeconfig.ParseEffective(data)
 	if err != nil {
 		return err
+	}
+	if *multi {
+		return runMulti(m, selected, *upstream, *wrapper, *socket, *format, *template, *stateFile)
 	}
 	source, err := runtimeconfig.Source(m)
 	if err != nil {
@@ -85,6 +91,115 @@ func run() error {
 			return readErr
 		}
 		data = []byte(runtimeconfig.Template(string(original), data))
+	}
+	_, err = os.Stdout.Write(data)
+	return err
+}
+
+func runMulti(m map[string]any, selected int, upstream, wrapper, socket, format, template, stateFile string) error {
+	if !filepath.IsAbs(wrapper) {
+		return fmt.Errorf("wrapper must be absolute")
+	}
+	if format == "handler" && template != "" {
+		return fmt.Errorf("K3s handler proxy requires a full effective config; use --format config")
+	}
+	var previous runtimeconfig.RouteState
+	if stateFile != "" {
+		data, err := os.ReadFile(stateFile)
+		if err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		if len(data) > 0 {
+			if err := json.Unmarshal(data, &previous); err != nil {
+				return fmt.Errorf("read route state: %w", err)
+			}
+		}
+	}
+	if format == "restore" || format == "restore-template" {
+		if len(previous.Routes) == 0 {
+			return fmt.Errorf("route state is required to restore handlers")
+		}
+		var data []byte
+		var err error
+		if format == "restore-template" {
+			original, readErr := os.ReadFile(template)
+			if readErr != nil {
+				return readErr
+			}
+			var result string
+			result, err = runtimeconfig.RemoveRouteTemplate(string(original))
+			data = []byte(result)
+		} else {
+			data, err = runtimeconfig.RestoreRoutes(m, previous)
+		}
+		if err != nil {
+			return err
+		}
+		_, err = os.Stdout.Write(data)
+		return err
+	}
+	env, err := os.ReadFile(fmt.Sprintf("/proc/%d/environ", selected))
+	if err != nil {
+		return err
+	}
+	runtimePATH := ""
+	for _, entry := range strings.Split(string(env), "\x00") {
+		if strings.HasPrefix(entry, "PATH=") {
+			runtimePATH = strings.TrimPrefix(entry, "PATH=")
+		}
+	}
+	state := previous
+	// The installer passes the freshly planned routes back for rendering.
+	// Replanning against the still-running containerd config would interpret
+	// an old wrapper as drift whenever the delegate or release path changes.
+	if (format != "config" && format != "handler" && format != "wrappers") || len(state.Routes) == 0 {
+		state, err = runtimeconfig.PlanRoutes(m, previous, wrapper, upstream, runtimePATH)
+		if err != nil {
+			return err
+		}
+	}
+	if format == "routes" {
+		return json.NewEncoder(os.Stdout).Encode(state)
+	}
+	if format == "wrappers" {
+		for _, route := range state.Routes {
+			if strings.ContainsAny(route.Wrapper+route.Upstream, "\t\n") {
+				return fmt.Errorf("runtime path contains a tab or newline")
+			}
+			fmt.Printf("%s\t%s\n", route.Wrapper, route.Upstream)
+		}
+		return nil
+	}
+	if format == "delegate" {
+		for _, route := range state.Routes {
+			if route.Handler == state.DefaultHandler {
+				fmt.Println(route.Upstream)
+				return nil
+			}
+		}
+	}
+	if format != "config" && format != "handler" {
+		return fmt.Errorf("unknown multi output format %q", format)
+	}
+	var data []byte
+	if format == "config" {
+		data, err = runtimeconfig.ApplyRoutes(m, state, socket)
+	} else {
+		data, err = runtimeconfig.RouteFragment(m, state, socket)
+	}
+	if err != nil {
+		return err
+	}
+	if template != "" {
+		original, readErr := os.ReadFile(template)
+		if readErr != nil && !os.IsNotExist(readErr) {
+			return readErr
+		}
+		result, err := runtimeconfig.TemplateRoutes(string(original), data, state)
+		if err != nil {
+			return err
+		}
+		data = []byte(result)
 	}
 	_, err = os.Stdout.Write(data)
 	return err

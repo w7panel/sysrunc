@@ -52,9 +52,9 @@ func TestMutator_injectsSidecarForCrunAdapterRuntime(t *testing.T) {
 	require.Equal(t, admission.SidecarContainerName, mutated.Spec.Containers[0].Name)
 }
 
-func TestMutator_allowsConfiguredAdapterRuntime(t *testing.T) {
+func TestMutator_preservesUserRuntimeClass(t *testing.T) {
 	runtimeClass := "sysrunc-extra"
-	mutator := admission.NewMutator(admission.Config{SandboxImage: testSandboxImage, AdditionalRuntimeClasses: []string{runtimeClass}})
+	mutator := admission.NewMutator(admission.Config{SandboxImage: testSandboxImage})
 	pod := validRootfsPod()
 	pod.Spec.RuntimeClassName = &runtimeClass
 	pod.Annotations[admission.AnnotationFS] = "true"
@@ -62,10 +62,6 @@ func TestMutator_allowsConfiguredAdapterRuntime(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, admission.SidecarContainerName, mutated.Spec.Containers[0].Name)
 	require.Nil(t, mutated.Spec.Containers[1].SecurityContext)
-	other := "unmanaged"
-	pod.Spec.RuntimeClassName = &other
-	_, err = mutator.Mutate(context.Background(), pod)
-	require.ErrorContains(t, err, "require an explicit supported runtimeClassName")
 }
 
 func TestMutator_keepsSpecialMountConfigScopedToAnnotationEntry(t *testing.T) {
@@ -286,13 +282,12 @@ func TestServer_acceptsWorkloadWithoutDiskAnnotations(t *testing.T) {
 	assertAdmissionAllowed(t, recorder.Body.Bytes())
 }
 
-func TestServer_rejectsRootfsConfigurationWithOtherRuntimeClass(t *testing.T) {
+func TestServer_allowsRootfsConfigurationWithUserRuntimeClass(t *testing.T) {
 	for _, test := range []struct {
 		name         string
 		configurePod func(*corev1.Pod)
-		message      string
 	}{
-		{name: "wrong runtime", configurePod: func(pod *corev1.Pod) { runtime := "runc"; pod.Spec.RuntimeClassName = &runtime }, message: "require an explicit supported runtimeClassName"},
+		{name: "runc runtime", configurePod: func(pod *corev1.Pod) { runtime := "runc"; pod.Spec.RuntimeClassName = &runtime }},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			pod := validRootfsPod()
@@ -303,7 +298,7 @@ func TestServer_rejectsRootfsConfigurationWithOtherRuntimeClass(t *testing.T) {
 			admission.NewServer(newTestMutator()).ServeHTTP(recorder, request)
 
 			require.Equal(t, http.StatusOK, recorder.Code)
-			assertAdmissionDenied(t, recorder.Body.Bytes(), test.message)
+			assertAdmissionAllowed(t, recorder.Body.Bytes())
 		})
 	}
 }
@@ -344,54 +339,55 @@ func TestMutator_rejectsInvalidPath(t *testing.T) {
 	require.ErrorContains(t, err, "path")
 }
 
-func TestMutator_rejectsRootfsAnnotationWhenRuntimeClassIsNotSysbox(t *testing.T) {
+func TestMutator_preservesRootfsRuntimeClass(t *testing.T) {
 	mutator := newTestMutator()
 	pod := validRootfsPod()
 	otherRuntime := "runc"
 	pod.Spec.RuntimeClassName = &otherRuntime
 
-	_, err := mutator.Mutate(context.Background(), pod)
-
-	require.ErrorContains(t, err, "require an explicit supported runtimeClassName")
+	mutated, err := mutator.Mutate(context.Background(), pod)
+	require.NoError(t, err)
+	require.Equal(t, otherRuntime, *mutated.Spec.RuntimeClassName)
 }
 
-func TestMutator_rejectsRootfsWithoutRuntimeClass(t *testing.T) {
+func TestMutator_allowsRootfsWithoutRuntimeClass(t *testing.T) {
 	pod := validRootfsPod()
 	pod.Spec.RuntimeClassName = nil
 	pod.Annotations[admission.AnnotationFS] = "true"
-	_, err := newTestMutator().Mutate(context.Background(), pod)
-	require.ErrorContains(t, err, "explicit supported runtimeClassName")
+	mutated, err := newTestMutator().Mutate(context.Background(), pod)
+	require.NoError(t, err)
+	require.Nil(t, mutated.Spec.RuntimeClassName)
 }
 
-func TestMutator_rejectsFSRootfsWithoutRuntimeClass(t *testing.T) {
+func TestMutator_allowsFSRootfsWithoutRuntimeClass(t *testing.T) {
 	pod := validRootfsPod()
 	pod.Spec.RuntimeClassName = nil
 	pod.Annotations[admission.AnnotationFS] = "true"
-	_, err := newTestMutator().Mutate(context.Background(), pod)
-	require.ErrorContains(t, err, "explicit supported runtimeClassName")
+	mutated, err := newTestMutator().Mutate(context.Background(), pod)
+	require.NoError(t, err)
+	require.Nil(t, mutated.Spec.RuntimeClassName)
 }
 
-func TestMutator_rejectsDefaultRuntimeAnnotationsWithoutAdapter(t *testing.T) {
+func TestMutator_allowsDefaultRuntimeAnnotations(t *testing.T) {
 	pod := validRootfsPod()
 	pod.Spec.RuntimeClassName = nil
 	delete(pod.Annotations, admission.AnnotationRootfsRwLayer)
 	pod.Annotations[admission.AnnotationFS] = "true"
 
 	_, err := newTestMutator().Mutate(context.Background(), pod)
-
-	require.ErrorContains(t, err, "require an explicit supported runtimeClassName")
+	require.NoError(t, err)
 }
 
-func TestMutator_rejectsSysruncAnnotationsOnOtherRuntime(t *testing.T) {
+func TestMutator_preservesOtherRuntimeWithFSAnnotations(t *testing.T) {
 	pod := validRootfsPod()
 	delete(pod.Annotations, admission.AnnotationRootfsRwLayer)
 	pod.Annotations[admission.AnnotationFS] = "true"
 	otherRuntime := "sysbox-runc"
 	pod.Spec.RuntimeClassName = &otherRuntime
 
-	_, err := newTestMutator().Mutate(context.Background(), pod)
-
-	require.ErrorContains(t, err, "Sysrunc annotations require an explicit supported runtimeClassName")
+	mutated, err := newTestMutator().Mutate(context.Background(), pod)
+	require.NoError(t, err)
+	require.Equal(t, otherRuntime, *mutated.Spec.RuntimeClassName)
 }
 
 func TestMutator_rejectsIncompleteSystemDiskOnDirectPod(t *testing.T) {
@@ -428,14 +424,14 @@ func TestMutator_leavesOtherRuntimeWithoutSysruncAnnotationsUnchanged(t *testing
 	require.Equal(t, pod, mutated)
 }
 
-func TestMutator_rejectsDefaultRuntimeRootfsWithoutSnapshotter(t *testing.T) {
+func TestMutator_allowsDefaultRuntimeRootfs(t *testing.T) {
 	pod := validRootfsPod()
 	pod.Spec.RuntimeClassName = nil
 	mutator := admission.NewMutator(admission.Config{SandboxImage: testSandboxImage})
 
-	_, err := mutator.Mutate(context.Background(), pod)
-
-	require.ErrorContains(t, err, "require an explicit supported runtimeClassName")
+	mutated, err := mutator.Mutate(context.Background(), pod)
+	require.NoError(t, err)
+	require.Nil(t, mutated.Spec.RuntimeClassName)
 }
 
 func TestMutator_disabledRootfsAnnotationCreatesNoSidecar(t *testing.T) {

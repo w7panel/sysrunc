@@ -1,0 +1,44 @@
+{
+  "defaultRuntimeName": "runc",
+  "runtimes": {
+    "crun": {
+      "runtimeType": "io.containerd.runc.v2",
+      "snapshotter": "sysrunc",
+      "options": {
+        "BinaryName": "/usr/bin/sysrunc-oci-runtime-5459d0c0bfa6",
+        "SystemdCgroup": true
+      }
+    },
+    "runc": {
+      "runtimeType": "io.containerd.runc.v2",
+      "snapshotter": "sysrunc",
+      "options": {
+        "BinaryName": "/usr/bin/sysrunc-oci-runtime-09a4812966c8",
+        "CriuImagePath": "",
+        "CriuWorkPath": "",
+        "IoGid": 0,
+        "IoUid": 0,
+        "NoNewKeyring": false,
+        "Root": "",
+        "ShimCgroup": "",
+        "SystemdCgroup": true
+      }
+    },
+    "sysbox-runc": {
+      "runtimeType": "io.containerd.runc.v2",
+      "snapshotter": "sysbox",
+      "options": {
+        "BinaryName": "/usr/bin/sysrunc-oci-runtime-be13e4270e17",
+        "SystemdCgroup": true
+      }
+    },
+    "sysbox-runc-lite": {
+      "runtimeType": "io.containerd.runc.v2",
+      "snapshotter": "sysbox",
+      "options": {
+        "BinaryName": "/usr/bin/sysrunc-oci-runtime-dd6ae9154359",
+        "SystemdCgroup": true
+      }
+    }
+  }
+}

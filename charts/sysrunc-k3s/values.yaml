@@ -5,7 +5,7 @@ image:
   tag: v1.35.6-k3s1
   pullPolicy: IfNotPresent
 imagePullSecrets: []
-runtimeClassName: sysrunc
+runtimeClassName: ""
 nodeSelector: {}
 tolerations: []
 resources:

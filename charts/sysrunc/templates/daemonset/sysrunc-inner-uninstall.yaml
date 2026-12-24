@@ -26,8 +26,8 @@ spec:
             - /bin/sh
             - -ec
             - |
-              if kubectl get pods -A -o json | jq -e '[.items[] | select(.spec.runtimeClassName == "sysrunc" and .status.phase != "Succeeded" and .status.phase != "Failed")] | length > 0' >/dev/null; then
-                echo 'remove sysrunc Pods before uninstalling the nested runtime' >&2
+              if kubectl get pods -A -o json | jq -e '[.items[] | select(.status.phase != "Succeeded" and .status.phase != "Failed") | (.metadata.annotations // {}) | keys[] | select(startswith("sysrunc.io/"))] | length > 0' >/dev/null; then
+                echo 'remove Sysrunc-annotated Pods before uninstalling the nested runtime' >&2
                 exit 1
               fi
               kubectl -n {{ include "sysrunc.namespace" . }} delete daemonset {{ include "sysrunc.daemonSetName" . }} {{ include "sysrunc.fullname" . }}-inner-agent --ignore-not-found --wait=true

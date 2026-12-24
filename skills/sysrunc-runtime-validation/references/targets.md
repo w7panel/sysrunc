@@ -7,7 +7,7 @@
 | 宿主集群上的 L0 CKM Server Pod | 对具名 CKM Pod 使用 `kubectl --kubeconfig "$L0_KUBECONFIG"`；宿主 CRI 查看节点或安装器日志 | CKM Pod UID 与对应 sandbox handler、`hostUsers:false`、已加载的 containerd `BinaryName`、已安装 wrapper 和 `.runtime` 文件（或环境变量选择）、上游二进制及哈希、CKM 内 FS 和 snapshotter 行为 |
 | L1 CKM K3s | 从明确指定的 L0 CKM Server Pod 执行 `/bin/kubectl --kubeconfig /etc/rancher/k3s/k3s.yaml` 和 `/bin/crictl --runtime-endpoint unix:///run/k3s/containerd/containerd.sock` | 外层 Server Pod 的 `hostUsers:false`、RuntimeClass 和 `/dev/fuse`；内层 handler 的 `BinaryName`、所选上游二进制、FS/snapshotter socket、当前应用 sandbox handler |
 
-Chart 的 `ociAdapter.upstreamRuntimePath` 显式选择上游二进制；留空时继承源 `runc.options.BinaryName`，源配置未设置该字段时按目标 containerd 进程的 PATH 解析 runc。宿主和内层都不假设固定路径，也不自动回退到镜像携带的 runc。安装保留默认 runc，只维护独立 Sysrunc handler。确认该 handler 的已加载 CRI `BinaryName` 指向 `sysrunc-oci-runtime`，再读取相邻 `.runtime` 文件或配置的 `SYSRUNC_OCI_RUNTIME`。记录上游二进制版本和 SHA256。L1 Pod 要核对当前 CRI sandbox UID、handler 与 Pod UID；直接检查加载的 `BinaryName`，因为 adapter 路径以 `/sysrunc-oci-runtime` 结尾。
+Chart 的 `ociAdapter.upstreamRuntimePath` 只显式选择默认 handler 的上游二进制；留空时继承该 handler 的 `options.BinaryName`，其他兼容 OCI handler 各自继承配置。源配置未设置 `BinaryName` 时按目标 containerd 进程的 PATH 解析 runc。宿主和内层都不假设固定路径，也不自动回退到镜像携带的 runc。安装保留 `default_runtime_name`，将兼容 handler 的已加载 CRI `BinaryName` 指向各自的 `sysrunc-oci-runtime-*` 副本，再读取相邻 `.runtime` 文件。记录每个上游二进制的版本和 SHA256。L1 Pod 要核对当前 CRI sandbox UID、handler 与 Pod UID；直接检查加载的 `BinaryName`，不只看 RuntimeClass 名称。
 
 执行 L0/L1 检查前，用明确名称、namespace 和测试 CKM 确定 L0 Server Pod。嵌套系统测试要求外层 `hostUsers:false`；普通内层 agent、admission 和应用 Pod 不继承这个要求。检查当前 L1 工作负载 UID 对应的 sandbox；`crictl pods` 可能仍列出旧 sandbox。不能用另一个 L0 Pod 代替 CKM systemd 或 Docker 工作负载证据。
 

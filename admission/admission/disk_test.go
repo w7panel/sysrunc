@@ -43,14 +43,14 @@ func TestWorkloadCreatesDiskAndInjectsTemplate(t *testing.T) {
 	require.Contains(t, annotations[AnnotationRootfsRwLayer], "rootfs/nginx")
 }
 
-func TestWorkloadRejectsDiskWithoutRuntimeBeforeCreatingPVC(t *testing.T) {
+func TestWorkloadRejectsIncompleteDiskBeforeCreatingPVC(t *testing.T) {
 	client := fake.NewSimpleClientset()
 	m := NewMutator(Config{PVCs: client.CoreV1()})
 	d := appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default", Annotations: map[string]string{AnnotationRootfsDiskSize: "1Gi"}}}
 	raw, err := json.Marshal(d)
 	require.NoError(t, err)
 	_, err = m.MutateWorkload(context.Background(), raw, "deployments", "default", false)
-	require.ErrorContains(t, err, "require an explicit supported runtimeClassName")
+	require.ErrorContains(t, err, "sysrunc.io/rootfs-disk-storage is required")
 	require.Empty(t, client.Actions())
 }
 
@@ -122,14 +122,15 @@ func TestWorkloadExpandsDiskWhenTopLevelSizeChanges(t *testing.T) {
 	require.Equal(t, "2Gi", annotations[AnnotationRootfsDiskSize])
 }
 
-func TestWorkloadRejectsFSWithoutRuntime(t *testing.T) {
+func TestWorkloadAllowsFSWithoutRuntime(t *testing.T) {
 	client := fake.NewSimpleClientset()
 	m := NewMutator(Config{PVCs: client.CoreV1()})
 	d := appsv1.Deployment{}
 	d.Spec.Template.Annotations = map[string]string{AnnotationFS: "true"}
 	raw, err := json.Marshal(d)
 	require.NoError(t, err)
-	_, err = m.MutateWorkload(context.Background(), raw, "deployments", "default", false)
-	require.ErrorContains(t, err, "require an explicit supported runtimeClassName")
+	patch, err := m.MutateWorkload(context.Background(), raw, "deployments", "default", false)
+	require.NoError(t, err)
+	require.Equal(t, "[]", string(patch))
 	require.Empty(t, client.Actions())
 }
