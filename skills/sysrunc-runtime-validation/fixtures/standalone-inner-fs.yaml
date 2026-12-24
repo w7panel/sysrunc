@@ -1,5 +1,5 @@
 # 通用验收模板：应用前设置目标 namespace、可用镜像及 StorageClass；持久化复测保留 PVC。
-# 在外层 hostUsers:false 的独立 K3s 中安装 Chart 后使用；内层 Pod 省略 hostUsers。
+# 在外层 hostUsers:false 的独立 K3s 中安装 Chart 后使用；内层 Pod 也必须 hostUsers:false。
 apiVersion: v1
 kind: Pod
 metadata:
@@ -10,7 +10,7 @@ metadata:
   annotations:
     sysrunc.io/fs: "true"
 spec:
-
+  hostUsers: false
   restartPolicy: Always
   containers:
     - name: http

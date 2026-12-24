@@ -19,11 +19,11 @@ import (
 
 func systemPod() corev1.Pod {
 	no := false
-	return corev1.Pod{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{AnnotationSystemContainer: "true"}}, Spec: corev1.PodSpec{HostUsers: &no, Containers: []corev1.Container{{Name: "app", Image: "systemd"}}}}
+	return corev1.Pod{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{AnnotationFS: "true"}}, Spec: corev1.PodSpec{HostUsers: &no, Containers: []corev1.Container{{Name: "app", Image: "systemd"}}}}
 }
 
 func TestSystemContainerAdmission(t *testing.T) {
-	for _, tc := range []string{"allowed", "denied", "review-error", "evaluation-error", "conflicting-decision", "missing-client", "host-users", "omitted-users", "privileged", "host-network", "forged-internal", "invalid-boolean", "ordinary", "controller-denied"} {
+	for _, tc := range []string{"allowed", "denied", "review-error", "evaluation-error", "conflicting-decision", "missing-client", "host-users", "omitted-users", "privileged", "host-network", "forged-internal", "removed-annotation", "invalid-boolean", "ordinary", "controller-denied"} {
 		t.Run(tc, func(t *testing.T) {
 			pod := systemPod()
 			yes := true
@@ -38,10 +38,12 @@ func TestSystemContainerAdmission(t *testing.T) {
 				pod.Spec.Containers[0].SecurityContext = &corev1.SecurityContext{Privileged: &yes}
 			case "host-network":
 				pod.Spec.HostNetwork = true
+			case "removed-annotation":
+				pod.Annotations["sysrunc.io/system-container"] = "true"
 			case "forged-internal":
 				pod.Annotations["sysrunc.io/systemd-cgroup-prepared"] = "true"
 			case "invalid-boolean":
-				pod.Annotations[AnnotationSystemContainer] = "yes"
+				pod.Annotations[AnnotationFS] = "yes"
 			case "ordinary":
 				pod.Annotations = nil
 				pod.Spec.HostUsers = nil

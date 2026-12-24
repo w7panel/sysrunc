@@ -35,7 +35,7 @@ func TestServer_routesPodResourceToMutator(t *testing.T) {
 	assertRootfsSidecarPatch(t, review.Response.Patch)
 }
 
-func TestServer_doesNotPatchHostUsersForSysruncFSPod(t *testing.T) {
+func TestServer_rejectsFSWithoutHostUsers(t *testing.T) {
 	runtimeClass := RuntimeClassSysrunc
 	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{AnnotationFS: "true"}},
@@ -50,7 +50,8 @@ func TestServer_doesNotPatchHostUsersForSysruncFSPod(t *testing.T) {
 	server.ServeHTTP(rec, req)
 	var review admissionv1.AdmissionReview
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &review))
-	require.True(t, review.Response.Allowed)
+	require.False(t, review.Response.Allowed)
+	require.Contains(t, review.Response.Result.Message, "hostUsers:false")
 	require.NotContains(t, string(review.Response.Patch), `"path":"/spec/hostUsers"`)
 }
 

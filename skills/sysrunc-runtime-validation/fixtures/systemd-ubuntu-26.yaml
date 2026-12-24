@@ -1,4 +1,4 @@
-# RBAC 开关开启时按 references/system-container-security.md 授权；此模板不自动授予 capabilities 或解除 LSM。
+# FS 同时开启系统容器权限；RBAC 开关开启时按 references/system-container-security.md 授权。
 # 通用验收模板：应用前设置目标 namespace、可用镜像及 StorageClass；持久化复测保留 PVC。
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -18,7 +18,6 @@ metadata:
   name: sysrunc-systemd-ubuntu-26
   namespace: default
   annotations:
-    sysrunc.io/system-container: "true"
     sysrunc.io/fs: "true"
     sysrunc.io/rootfs-rw-layer: '[{"name":"ubuntu","volumeName":"rootfs","path":"systemd-ubuntu-26/rootfs","persistentSpecialMounts":true}]'
 spec:
@@ -38,27 +37,7 @@ spec:
           ssh-keygen -A
           exec /sbin/init
       tty: true
-      securityContext:
-        capabilities:
-          drop: [SYS_RAWIO]
-        seccompProfile:
-          type: RuntimeDefault
-        appArmorProfile:
-          type: RuntimeDefault
-      volumeMounts:
-        - name: systemd-run
-          mountPath: /run
-        - name: systemd-lock
-          mountPath: /run/lock
   volumes:
-    - name: systemd-run
-      emptyDir:
-        medium: Memory
-        sizeLimit: 128Mi
-    - name: systemd-lock
-      emptyDir:
-        medium: Memory
-        sizeLimit: 16Mi
     - name: rootfs
       persistentVolumeClaim:
         claimName: sysrunc-systemd-ubuntu-26-rootfs

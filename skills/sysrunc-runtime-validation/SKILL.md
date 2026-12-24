@@ -18,7 +18,7 @@ description: 验证 OCI adapter 的运行时选择、宿主与内层 K3s 安装�
 
 安装器包装目标 containerd/K3s 中兼容的 `io.containerd.runc.v2` handler，保留默认 handler 名称。分别检查不指定 RuntimeClass、显式 runc、显式 crun。`ociAdapter.upstreamRuntimePath` 只覆盖默认 handler；其余 handler 继承自己的 `options.BinaryName`，缺省时按目标 containerd 进程的 PATH 解析 runc。
 
-核对已加载的 handler、wrapper、相邻 `.runtime` 文件、上游版本与哈希。普通 Pod 不应获得 FS listener。FS Pod 使用 `sysrunc.io/fs=true`，不再注入 `Localhost/sysrunc-fs.json`；核对用户 securityContext 保留、PID 1 和 exec 的 `Seccomp: 2`、真实 `sysruncfs` 挂载以及虚拟文件读写。就绪 socket 和 Ready 状态不能单独证明 FS 工作正常。
+核对已加载的 handler、wrapper、相邻 `.runtime` 文件、上游版本与哈希。普通 Pod 不应获得 FS listener。FS Pod 使用 `sysrunc.io/fs=true`，不再注入 `Localhost/sysrunc-fs.json`；按统一系统容器策略核对最终 OCI 权限、PID 1 和 exec 的 `Seccomp: 2`、真实 `sysruncfs` 挂载以及虚拟文件读写。就绪 socket 和 Ready 状态不能单独证明 FS 工作正常。
 
 启用 snapshotter 时普通 overlayfs/native handler 使用 Sysrunc snapshotter，专用 snapshotter 保留。无 rootfs 持久化的容器应走内核 overlay/bind；只有持久 rootfs 使用相应 FUSE 路径。按容器 ID 检查，不能用共享 FS 进程存在与否判断。
 
@@ -34,22 +34,17 @@ description: 验证 OCI adapter 的运行时选择、宿主与内层 K3s 安装�
 
 ## 系统容器安全验收
 
-`hostUsers:false` 的强制条件是显式开启 `sysrunc.io/system-container=true`，不是镜像名、进程名或仅配置 FS/rootfs。验收按下表区分，不能把普通 Pod 的可选配置当成系统容器的隔离豁免：
+统一注解 `sysrunc.io/fs=true` 同时开启 FS 和系统容器默认权限；必须 `hostUsers:false`，禁止 privileged 和宿主 PID/IPC/network。L0/L1 都要求本层隔离。旧 system-container 注解直接拒绝。
 
 | 场景 | 是否强制 `hostUsers:false` |
 | --- | --- |
-| `sysrunc.io/system-container=true` | 必须；L0/L1 均检查，不以外层已有用户命名空间代替 |
-| 仅 `/proc` 虚拟化：`sysrunc.io/fs=true` | 不强制 |
-| 仅 rootfs 持久化 | 不强制 |
-| 普通 Pod | 不强制 |
+| `sysrunc.io/fs=true`，含 FS + rootfs | 必须 |
+| 仅 rootfs 持久化 | 不强制，不放权 |
+| 普通 Pod | 不强制，不放权 |
 
-系统容器模式禁止所有应用、init 和临时调试容器使用 `privileged:true`，并禁止 hostPID、hostIPC、hostNetwork。仅 FS/rootfs 不触发这条新增系统容器规则；但 FS 自身仍拒绝 privileged 与 FS 同时启用。systemd、Docker、K3s 的实际启动权限需显式声明并验收，不由 adapter 自动补齐。
+按照[安全约束](references/system-container-security.md)验证 Sysbox 风格的 capabilities、AppArmor、seccomp、挂载转换与 exec。必须检查最终 OCI 和真实进程，不能只看 Pod securityContext。RBAC 开关 `admission.systemContainer.requireRBAC` 默认 false；开启时额外验证请求者的 use 授权，关闭时仍必须通过隔离检查。
 
-RBAC 授权开关 `admission.systemContainer.requireRBAC` 默认 false，允许直接添加合法注解；设为 true 时才检查额外的 `use systemcontainers.sysrunc.io` 权限。验收必须覆盖默认无授权可用、开启后未授权拒绝/授权后通过，以及两种模式下隔离规则均不放宽。
-
-按照[安全约束](references/system-container-security.md)验证显式启用、请求者 RBAC、`hostUsers:false` 和 OCI 映射。分别测试普通 systemd、仅 rootfs、授权系统容器、未授权请求、伪造内部注解和缺失隔离；检查 capabilities、AppArmor、seccomp、OOM 与 `/proc` 限制保持不变。准入失败或实际启动失败不得通过自动增加权限、取消 LSM 或删除用户命名空间绕过。
-
-本次显式安全配置的现场结果与未通过项见[验收记录](references/explicit-security-validation.md)。
+合并前的历史现场结果与未通过项见[验收记录](references/explicit-security-validation.md)。
 
 ## 测试与持久化
 

@@ -6,8 +6,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 )
 
-// validateFSSecurity leaves user profiles untouched; the OCI adapter adds
-// notifications without relaxing their restrictions.
+// Kubernetes profiles remain visible in the API; the unified FS policy is
+// applied by the OCI adapter before installing mandatory FS notifications.
 func validateFSSecurity(spec *corev1.PodSpec, sidecarInjected bool) error {
 	for _, containers := range [][]corev1.Container{spec.InitContainers, spec.Containers} {
 		for _, container := range containers {

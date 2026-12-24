@@ -20,7 +20,7 @@ spec:
         w7.cc/group-name: {{ .Release.Name | quote }}
       annotations:
         {{- if .Values.systemContainer.enabled }}
-        sysrunc.io/system-container: "true"
+        sysrunc.io/fs: "true"
         {{- end }}
         checksum/bootstrap: {{ include (print $.Template.BasePath "/bootstrap.yaml") . | sha256sum }}
         sysrunc.io/rootfs-rw-layer: {{ list (dict "name" "k3s-server" "volumeName" "system-rootfs" "path" $path "persistentSpecialMounts" true "specialPath" (list "/run/k3s")) | toJson | quote }}

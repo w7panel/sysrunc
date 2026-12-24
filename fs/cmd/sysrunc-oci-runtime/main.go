@@ -99,6 +99,11 @@ func run(args []string) error {
 			return deleteWithNestedScopeRetry(runtimePath, args, scope)
 		}
 	}
+	if at := commandIndex(args, "exec"); at >= 0 {
+		if err := prepareExecProcess(runtimePath, args, at); err != nil {
+			return err
+		}
+	}
 	return syscall.Exec(runtimePath, append([]string{runtimePath}, args...), os.Environ())
 }
 

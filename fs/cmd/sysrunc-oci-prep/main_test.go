@@ -87,7 +87,7 @@ func TestPrepareExplicitSystemdVolume(t *testing.T) {
 	bundle := t.TempDir()
 	hook := "/opt/bin/sysrunc-oci-hook"
 	spec := specs.Spec{
-		Annotations: map[string]string{oci.SystemContainerAnnotation: "true"},
+		Annotations: map[string]string{oci.FSAnnotation: "true"},
 		Process:     &specs.Process{Args: []string{"/sbin/init"}}, Linux: &specs.Linux{Namespaces: []specs.LinuxNamespace{{Type: specs.UserNamespace}, {Type: specs.CgroupNamespace}}, UIDMappings: []specs.LinuxIDMapping{{ContainerID: 0, HostID: 100000, Size: 65536}}, GIDMappings: []specs.LinuxIDMapping{{ContainerID: 0, HostID: 100000, Size: 65536}}},
 		Mounts: []specs.Mount{{Destination: "/sys/fs/cgroup", Type: "bind", Source: "/var/lib/rancher/k3s/agent/containerd/io.containerd.grpc.v1.cri/containers/abc/volumes/def"}},
 	}
@@ -111,8 +111,8 @@ func TestPrepareExplicitSystemdVolume(t *testing.T) {
 	if err := json.Unmarshal(data, &spec); err != nil {
 		t.Fatal(err)
 	}
-	// Explicit system-container preparation must not inject capabilities.
-	if spec.Mounts[0].Type != "cgroup" || spec.Annotations["sysrunc.io/systemd-cgroup-prepared"] != "true" || spec.Hooks == nil || len(spec.Hooks.Prestart) != 1 || len(spec.Hooks.Poststart) != 0 || spec.Process.Capabilities != nil {
+	// Unified FS opts into the system-container policy and mount hooks.
+	if spec.Annotations["sysrunc.io/systemd-cgroup-prepared"] != "true" || spec.Hooks == nil || len(spec.Hooks.Prestart) != 1 || len(spec.Hooks.Poststart) != 1 || spec.Process.Capabilities == nil {
 		t.Fatalf("prepared default-runc systemd spec = %+v", spec)
 	}
 	var kmsg, journald bool
@@ -170,8 +170,8 @@ func TestPrepareFSBundle(t *testing.T) {
 	hook := "/opt/bin/sysrunc-oci-hook"
 	spec := specs.Spec{
 		Annotations: map[string]string{"sysrunc.io/fs": "true"},
-		Linux:       &specs.Linux{},
-		Hooks:       &specs.Hooks{Prestart: []specs.Hook{{Path: "/existing", Args: []string{"/existing"}}}},
+		Process:     &specs.Process{}, Linux: isolatedLinux(),
+		Hooks: &specs.Hooks{Prestart: []specs.Hook{{Path: "/existing", Args: []string{"/existing"}}}},
 	}
 	data, err := json.Marshal(spec)
 	if err != nil {
@@ -294,7 +294,7 @@ func TestPrepareRootfsOnlyBundle(t *testing.T) {
 func TestPrepareCreateBundleMountsBeforeStart(t *testing.T) {
 	bundle := t.TempDir()
 	hook := "/opt/bin/sysrunc-oci-hook"
-	spec := specs.Spec{Annotations: map[string]string{"sysrunc.io/fs": "true"}, Linux: &specs.Linux{}}
+	spec := specs.Spec{Annotations: map[string]string{"sysrunc.io/fs": "true"}, Process: &specs.Process{}, Linux: isolatedLinux()}
 	data, err := json.Marshal(spec)
 	if err != nil {
 		t.Fatal(err)
@@ -320,7 +320,7 @@ func TestPrepareCreateBundleMountsBeforeStart(t *testing.T) {
 
 func TestPrepareRejectsUnisolatedSystemContainerBeforeWriting(t *testing.T) {
 	for _, annotations := range []map[string]string{
-		{oci.SystemContainerAnnotation: "true"},
+		{oci.FSAnnotation: "true"},
 		{"sysrunc.io/nested-system-container": "true"},
 		{"sysrunc.io/systemd-cgroup-prepared": "true"},
 	} {
@@ -366,4 +366,8 @@ func TestPrepareDiscardsForgedSpecialMountHandoff(t *testing.T) {
 	if spec.Annotations["sysrunc.io/persistent-special"] != "" || spec.Hooks != nil {
 		t.Fatal("forged handoff reached mount hook")
 	}
+}
+
+func isolatedLinux() *specs.Linux {
+	return &specs.Linux{Namespaces: []specs.LinuxNamespace{{Type: specs.UserNamespace}, {Type: specs.CgroupNamespace}}, UIDMappings: []specs.LinuxIDMapping{{ContainerID: 0, HostID: 100000, Size: 65536}}, GIDMappings: []specs.LinuxIDMapping{{ContainerID: 0, HostID: 100000, Size: 65536}}}
 }

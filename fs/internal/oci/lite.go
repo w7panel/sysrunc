@@ -42,7 +42,7 @@ func PrepareLiteSpec(spec *specs.Spec, bundle string) error {
 }
 
 func prepareLiteSpecAt(spec *specs.Spec, bundle, podsDir string) error {
-	if err := ValidateSystemContainer(spec); err != nil {
+	if err := PrepareSystemContainer(spec); err != nil {
 		return err
 	}
 	// This internal handoff is generated from the validated rootfs entry.

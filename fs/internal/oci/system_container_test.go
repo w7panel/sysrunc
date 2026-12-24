@@ -15,7 +15,7 @@ func TestSystemContainerPolicy(t *testing.T) {
 	for _, name := range []string{"explicit", "ordinary-systemd", "missing-userns", "host-root-map", "missing-gid-map", "host-cgroup", "forged-internal", "invalid-boolean", "host-userns-path", "empty-boolean"} {
 		t.Run(name, func(t *testing.T) {
 			score := 999
-			spec := &specs.Spec{Annotations: map[string]string{SystemContainerAnnotation: "true"}, Process: &specs.Process{Args: []string{"/sbin/init"}, ApparmorProfile: "cri-default", NoNewPrivileges: true, OOMScoreAdj: &score, Capabilities: &specs.LinuxCapabilities{Bounding: []string{"CAP_CHOWN"}, Effective: []string{"CAP_CHOWN"}}}, Linux: isolatedSystemLinux()}
+			spec := &specs.Spec{Annotations: map[string]string{FSAnnotation: "true"}, Process: &specs.Process{Args: []string{"/sbin/init"}, ApparmorProfile: "cri-default", NoNewPrivileges: true, OOMScoreAdj: &score, Capabilities: &specs.LinuxCapabilities{Bounding: []string{"CAP_CHOWN"}, Effective: []string{"CAP_CHOWN"}}}, Linux: isolatedSystemLinux()}
 			spec.Linux.MaskedPaths = []string{"/proc/kcore"}
 			spec.Linux.ReadonlyPaths = []string{"/proc/sys"}
 			spec.Linux.Seccomp = &specs.LinuxSeccomp{DefaultAction: specs.ActErrno}
@@ -24,7 +24,7 @@ func TestSystemContainerPolicy(t *testing.T) {
 			case "explicit":
 				wantErr = false
 			case "ordinary-systemd":
-				delete(spec.Annotations, SystemContainerAnnotation)
+				delete(spec.Annotations, FSAnnotation)
 				wantErr = false
 			case "missing-userns":
 				spec.Linux.Namespaces = spec.Linux.Namespaces[1:]
@@ -39,9 +39,9 @@ func TestSystemContainerPolicy(t *testing.T) {
 			case "host-userns-path":
 				spec.Linux.Namespaces[0].Path = "/proc/self/ns/user"
 			case "empty-boolean":
-				spec.Annotations[SystemContainerAnnotation] = ""
+				spec.Annotations[FSAnnotation] = ""
 			case "invalid-boolean":
-				spec.Annotations[SystemContainerAnnotation] = "yes"
+				spec.Annotations[FSAnnotation] = "yes"
 			}
 			before, _ := json.Marshal(spec)
 			err := ValidateSystemContainer(spec)
@@ -78,7 +78,7 @@ func TestSystemdWithoutOptInPreservesMounts(t *testing.T) {
 	if string(before) != string(after) {
 		t.Fatal("ordinary systemd spec changed")
 	}
-	spec.Annotations = map[string]string{SystemContainerAnnotation: "true"}
+	spec.Annotations = map[string]string{FSAnnotation: "true"}
 	spec.Mounts[0].Options = []string{"ro"}
 	if PrepareSystemdCgroup(spec) {
 		t.Fatal("read-only mount broadened")
@@ -86,7 +86,7 @@ func TestSystemdWithoutOptInPreservesMounts(t *testing.T) {
 }
 
 func TestSystemContainerSandboxValidatesUserIsolationWithoutApplicationCgroup(t *testing.T) {
-	spec := &specs.Spec{Annotations: map[string]string{SystemContainerAnnotation: "true", "io.kubernetes.cri.container-type": "sandbox"}, Process: &specs.Process{Args: []string{"/pause"}}, Linux: isolatedSystemLinux()}
+	spec := &specs.Spec{Annotations: map[string]string{FSAnnotation: "true", "io.kubernetes.cri.container-type": "sandbox"}, Process: &specs.Process{Args: []string{"/pause"}}, Linux: isolatedSystemLinux()}
 	spec.Linux.Namespaces = spec.Linux.Namespaces[:1]
 	if err := ValidateSystemContainer(spec); err != nil {
 		t.Fatal(err)

@@ -855,7 +855,7 @@ func testOCIRealFuseRuntimeWithIdle(t *testing.T, binDir, probe, runtimeEnv, sec
 	spec.Hooks = nil
 	spec.Annotations = map[string]string{"sysrunc.io/fs": "true"}
 	if security == "nested-system" {
-		spec.Annotations["sysrunc.io/system-container"] = "true"
+		spec.Annotations["sysrunc.io/fs"] = "true"
 		spec.Linux.Namespaces = append(spec.Linux.Namespaces, specs.LinuxNamespace{Type: specs.UserNamespace})
 		spec.Linux.UIDMappings = []specs.LinuxIDMapping{{ContainerID: 0, HostID: 100000, Size: 65536}}
 		spec.Linux.GIDMappings = []specs.LinuxIDMapping{{ContainerID: 0, HostID: 100000, Size: 65536}}

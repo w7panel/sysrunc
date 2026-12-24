@@ -6,7 +6,7 @@ image:
   pullPolicy: IfNotPresent
 imagePullSecrets: []
 runtimeClassName: ""
-# 系统容器必须由使用者显式开启并获得准入授权；权限由 securityContext 单独声明。
+# 开启统一 FS/系统容器注解，adapter 默认放权；必须 hostUsers:false，RBAC 开关开启时另需授权。
 systemContainer:
   enabled: false
 securityContext: {}

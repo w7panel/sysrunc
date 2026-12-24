@@ -22,7 +22,7 @@ func TestPrepareSystemdCgroupOnlyReplacesCRIImageVolume(t *testing.T) {
 		{"explicit pod volume", "/sbin/init", "/var/lib/kubelet/pods/abc/volumes/data", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			spec := &specs.Spec{Annotations: map[string]string{SystemContainerAnnotation: "true"}, Process: &specs.Process{Args: []string{tc.command}}, Linux: isolatedSystemLinux(), Mounts: []specs.Mount{{Destination: "/sys/fs/cgroup", Source: tc.source, Type: "bind", Options: []string{"rbind", "rw"}}}}
+			spec := &specs.Spec{Annotations: map[string]string{FSAnnotation: "true"}, Process: &specs.Process{Args: []string{tc.command}}, Linux: isolatedSystemLinux(), Mounts: []specs.Mount{{Destination: "/sys/fs/cgroup", Source: tc.source, Type: "bind", Options: []string{"rbind", "rw"}}}}
 			if got := PrepareSystemdCgroup(spec); got != tc.want {
 				t.Fatalf("prepared = %v, want %v", got, tc.want)
 			}

@@ -6,7 +6,6 @@ metadata:
   name: oowy-rocky-proc-systemd-fresh
   namespace: default
   annotations:
-    sysrunc.io/system-container: "true"
     sysrunc.io/fs: "true"
 spec:
 
@@ -28,7 +27,6 @@ metadata:
   name: oowy-ubuntu-proc-systemd-fresh
   namespace: default
   annotations:
-    sysrunc.io/system-container: "true"
     sysrunc.io/fs: "true"
 spec:
 

@@ -19,7 +19,7 @@ func TestRouteResolverPreservesClassAndNodeAffinity(t *testing.T) {
 		&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "unready"}},
 	)
 	m := NewMutator(Config{Routes: &RouteResolver{Client: client}})
-	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{AnnotationFS: "true"}}, Spec: corev1.PodSpec{RuntimeClassName: &class.Name, Containers: []corev1.Container{{Name: "app"}}}}
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{AnnotationFS: "true"}}, Spec: corev1.PodSpec{HostUsers: new(bool), RuntimeClassName: &class.Name, Containers: []corev1.Container{{Name: "app"}}}}
 	mutated, err := m.Mutate(context.Background(), pod)
 	if err != nil {
 		t.Fatal(err)
@@ -60,7 +60,7 @@ func TestRuncAndCrunRuntimeClassesSelectTheirOwnHandlers(t *testing.T) {
 	m := NewMutator(Config{Routes: &RouteResolver{Client: fake.NewSimpleClientset(objects...)}})
 	for _, class := range classes {
 		t.Run(class.Name, func(t *testing.T) {
-			pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{AnnotationFS: "true"}}, Spec: corev1.PodSpec{RuntimeClassName: &class.Name, Containers: []corev1.Container{{Name: "app"}}}}
+			pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{AnnotationFS: "true"}}, Spec: corev1.PodSpec{HostUsers: new(bool), RuntimeClassName: &class.Name, Containers: []corev1.Container{{Name: "app"}}}}
 			mutated, err := m.Mutate(context.Background(), pod)
 			if err != nil || *mutated.Spec.RuntimeClassName != class.Name {
 				t.Fatalf("runtime class changed: %v", err)
@@ -79,7 +79,7 @@ func TestDefaultRouteAndUnsupportedClass(t *testing.T) {
 		&nodev1.RuntimeClass{ObjectMeta: metav1.ObjectMeta{Name: "kata"}, Handler: "kata-qemu"},
 	)
 	m := NewMutator(Config{Routes: &RouteResolver{Client: client}})
-	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{AnnotationFS: "true"}}, Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "app"}}}}
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{AnnotationFS: "true"}}, Spec: corev1.PodSpec{HostUsers: new(bool), Containers: []corev1.Container{{Name: "app"}}}}
 	mutated, err := m.Mutate(context.Background(), pod)
 	if err != nil || mutated.Spec.RuntimeClassName != nil {
 		t.Fatalf("default class changed: %v %+v", err, mutated.Spec.RuntimeClassName)

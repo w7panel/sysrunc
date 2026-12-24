@@ -233,7 +233,7 @@ func TestSystemContainerOptInForwardedByEveryWrappedHandler(t *testing.T) {
 		annotations := handler["pod_annotations"].([]any)
 		found := false
 		for _, key := range annotations {
-			found = found || key == "sysrunc.io/system-container"
+			found = found || key == "sysrunc.io/fs"
 		}
 		if !found {
 			t.Fatalf("%s lost explicit opt-in", binary)

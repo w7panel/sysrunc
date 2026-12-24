@@ -155,9 +155,9 @@ func (m *Mutator) routePod(ctx context.Context, spec *corev1.PodSpec) error {
 }
 
 func hasManagedAnnotations(annotations map[string]string) bool {
-	for _, key := range []string{AnnotationSystemContainer, AnnotationRootfsRwLayer, AnnotationRootfsSpecialMounts, AnnotationRootfsDiskSize, AnnotationRootfsDiskStorage, AnnotationRootfsDiskVolume, AnnotationFS, AnnotationTicker} {
+	for _, key := range []string{AnnotationRootfsRwLayer, AnnotationRootfsSpecialMounts, AnnotationRootfsDiskSize, AnnotationRootfsDiskStorage, AnnotationRootfsDiskVolume, AnnotationFS, AnnotationTicker} {
 		if value, present := annotations[key]; present && strings.TrimSpace(value) != "" {
-			if (key == AnnotationSystemContainer || key == AnnotationRootfsRwLayer || key == AnnotationFS || key == AnnotationTicker) && value == "false" {
+			if (key == AnnotationRootfsRwLayer || key == AnnotationFS || key == AnnotationTicker) && value == "false" {
 				continue
 			}
 			return true

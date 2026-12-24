@@ -250,7 +250,7 @@ func ForwardedHandler(original map[string]any, wrapper string) (map[string]any, 
 	}
 	table(handler, "options")["BinaryName"] = wrapper
 	annotations, _ := handler["pod_annotations"].([]any)
-	for _, key := range []string{"sysrunc.io/system-container", "sysrunc.io/rootfs-rw-layer", "sysrunc.io/rootfs-specialmounts", "sysrunc.io/fs", "sysrunc.io/ticker"} {
+	for _, key := range []string{"sysrunc.io/rootfs-rw-layer", "sysrunc.io/rootfs-specialmounts", "sysrunc.io/fs", "sysrunc.io/ticker"} {
 		found := false
 		for _, value := range annotations {
 			found = found || value == key

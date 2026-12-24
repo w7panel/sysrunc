@@ -6,7 +6,7 @@ Webhook 处理显式设置 FS、rootfs、系统盘、特殊挂载、ticker 注�
 
 设置 `sysrunc.io/fs: "true"` 后，OCI adapter 在创建应用容器前将通知规则合并到 OCI spec，配置 listener，并由上游运行时安装过滤器和移交 FD。无需 `sysrunc.io/seccomp-profile` 注解，也不再向 Pod 或容器注入 `Localhost/sysrunc-fs.json`。FS 启动不再生成 kubelet profile 文件；`--seccomp-profile-root` 参数已移除。
 
-Admission 保留用户已有的 Pod、应用和 init 容器 seccompProfile。adapter 只把原策略无条件允许的目标 syscall 改为通知，保留拒绝规则、参数限制和默认动作；其他 listener 与 FS 冲突时启动失败。通知目标包括 `mount`、`umount2`、`sysinfo`、`openat`、`openat2`、`statx` 和 `getdents64`。受限 profile 可能禁止工作负载需要的操作，不会为了让其启动而自动放宽策略。
+Admission 保留 API 中的 seccompProfile 字段；统一 FS 模式下，adapter 先按 Sysbox 系统容器允许列表调整 OCI seccomp，再合并 FS notification。允许列表内的拒绝与参数限制会被调整；列表外规则保留。其他 listener 与 FS 冲突时启动失败。通知目标包括 `mount`、`umount2`、`sysinfo`、`openat`、`openat2`、`statx` 和 `getdents64`。最终安全设置应以 OCI spec 和进程检查为准。
 
 启用 FS 时，Admission 拒绝 privileged 容器及有效 seccompProfile 为 `Unconfined` 的容器，避免与请求的通知机制冲突。无 FS 的容器维持原策略。只使用 rootfs 的 sidecar 不安装 FS listener。
 
@@ -200,3 +200,7 @@ From the repository root:
 ```bash
 make build
 ```
+
+## 统一 FS 系统容器模式
+
+`sysrunc.io/fs: "true"` 同时开启 FS 与 Sysbox 风格的默认系统容器权限，必须显式 `hostUsers:false`，禁止 privileged 与宿主命名空间。旧 `sysrunc.io/system-container` 注解拒绝使用。rootfs-only 保持独立，不放权、不强制用户命名空间。RBAC 额外授权仍由默认关闭的 `admission.systemContainer.requireRBAC` 控制。最终 OCI 权限与 API 原始 securityContext 可能不同，详见[策略](../skills/sysrunc-runtime-validation/references/system-container-security.md)。

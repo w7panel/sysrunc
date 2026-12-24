@@ -43,7 +43,7 @@ metadata:
   annotations:
     sysrunc.io/fs: "true"
 spec:
-
+  hostUsers: false
   runtimeClassName: crun
   restartPolicy: Always
   containers:

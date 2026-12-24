@@ -8,21 +8,22 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const SystemContainerAnnotation = "sysrunc.io/system-container"
-
 func SystemContainerEnabled(spec *specs.Spec) bool {
-	return spec.Annotations[SystemContainerAnnotation] == "true" && !systemContainerSandbox(spec)
+	return spec.Annotations[FSAnnotation] == "true" && !systemContainerSandbox(spec)
 }
 
 // ValidateSystemContainer fails closed before any bundle or host-side changes.
 // An inherited host namespace is never a substitute for Pod user isolation.
 func ValidateSystemContainer(spec *specs.Spec) error {
+	if _, ok := spec.Annotations["sysrunc.io/system-container"]; ok {
+		return fmt.Errorf("use sysrunc.io/fs instead of removed system-container annotation")
+	}
 	if _, ok := spec.Annotations["sysrunc.io/nested-system-container"]; ok {
 		return fmt.Errorf("obsolete internal nested-system-container annotation is forbidden")
 	}
-	raw, exists := spec.Annotations[SystemContainerAnnotation]
+	raw, exists := spec.Annotations[FSAnnotation]
 	if exists && raw != "false" && raw != "true" {
-		return fmt.Errorf("%s must be true or false", SystemContainerAnnotation)
+		return fmt.Errorf("%s must be true or false", FSAnnotation)
 	}
 	if raw != "true" {
 		if spec.Annotations[liteSystemdCgroupAnnotation] != "" {

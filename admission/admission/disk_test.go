@@ -127,6 +127,7 @@ func TestWorkloadAllowsFSWithoutRuntime(t *testing.T) {
 	m := NewMutator(Config{PVCs: client.CoreV1()})
 	d := appsv1.Deployment{}
 	d.Spec.Template.Annotations = map[string]string{AnnotationFS: "true"}
+	d.Spec.Template.Spec.HostUsers = new(bool)
 	raw, err := json.Marshal(d)
 	require.NoError(t, err)
 	patch, err := m.MutateWorkload(context.Background(), raw, "deployments", "default", false)

@@ -44,8 +44,10 @@ func TestHookRegistersThenMountsAfterOCIProcessStarts(t *testing.T) {
 	spec := specs.Spec{
 		Annotations: map[string]string{"sysrunc.io/fs": "true", "sysrunc.io/ticker": "true"},
 		Hostname:    "nested",
+		Process:     &specs.Process{},
 		Root:        &specs.Root{Readonly: true},
 		Linux: &specs.Linux{
+			Namespaces:    []specs.LinuxNamespace{{Type: specs.UserNamespace}, {Type: specs.CgroupNamespace}},
 			UIDMappings:   []specs.LinuxIDMapping{{HostID: 100000, Size: 65536}},
 			GIDMappings:   []specs.LinuxIDMapping{{HostID: 100000, Size: 65536}},
 			ReadonlyPaths: []string{"/proc/sys"},

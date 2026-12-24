@@ -11,17 +11,15 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-const AnnotationSystemContainer = "sysrunc.io/system-container"
-
 func validateSystemContainer(annotations map[string]string, spec *corev1.PodSpec) error {
-	for _, key := range []string{"sysrunc.io/nested-system-container", "sysrunc.io/systemd-cgroup-prepared", "sysrunc.io/persistent-special"} {
+	for _, key := range []string{"sysrunc.io/system-container", "sysrunc.io/nested-system-container", "sysrunc.io/systemd-cgroup-prepared", "sysrunc.io/persistent-special"} {
 		if _, ok := annotations[key]; ok {
 			return fmt.Errorf("internal annotation %s is forbidden", key)
 		}
 	}
-	raw, exists := annotations[AnnotationSystemContainer]
+	raw, exists := annotations[AnnotationFS]
 	if exists && raw != "true" && raw != "false" {
-		return fmt.Errorf("%s must be true or false", AnnotationSystemContainer)
+		return fmt.Errorf("%s must be true or false", AnnotationFS)
 	}
 	if raw != "true" {
 		return nil
@@ -74,10 +72,10 @@ func (s *Server) authorizeSystemContainer(ctx context.Context, request *admissio
 		annotations, spec = template.Annotations, template.Spec
 		// System-container intent belongs to the template only, never an inferred
 		// workload-level setting that could evade checks on an intermediate object.
-		if _, ok := workload.Metadata.Annotations[AnnotationSystemContainer]; ok {
-			return fmt.Errorf("put %s on the Pod template", AnnotationSystemContainer)
+		if _, ok := workload.Metadata.Annotations[AnnotationFS]; ok {
+			return fmt.Errorf("put %s on the Pod template", AnnotationFS)
 		}
-		for _, key := range []string{"sysrunc.io/nested-system-container", "sysrunc.io/systemd-cgroup-prepared", "sysrunc.io/persistent-special"} {
+		for _, key := range []string{"sysrunc.io/system-container", "sysrunc.io/nested-system-container", "sysrunc.io/systemd-cgroup-prepared", "sysrunc.io/persistent-special"} {
 			if _, ok := workload.Metadata.Annotations[key]; ok {
 				return fmt.Errorf("internal annotation %s is forbidden", key)
 			}
@@ -86,7 +84,7 @@ func (s *Server) authorizeSystemContainer(ctx context.Context, request *admissio
 	if err := validateSystemContainer(annotations, &spec); err != nil {
 		return err
 	}
-	if annotations[AnnotationSystemContainer] != "true" || !s.mutator.systemContainerRequireRBAC {
+	if annotations[AnnotationFS] != "true" || !s.mutator.systemContainerRequireRBAC {
 		return nil
 	}
 	if s.mutator.authorization == nil || request.Namespace == "" || request.UserInfo.Username == "" {

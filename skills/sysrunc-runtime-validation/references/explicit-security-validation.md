@@ -1,5 +1,7 @@
 # 显式安全配置验收记录
 
+> 历史记录：以下结果基于合并前的分离开关，不代表当前统一 FS 放权策略已通过现场验证。
+
 ## 2026-12-24：宿主层验证
 
 代码基线 `3b108a8`，验收镜像 `w7panel-sysrunc:it-explicit-security-v3-20261224`，digest `sha256:55d0a9fa67d5a98dd6b86980127d0c1716c5f250b1ba960e898eb9d642db3548`。核对节点 FS、OCI prep/runtime 二进制哈希与构建产物一致；sysrunc、FS、FD broker、snapshotter、宿主 K3s 服务均 active。最终 RBAC 开关为 false。

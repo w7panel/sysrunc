@@ -119,7 +119,7 @@ func TestMutator_allowsHostUsersTrueForSysrunc(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func TestMutator_sysruncFSDoesNotSetHostUsers(t *testing.T) {
+func TestMutator_FSRequiresExplicitHostUsers(t *testing.T) {
 	runtimeClass := admission.RuntimeClassSysrunc
 	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{admission.AnnotationFS: "true"}},
@@ -129,13 +129,13 @@ func TestMutator_sysruncFSDoesNotSetHostUsers(t *testing.T) {
 		},
 	}
 	mutated, err := newTestMutator().Mutate(context.Background(), pod)
-	require.NoError(t, err)
+	require.ErrorContains(t, err, "hostUsers:false")
 	require.Nil(t, mutated.Spec.HostUsers)
 }
 
 func TestMutator_FSDoesNotInjectSeccompProfile(t *testing.T) {
 	runtimeClass := admission.RuntimeClassSysrunc
-	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{admission.AnnotationFS: "true"}}, Spec: corev1.PodSpec{RuntimeClassName: &runtimeClass, InitContainers: []corev1.Container{{Name: "init"}}, Containers: []corev1.Container{{Name: "app"}}}}
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{admission.AnnotationFS: "true"}}, Spec: corev1.PodSpec{HostUsers: new(bool), RuntimeClassName: &runtimeClass, InitContainers: []corev1.Container{{Name: "init"}}, Containers: []corev1.Container{{Name: "app"}}}}
 	mutator := newTestMutator()
 	mutated, err := mutator.Mutate(context.Background(), pod)
 	require.NoError(t, err)
@@ -157,7 +157,7 @@ func TestMutator_preservesFSSecurityProfiles(t *testing.T) {
 					path := "custom.json"
 					profile.LocalhostProfile = &path
 				}
-				pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{admission.AnnotationFS: "true"}}, Spec: corev1.PodSpec{RuntimeClassName: &runtimeClass, InitContainers: []corev1.Container{{Name: "init"}}, Containers: []corev1.Container{{Name: "app"}}}}
+				pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{admission.AnnotationFS: "true"}}, Spec: corev1.PodSpec{HostUsers: new(bool), RuntimeClassName: &runtimeClass, InitContainers: []corev1.Container{{Name: "init"}}, Containers: []corev1.Container{{Name: "app"}}}}
 				switch level {
 				case "pod":
 					pod.Spec.SecurityContext = &corev1.PodSecurityContext{SeccompProfile: profile}
@@ -179,7 +179,7 @@ func TestMutator_rejectsFSUnconfinedAndPrivileged(t *testing.T) {
 	privileged := true
 	for _, sc := range []*corev1.SecurityContext{{Privileged: &privileged}, {SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeUnconfined}}} {
 		for _, init := range []bool{false, true} {
-			pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{admission.AnnotationFS: "true"}}, Spec: corev1.PodSpec{RuntimeClassName: &runtimeClass, Containers: []corev1.Container{{Name: "app"}}}}
+			pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{admission.AnnotationFS: "true"}}, Spec: corev1.PodSpec{HostUsers: new(bool), RuntimeClassName: &runtimeClass, Containers: []corev1.Container{{Name: "app"}}}}
 			if init {
 				pod.Spec.InitContainers = []corev1.Container{{Name: "init", SecurityContext: sc}}
 			} else {
@@ -192,7 +192,7 @@ func TestMutator_rejectsFSUnconfinedAndPrivileged(t *testing.T) {
 			require.NoError(t, err)
 		}
 	}
-	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{admission.AnnotationFS: "true"}}, Spec: corev1.PodSpec{RuntimeClassName: &runtimeClass, SecurityContext: &corev1.PodSecurityContext{SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeUnconfined}}, Containers: []corev1.Container{{Name: "app"}}}}
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{admission.AnnotationFS: "true"}}, Spec: corev1.PodSpec{HostUsers: new(bool), RuntimeClassName: &runtimeClass, SecurityContext: &corev1.PodSecurityContext{SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeUnconfined}}, Containers: []corev1.Container{{Name: "app"}}}}
 	_, err := newTestMutator().Mutate(context.Background(), pod)
 	require.ErrorContains(t, err, "Unconfined")
 	pod.Spec.Containers[0].SecurityContext = &corev1.SecurityContext{SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault}}
