@@ -54,7 +54,7 @@ EOF
 }
 
 @test "发布路由标签时原子保留已有能力并移除失效路由" {
-  NODE_NAME=server1
+  NODE_NAME=test-node
   printf '{"defaultHandler":"runc","routes":[{"handler":"runc","wrapper":"/usr/bin/adapter"}]}' > "$sysrunc_route_state"
   kubectl() {
     if [[ "$1" == get ]]; then
@@ -82,7 +82,6 @@ EOF
   sysrunc_upstream_runtime=/usr/bin/runc
   copy_sysrunc_to_host
   [ "$(cat "$host_bin/sysrunc-oci-runtime.runtime")" = /usr/bin/runc ]
-  [ "$(selected_host_runtime_binary)" = "$host_bin/sysrunc-oci-runtime" ]
   config_k3s_containerd_for_sysrunc
   grep -Fq "BinaryName = \"$host_bin/sysrunc-oci-runtime\"" "$host_k3s_containerd_conf_template"
   sysrunc_upstream_runtime=""
@@ -97,7 +96,6 @@ EOF
   copy_sysrunc_to_host
   [ -x "$host_bin/sysrunc" ]
   [ "$(cat "$host_bin/sysrunc-oci-runtime.runtime")" = "$host_bin/sysrunc" ]
-  [ "$(selected_host_runtime_binary)" = "$host_bin/sysrunc-oci-runtime" ]
 }
 
 @test "packaged runtime route is recalculated after the host copy" {
@@ -299,11 +297,10 @@ EOF
 }
 
 @test "unit-only update preserves sysrunc Pods while a binary update refreshes them" {
-  NODE_NAME=server1
+  NODE_NAME=test-node
   runtime_precheck() { :; }
   systemctl() { return 0; }
   kubectl() { :; }
-  is_kernel_upgraded() { return 1; }
   is_sysrunc_upgraded() { return 1; }
   is_sysrunc_config_changed() { return 1; }
   is_sysrunc_artifact_changed() { return 1; }
@@ -328,11 +325,10 @@ EOF
 }
 
 @test "version bump with FS-only binary change preserves sysrunc Pods" {
-  NODE_NAME=server1
+  NODE_NAME=test-node
   runtime_precheck() { :; }
   systemctl() { return 0; }
   kubectl() { :; }
-  is_kernel_upgraded() { return 1; }
   is_sysrunc_upgraded() { return 0; }
   is_sysrunc_config_changed() { return 1; }
   is_sysrunc_unit_changed() { return 1; }
@@ -394,13 +390,13 @@ EOF
 }
 
 @test "runtime refresh deletes only annotated Pods on the target node" {
-  NODE_NAME=server1
+  NODE_NAME=test-node
   cat > "$test_root/pods.json" <<'EOF'
 {"items":[
-  {"metadata":{"name":"old","namespace":"business"},"spec":{"nodeName":"server1","runtimeClassName":"sysbox-runc"}},
-  {"metadata":{"name":"new","namespace":"integration","annotations":{"sysrunc.io/fs":"true"}},"spec":{"nodeName":"server1","runtimeClassName":"crun"}},
-  {"metadata":{"name":"other-node","namespace":"integration","annotations":{"sysrunc.io/fs":"true"}},"spec":{"nodeName":"server2"}},
-  {"metadata":{"name":"plain","namespace":"integration"},"spec":{"nodeName":"server1"}}
+  {"metadata":{"name":"old","namespace":"business"},"spec":{"nodeName":"test-node","runtimeClassName":"sysbox-runc"}},
+  {"metadata":{"name":"new","namespace":"integration","annotations":{"sysrunc.io/fs":"true"}},"spec":{"nodeName":"test-node","runtimeClassName":"crun"}},
+  {"metadata":{"name":"other-node","namespace":"integration","annotations":{"sysrunc.io/fs":"true"}},"spec":{"nodeName":"other-node"}},
+  {"metadata":{"name":"plain","namespace":"integration"},"spec":{"nodeName":"test-node"}}
 ]}
 EOF
   kubectl() {
@@ -414,37 +410,6 @@ EOF
   [ "$(cat "$test_root/deleted")" = 'delete pod/new -n integration --grace-period=1 --wait=false' ]
 }
 
-@test "FS upgrade drain check ignores legacy Sysbox Pods" {
-  NODE_NAME=server1
-  kubectl() {
-    cat <<'EOF'
-{"items":[{"metadata":{"name":"business","namespace":"business"},"spec":{"nodeName":"server1","runtimeClassName":"sysbox-runc"}}]}
-EOF
-  }
-  precheck_fs_upgrade() { fs_mounts_present=false; }
-  systemctl() { return 0; }
-  verify_legacy_fs_drained
-}
-
-@test "FS migration refuses to touch Sysbox Pods when no host sysrunc Pod exists" {
-  NODE_NAME=server1
-  host_run="$test_root/run"
-  mkdir -p "$host_run"
-  kubectl() {
-    if [ "$1" = get ]; then
-      cat <<'EOF'
-{"items":[{"metadata":{"name":"business","namespace":"business"},"spec":{"nodeName":"server1","runtimeClassName":"sysbox-runc"}}]}
-EOF
-    else
-      printf '%s\n' "$*" >> "$test_root/mutations"
-    fi
-  }
-  run migrate_legacy_fs_pods
-  [ "$status" -ne 0 ]
-  [[ "$output" == *'refusing automatic migration'* ]]
-  [ ! -e "$test_root/mutations" ]
-}
-
 @test "empty FS checkpoint does not trigger Pod migration" {
   host_run="$test_root/run"
   mkdir -p "$host_run/sysrunc"
@@ -455,7 +420,6 @@ EOF
     return 0
   }
   precheck_fs_upgrade
-  [ "$legacy_fs_migration_required" = false ]
 }
 
 @test "live FD broker permits FS upgrade with an empty systemd FD store" {
@@ -483,7 +447,6 @@ EOF
 
   precheck_fs_upgrade
   [ "$fs_mounts_present" = true ]
-  [ "$legacy_fs_migration_required" = false ]
 
   fs_fd_broker_listener_count() { printf '0\n'; }
   run precheck_fs_upgrade
@@ -529,7 +492,6 @@ EOF
 
   precheck_fs_upgrade
   [ "$fs_mounts_present" = true ]
-  [ "$legacy_fs_migration_required" = false ]
 }
 
 @test "installer rejects an active wrapper with a failed FS or FD broker" {
@@ -574,4 +536,39 @@ EOF
   sysrunc_snapshotter_enabled=true
   systemctl() { return 0; }
   start_sysrunc
+}
+
+@test "不支持的 CRI 在变更宿主前被拒绝" {
+  k8s_runtime=cri-o
+  run runtime_precheck
+  [ "$status" -ne 0 ]
+  [[ "$output" == *'containerd or K3s is required'* ]]
+}
+
+@test "不可恢复的存活 FUSE 会话禁止自动迁移" {
+  host_run="$test_root/run"
+  mkdir -p "$host_run"
+  nsenter() {
+    case "$*" in
+      *" sh -c "*) printf 'present\n' ;;
+      *"cat /proc/123/cmdline"*) printf '/usr/bin/sysrunc-fs\000' ;;
+      *"cat /proc/123/environ"*) printf 'PATH=/usr/bin\000' ;;
+      *"test -r /proc/123/environ"*) return 0 ;;
+      *) return 1 ;;
+    esac
+  }
+  systemctl() {
+    case "$*" in
+      *"-p MainPID"*) printf '123\n' ;;
+      *"-p FileDescriptorStorePreserve"*) printf 'no\n' ;;
+      *"-p "*) printf '0\n' ;;
+      is-active*) return 0 ;;
+      *) echo mutation >> "$test_root/mutations" ;;
+    esac
+  }
+  kubectl() { echo mutation >> "$test_root/mutations"; }
+  run precheck_fs_upgrade
+  [ "$status" -ne 0 ]
+  [[ "$output" == *'cannot preserve active sessions'* ]]
+  [ ! -e "$test_root/mutations" ]
 }

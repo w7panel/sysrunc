@@ -386,26 +386,6 @@ func writeMaxIntToFs(curr, new []byte) (bool, error) {
 	return newInt > currInt, nil
 }
 
-// writeMinIntToFs interprets the given data as 64-bit signed integers and
-// returns true if new < curr; meant to be used at the 'wrCondition' argument in
-// writeFs()
-func writeMinIntToFs(curr, new []byte) (bool, error) {
-
-	newStr := strings.TrimSpace(string(new))
-	newInt, err := strconv.ParseInt(newStr, 10, 64)
-	if err != nil {
-		return false, err
-	}
-
-	currStr := strings.TrimSpace(string(curr))
-	currInt, err := strconv.ParseInt(currStr, 10, 64)
-	if err != nil {
-		return false, err
-	}
-
-	return newInt < currInt, nil
-}
-
 // checkIntRange interprets the given data as an integer and checks if it's
 // within the given range (inclusive).
 func checkIntRange(data []byte, min, max int) bool {
@@ -425,15 +405,6 @@ func checkIntRange(data []byte, min, max int) bool {
 func padRight(str, pad string, length int) string {
 	for {
 		str += pad
-		if len(str) > length {
-			return str[0:length]
-		}
-	}
-}
-
-func padLeft(str, pad string, length int) string {
-	for {
-		str = pad + str
 		if len(str) > length {
 			return str[0:length]
 		}

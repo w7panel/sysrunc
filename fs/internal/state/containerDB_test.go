@@ -30,7 +30,7 @@ import (
 	"github.com/w7panel/sysrunc/fs/internal/mocks"
 	"github.com/w7panel/sysrunc/fs/internal/process"
 	"github.com/w7panel/sysrunc/fs/internal/sysio"
-	libpidfd "github.com/w7panel/sysrunc/libs/pidfd"
+	libpidfd "github.com/w7panel/sysrunc/pkg/pidfd"
 	"golang.org/x/sys/unix"
 )
 

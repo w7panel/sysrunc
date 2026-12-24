@@ -24,7 +24,7 @@ import (
 	"github.com/w7panel/sysrunc/fs/internal/seccomp"
 	"github.com/w7panel/sysrunc/fs/internal/state"
 	"github.com/w7panel/sysrunc/fs/internal/worker"
-	libutils "github.com/w7panel/sysrunc/libs/utils"
+	libutils "github.com/w7panel/sysrunc/pkg/utils"
 	"golang.org/x/sys/unix"
 )
 

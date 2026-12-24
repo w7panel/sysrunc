@@ -25,7 +25,7 @@ import (
 
 	libseccomp "github.com/seccomp/libseccomp-golang"
 	"github.com/w7panel/sysrunc/fs/internal/mocks"
-	unixIpc "github.com/w7panel/sysrunc/ipc/unix"
+	unixIpc "github.com/w7panel/sysrunc/pkg/ipc/unix"
 	"golang.org/x/sys/unix"
 )
 

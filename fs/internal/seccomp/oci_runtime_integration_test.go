@@ -17,8 +17,8 @@ import (
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
 	"github.com/w7panel/sysrunc/fs/internal/process"
-	pb "github.com/w7panel/sysrunc/ipc/api/fs/v1"
-	fsgrpc "github.com/w7panel/sysrunc/ipc/sysruncFsGrpc"
+	pb "github.com/w7panel/sysrunc/pkg/ipc/api/fs/v1"
+	fsgrpc "github.com/w7panel/sysrunc/pkg/ipc/sysruncFsGrpc"
 	"google.golang.org/grpc"
 )
 

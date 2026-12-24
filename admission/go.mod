@@ -1,11 +1,10 @@
 module github.com/w7panel/sysrunc/admission
 
-go 1.24.3
+go 1.25.0
 
 require (
-	github.com/w7panel/sysrunc/libs/fsPolicy v0.0.0
-	github.com/w7panel/sysrunc/libs/containerdUtils v0.0.0
 	github.com/stretchr/testify v1.11.1
+	github.com/w7panel/sysrunc/pkg/containerdUtils v0.0.0
 	k8s.io/api v0.34.2
 	k8s.io/apimachinery v0.34.2
 	k8s.io/client-go v0.34.2
@@ -53,3 +52,7 @@ require (
 	sigs.k8s.io/structured-merge-diff/v6 v6.3.0 // indirect
 	sigs.k8s.io/yaml v1.6.0 // indirect
 )
+
+replace github.com/w7panel/sysrunc/pkg/fsPolicy => ../pkg/fsPolicy
+
+replace github.com/w7panel/sysrunc/pkg/containerdUtils => ../pkg/containerdUtils

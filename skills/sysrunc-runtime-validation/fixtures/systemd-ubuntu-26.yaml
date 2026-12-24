@@ -1,3 +1,4 @@
+# 通用验收模板：应用前设置目标 namespace、可用镜像及 StorageClass；持久化复测保留 PVC。
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -19,7 +20,7 @@ metadata:
     sysrunc.io/fs: "true"
     sysrunc.io/rootfs-rw-layer: '[{"name":"ubuntu","volumeName":"rootfs","path":"systemd-ubuntu-26/rootfs","persistentSpecialMounts":true}]'
 spec:
-  runtimeClassName: sysrunc
+
   hostUsers: false
   restartPolicy: Always
   containers:

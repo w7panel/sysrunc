@@ -19,7 +19,7 @@ package domain
 import (
 	"time"
 
-	libpidfd "github.com/w7panel/sysrunc/libs/pidfd"
+	libpidfd "github.com/w7panel/sysrunc/pkg/pidfd"
 )
 
 // Container interface.

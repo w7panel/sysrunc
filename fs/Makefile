@@ -15,11 +15,14 @@ SYSFS_STATIC_TARGET := sysrunc-fs-static
 SYSFS_DIR := $(CURDIR)
 SYSFS_SRC := $(shell find . 2>&1 | grep -E '.*\.(c|h|go|o)$$')
 
-SYSFS_IPC_DIR := ../ipc
+SYSFS_IPC_DIR := ../pkg/ipc
 SYSFS_IPC_SRC := $(shell find $(SYSFS_IPC_DIR) -type f | grep -E '.*\.(c|h|go|proto)$$')
 
-SYSLIB_DIR := ../libs
+SYSLIB_DIR := ../pkg
 SYSLIB_SRC := $(shell find $(SYSLIB_DIR) -type f | grep -E '.*\.(c|h|go|proto)$$')
+
+SYSFS_FUSE_DIR := ../third_party/bazil
+SYSFS_FUSE_SRC := $(shell find $(SYSFS_FUSE_DIR) -type f | grep -E '.*\.(c|h|go)$$')
 
 COMMIT_NO := $(shell git rev-parse HEAD 2> /dev/null || true)
 COMMIT ?= $(if $(shell git status --porcelain --untracked-files=no),$(COMMIT_NO)-dirty,$(COMMIT_NO))
@@ -47,18 +50,18 @@ endif
 
 sysrunc-fs: $(SYSFS_BUILDDIR)/$(SYSFS_TARGET)
 
-$(SYSFS_BUILDDIR)/$(SYSFS_TARGET): $(SYSFS_SRC) $(SYSFS_IPC_SRC) $(SYSLIB_SRC)
+$(SYSFS_BUILDDIR)/$(SYSFS_TARGET): $(SYSFS_SRC) $(SYSFS_IPC_SRC) $(SYSLIB_SRC) $(SYSFS_FUSE_SRC)
 	$(GO_XCOMPILE) $(GO) build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o $(SYSFS_BUILDDIR)/sysrunc-fs ./cmd/sysrunc-fs
 
 sysrunc-fs-debug: $(SYSFS_BUILDDIR)/$(SYSFS_DEBUG_TARGET)
 
-$(SYSFS_BUILDDIR)/$(SYSFS_DEBUG_TARGET): $(SYSFS_SRC) $(SYSFS_IPC_SRC) $(SYSLIB_SRC)
+$(SYSFS_BUILDDIR)/$(SYSFS_DEBUG_TARGET): $(SYSFS_SRC) $(SYSFS_IPC_SRC) $(SYSLIB_SRC) $(SYSFS_FUSE_SRC)
 	$(GO_XCOMPILE) $(GO) build -buildvcs=false -trimpath -gcflags="all=-N -l" -ldflags "${LDFLAGS}" \
 		-o $(SYSFS_BUILDDIR)/sysrunc-fs-debug ./cmd/sysrunc-fs
 
 sysrunc-fs-static: $(SYSFS_BUILDDIR)/$(SYSFS_STATIC_TARGET)
 
-$(SYSFS_BUILDDIR)/$(SYSFS_STATIC_TARGET): $(SYSFS_SRC) $(SYSFS_IPC_SRC) $(SYSLIB_SRC)
+$(SYSFS_BUILDDIR)/$(SYSFS_STATIC_TARGET): $(SYSFS_SRC) $(SYSFS_IPC_SRC) $(SYSLIB_SRC) $(SYSFS_FUSE_SRC)
 	CGO_ENABLED=1 $(GO_XCOMPILE) $(GO) build -buildvcs=false -trimpath -tags "netgo osusergo" \
 		-installsuffix netgo -ldflags "-extldflags -static ${LDFLAGS}" \
 		-o $(SYSFS_BUILDDIR)/sysrunc-fs-static ./cmd/sysrunc-fs

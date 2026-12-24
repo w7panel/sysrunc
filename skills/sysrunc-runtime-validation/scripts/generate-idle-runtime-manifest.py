@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""生成 218 宿主三运行时、三模式的具名空闲负载测试清单。"""
+"""生成 目标宿主三运行时、三模式的具名空闲负载测试清单。"""
 
 import argparse
 import json
@@ -8,29 +8,24 @@ import json
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--namespace", default="default")
-    parser.add_argument("--node", default="server1")
+    parser.add_argument("--node", required=True)
     parser.add_argument("--image", default="docker.io/library/busybox:1.36")
+    for runtime in ("runc", "crun", "youki"):
+        parser.add_argument(f"--direct-{runtime}-class", default=f"{runtime}-direct-idle")
+        parser.add_argument(f"--adapter-{runtime}-class", default=runtime)
     args = parser.parse_args()
 
     runtimes = {
-        "runc": ("runc-direct-idle-218", "sysrunc"),
-        "crun": ("crun-direct-idle-218", "sysrunc-crun"),
-        "youki": ("youki-direct-idle-218", "sysrunc-youki-idle-218"),
+        runtime: (getattr(args, f"direct_{runtime}_class"), getattr(args, f"adapter_{runtime}_class"))
+        for runtime in ("runc", "crun", "youki")
     }
-    items = [
-        {"apiVersion": "node.k8s.io/v1", "kind": "RuntimeClass",
-         "metadata": {"name": direct}, "handler": direct}
-        for direct, _ in runtimes.values()
-    ]
-    items.append({"apiVersion": "node.k8s.io/v1", "kind": "RuntimeClass",
-                  "metadata": {"name": "sysrunc-youki-idle-218"},
-                  "handler": "sysrunc-youki-idle-218"})
+    items = []  # RuntimeClass 和 handler 必须预先配置并核对，不在测试中创建。
     for runtime, (direct, adapter) in runtimes.items():
         for mode in ("direct", "plain", "fs"):
             metadata = {
-                "name": f"sysrunc-idle-{runtime}-{mode}-218",
+                "name": f"sysrunc-idle-{runtime}-{mode}",
                 "namespace": args.namespace,
-                "labels": {"app": "sysrunc-idle-matched-218", "runtime": runtime, "mode": mode},
+                "labels": {"app": "sysrunc-idle-matched", "runtime": runtime, "mode": mode},
             }
             if mode == "fs":
                 metadata["annotations"] = {"sysrunc.io/fs": "true"}

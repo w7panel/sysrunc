@@ -9,8 +9,8 @@ import (
 	libseccomp "github.com/seccomp/libseccomp-golang"
 	"github.com/sirupsen/logrus"
 	"github.com/w7panel/sysrunc/fs/internal/domain"
-	cap "github.com/w7panel/sysrunc/libs/capability"
-	"github.com/w7panel/sysrunc/libs/formatter"
+	cap "github.com/w7panel/sysrunc/pkg/capability"
+	"github.com/w7panel/sysrunc/pkg/formatter"
 	"golang.org/x/sys/unix"
 )
 

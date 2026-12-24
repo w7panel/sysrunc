@@ -1,0 +1,53 @@
+# 通用验收模板：应用前设置目标 namespace、可用镜像及 StorageClass；持久化复测保留 PVC。
+apiVersion: v1
+kind: Pod
+metadata:
+  name: sysrunc-steady-crun-direct
+  namespace: default
+  labels:
+    app: sysrunc-steady-load
+spec:
+
+  runtimeClassName: crun
+  restartPolicy: Always
+  containers:
+    - name: app
+      image: docker.io/library/busybox:1.36
+      imagePullPolicy: IfNotPresent
+      command: ["/bin/sleep", "3600"]
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: sysrunc-steady-crun-plain
+  namespace: default
+  labels:
+    app: sysrunc-steady-load
+spec:
+
+  runtimeClassName: crun
+  restartPolicy: Always
+  containers:
+    - name: app
+      image: docker.io/library/busybox:1.36
+      imagePullPolicy: IfNotPresent
+      command: ["/bin/sleep", "3600"]
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: sysrunc-steady-crun-fs
+  namespace: default
+  labels:
+    app: sysrunc-steady-load
+  annotations:
+    sysrunc.io/fs: "true"
+spec:
+
+  runtimeClassName: crun
+  restartPolicy: Always
+  containers:
+    - name: app
+      image: docker.io/library/busybox:1.36
+      imagePullPolicy: IfNotPresent
+      command: ["/bin/sleep", "3600"]

@@ -1,2 +1,0 @@
-Error from server: error when creating "STDIN": admission webhook "workload.sysrunc.io" denied the request: Sysrunc annotations require an explicit supported runtimeClassName (for example sysrunc)
-command terminated with exit code 1

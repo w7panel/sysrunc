@@ -17,10 +17,10 @@
       "pod": "sysrunc-accept-ubuntu-runc-001",
       "container": "ubuntu",
       "manifest": "/path/to/named-pod-and-pvc.yaml",
-      "expected_handler": "sysrunc",
-      "expected_binary": "/usr/bin/sysrunc-oci-runtime",
+      "expected_handler": "runc",
+      "expected_binary": "/usr/bin/sysrunc-oci-runtime-ROUTE_HASH",
       "expected_snapshotter": "sysrunc",
-      "expected_upstream": "/usr/bin/sysrunc",
+      "expected_upstream": "/path/to/actual-runc",
       "expected_host_users": false,
       "expected_image": "registry.cdn.w7.cc/oowy/systemd:ubuntu-26.04",
       "marker_path": "/root/sysrunc-accept-marker",
@@ -57,3 +57,5 @@ runner 每个用例输出一条 JSON 结果，任一用例失败就返回非零�
 `--jobs` 并发运行独立用例；会修改资源的模式拒绝并行复用同一 PVC。测试节点没有足够 CPU/内存同时启动 systemd、Docker 时，保持默认单任务。
 
 已有 Docker 子容器可配置 `docker_child`、`docker_port`。runner 检查 `dockerd`、数据目录、存储驱动、运行中的子容器和本地发布的 HTTP 端口；创建或重建 Pod 后会显式启动具名子容器。镜像拉取、新装 Docker、bridge DNS、外部 HTTP、PVC 卸载传播、FS 恢复计数及 daemon 日志，仍需按 [工作负载检查](workloads.md)与主 skill 另行验证，不能只凭 runner JSON 宣称通过。`smoke` 不证明全新启动，本地导入镜像不证明已发布版本。
+
+示例中的 wrapper 后缀和上游路径必须取自目标节点路由，不可直接使用占位值。所有结果保存在仓库外。

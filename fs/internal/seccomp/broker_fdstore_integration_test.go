@@ -13,7 +13,7 @@ import (
 	systemd "github.com/coreos/go-systemd/daemon"
 	"github.com/opencontainers/runc/libcontainer/system"
 	libseccomp "github.com/seccomp/libseccomp-golang"
-	unixIpc "github.com/w7panel/sysrunc/ipc/unix"
+	unixIpc "github.com/w7panel/sysrunc/pkg/ipc/unix"
 	"golang.org/x/sys/unix"
 )
 

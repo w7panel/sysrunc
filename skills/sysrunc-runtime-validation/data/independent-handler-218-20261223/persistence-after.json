@@ -1,6 +1,0 @@
-{
-  "uid": "bbd42f14-bb1c-4cca-a675-5adef70258b9",
-  "pod": "handler-rootfs-7b4478d8bd-lvv29",
-  "marker": "independent-handler-v6-20261223",
-  "PVC": "handler-rootfs"
-}

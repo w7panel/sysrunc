@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""218 上按同一时间窗口比较三运行时、三模式 Pod 的空闲资源。"""
+"""目标节点上按同一时间窗口比较三运行时、三模式 Pod 的空闲资源。"""
 
 import argparse
 import csv
@@ -43,6 +43,9 @@ def main():
     parser.add_argument("--idle-seconds", type=float, default=15)
     parser.add_argument("--rounds", type=int, default=4)
     parser.add_argument("--output", required=True)
+    for runtime in ("runc", "crun", "youki"):
+        parser.add_argument(f"--direct-{runtime}-class", default=f"{runtime}-direct-idle")
+        parser.add_argument(f"--adapter-{runtime}-class", default=runtime)
     args = parser.parse_args()
     if args.idle_seconds <= 0 or args.rounds < 1:
         parser.error("--idle-seconds 和 --rounds 必须大于零")
@@ -53,11 +56,10 @@ def main():
         return run(*kubectl, "exec", args.agent_pod, "--", "nsenter", "-t", "1", "-m", "-p", "-r", "--", *cmd)
 
     runtimes = {
-        "runc": ("runc-direct-idle-218", "sysrunc"),
-        "crun": ("crun-direct-idle-218", "sysrunc-crun"),
-        "youki": ("youki-direct-idle-218", "sysrunc-youki-idle-218"),
+        runtime: (getattr(args, f"direct_{runtime}_class"), getattr(args, f"adapter_{runtime}_class"))
+        for runtime in ("runc", "crun", "youki")
     }
-    pods = json.loads(run(*kubectl, "get", "pods", "-l", "app=sysrunc-idle-matched-218", "-o", "json"))["items"]
+    pods = json.loads(run(*kubectl, "get", "pods", "-l", "app=sysrunc-idle-matched", "-o", "json"))["items"]
     by_name = {pod["metadata"]["name"]: pod for pod in pods}
     sandboxes = json.loads(host("k3s", "crictl", "pods", "-o", "json"))["items"]
     handlers = json.loads(host("k3s", "crictl", "info"))["config"]["containerd"]["runtimes"]
@@ -67,7 +69,7 @@ def main():
     identity = {}
     for runtime, (direct_class, adapter_class) in runtimes.items():
         for mode in ("direct", "plain", "fs"):
-            name = f"sysrunc-idle-{runtime}-{mode}-218"
+            name = f"sysrunc-idle-{runtime}-{mode}"
             pod = by_name[name]
             expected = direct_class if mode == "direct" else adapter_class
             if (pod["spec"].get("runtimeClassName") != expected or
@@ -146,7 +148,7 @@ def main():
         print(json.dumps({"window": window, "wall_s": round(elapsed, 3),
                           "shared_fs_cpu_ms": round(daemon_cpu_ms, 3)}, ensure_ascii=False), flush=True)
 
-    final_pods = json.loads(run(*kubectl, "get", "pods", "-l", "app=sysrunc-idle-matched-218", "-o", "json"))["items"]
+    final_pods = json.loads(run(*kubectl, "get", "pods", "-l", "app=sysrunc-idle-matched", "-o", "json"))["items"]
     final_by_name = {pod["metadata"]["name"]: pod for pod in final_pods}
     for name, info in identity.items():
         pod = final_by_name.get(name)

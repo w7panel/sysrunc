@@ -4,7 +4,7 @@
 
 ## Systemd
 
-本 skill 提供[外层 Ubuntu fixture](../fixtures/systemd-ubuntu-26.yaml)和[检查脚本](../scripts/check-systemd.sh)。它创建同层 Pod，只能作为辅助对照，不能充当 L0 CKM 证据。fixture 使用 `registry.cdn.w7.cc/oowy/systemd:ubuntu-26.04`、`runtimeClassName: sysrunc`、`hostUsers:false`、Sysrunc FS 和专用 rootfs PVC。启动脚本生成 SSH host key；因 Pod 网络由 CNI 提供而 mask `netplan-configure.service`，随后执行 `/sbin/init`。OCI adapter 将 `/dev/kmsg` 映射至 `/dev/null` 时必须提供 `ReadKMsg=no`；处于用户命名空间时要移除 `CAP_SYS_RAWIO`，让 systemd 跳过 debugfs、tracefs、configfs 挂载。按目标调整 namespace、镜像、storage class 和 rootfs 路径，不复用被占用的 PVC。L1 情况省略 fixture 的 `hostUsers:false`：内层应用不需要第二层用户命名空间，设置后可能阻止创建新网络命名空间；通过内层 Kubernetes API 执行等价检查。若测试 L0 CKM 自身的 systemd，使用明确准备且运行 systemd 的 CKM Server 镜像，并核对具名 CKM Pod UID 与 CRI sandbox。
+本 skill 提供[外层 Ubuntu fixture](../fixtures/systemd-ubuntu-26.yaml)和[检查脚本](../scripts/check-systemd.sh)。它创建同层 Pod，只能作为辅助对照，不能充当 L0 CKM 证据。fixture 使用 `registry.cdn.w7.cc/oowy/systemd:ubuntu-26.04`、默认 RuntimeClass（显式测试时设置 runc/crun）、`hostUsers:false`、Sysrunc FS 和专用 rootfs PVC。启动脚本生成 SSH host key；因 Pod 网络由 CNI 提供而 mask `netplan-configure.service`，随后执行 `/sbin/init`。OCI adapter 将 `/dev/kmsg` 映射至 `/dev/null` 时必须提供 `ReadKMsg=no`；处于用户命名空间时要移除 `CAP_SYS_RAWIO`，让 systemd 跳过 debugfs、tracefs、configfs 挂载。按目标调整 namespace、镜像、storage class 和 rootfs 路径，不复用被占用的 PVC。L1 情况省略 fixture 的 `hostUsers:false`：内层应用不需要第二层用户命名空间，设置后可能阻止创建新网络命名空间；通过内层 Kubernetes API 执行等价检查。若测试 L0 CKM 自身的 systemd，使用明确准备且运行 systemd 的 CKM Server 镜像，并核对具名 CKM Pod UID 与 CRI sandbox。
 
 要求 Pod Ready、PID 1 为 `systemd`、`systemctl is-system-running=running`、失败单元为零、journald/SSH 活跃、`/sys/fs/cgroup` 为 cgroup2、委派的 `init.scope/cgroup.procs` 可写、`basic.target` 和 `multi-user.target` 活跃。记录应用容器重启数与 `startedAt`，稳定窗口内必须不变。需要 rootfs 层时，在专用 PVC 支持的路径写入标记，用同一 PVC 重建具名 Pod，并从新 UID 的 Pod 验证标记。
 
@@ -12,7 +12,6 @@
 
 FS 服务重启后排查所报 systemd CPU 100% 症状时，至少 10 秒采样 PID 1 与 `systemd-resolved` 的 CPU ticks，并读取应用 cgroup 的 `cpu.stat usage_usec`；同时记录 Pod UID 和进程 PID。旧的已打开描述符可能仍挂在断开的 FUSE 连接上，即使路径已恢复；此时 `systemd-resolved` 可能在 epoll 中忙等，而 PID 1 空闲。等待 FS 恢复扫描结束，在同一 Pod 重新读取虚拟文件。若具名一次性测试 Pod 中的旧 `systemd-resolved` 仍忙，只重启该服务，再在不重建 Pod 的情况下采样 CPU。保持业务工作负载不动，把残余忙进程作为待解决问题报告。Pod Ready 或路径已恢复，不能证明此前打开的描述符健康。
 
-218 宿主 CPU 检查通过 offline-agent Pod 进入宿主，从 procfs 采样进程 CPU ticks 至少 10 秒；宿主 PID 1 和容器 PID 1 分开报告。统计 fuse-overlayfs 时仅汇总存活进程，并从命令行提取各忙进程的 rootfs task ID，映射到当前 containerd task 与 Kubernetes container ID 后再归属 CPU。进程数量不能单独证明它是孤儿或 Sysrunc CPU 回归。若忙进程属于 PostgreSQL，记录身份，本轮优先排查时暂不处理。
 
 ## Sysrunc 工作负载内的 Docker
 

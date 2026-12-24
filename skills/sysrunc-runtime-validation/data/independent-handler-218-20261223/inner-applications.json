@@ -1,5 +1,0 @@
-{
-  "systemd": "running\nactive\nactive\nactive\nactive\ncgroup2fs\n",
-  "docker": "1\n27.5.1 vfs /var/lib/docker\nNESTED_DOCKER_OK\n",
-  "dockerScope": "privileged Sysrunc Pod without FS/rootfs; vfs storage; network=none"
-}

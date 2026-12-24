@@ -1,6 +1,6 @@
 # 重构性能验收门槛
 
-RPC、seccomp 或进程边界重构后，在同一节点、同一镜像 rootfs、同一上游运行时和相同 FS 工作负载下，分别采集旧版与候选版本。先采集旧版，再升级候选版本；每版对 runc、crun 分别预热 5 轮，计时 100 轮，RSS 100 轮。测试过程不得并行改变节点上的其他测试工作负载。原始 CSV、运行时路径、FS/adapter SHA-256 和镜像 digest 一起保存。
+RPC、seccomp 或进程边界重构后，在同一节点、同一镜像 rootfs、同一上游运行时和相同 FS 工作负载下，分别采集旧版与候选版本。先采集旧版，再升级候选版本；每版对 runc、crun 分别预热 5 轮，计时 100 轮，RSS 100 轮。测试过程不得并行改变节点上的其他测试工作负载。原始 CSV、运行时路径、FS/adapter SHA-256 和镜像 digest 一起保存在仓库外。
 
 使用 `compare-oci-overhead.py --modes adapter-fs --runtimes runc,crun --warmup 5 --rounds 100`；候选 wrapper 可以用 `--adapter` 指定具名绝对路径。两份 CSV 用 `check-refactor-performance.py <旧版.csv> <候选版.csv>` 比较。P99 采用 100 个样本的最近秩，即第 99 个有序值。
 

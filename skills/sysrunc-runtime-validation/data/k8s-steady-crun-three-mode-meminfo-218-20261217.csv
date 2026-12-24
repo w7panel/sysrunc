@@ -1,9 +1,0 @@
-sequence,mode,resource,reads,wall_s,daemon_cpu_ms,daemon_memory_before_kib,daemon_memory_after_kib,direct_cpu_ms,direct_memory_before_kib,direct_memory_after_kib,plain_cpu_ms,plain_memory_before_kib,plain_memory_after_kib,fs_cpu_ms,fs_memory_before_kib,fs_memory_after_kib
-0,idle,/proc/meminfo,0,10.00005,1334.662,284872,275348,0.0,480,480,0.0,3676,3676,0.0,3672,3672
-1,direct,/proc/meminfo,1000,1.89596,91.318,274760,274508,1658.21,480,1272,0.0,3676,3676,0.0,3672,3672
-2,plain,/proc/meminfo,1000,2.113197,78.672,275468,277448,0.0,480,480,1692.424,3676,3996,0.0,3672,3672
-3,fs,/proc/meminfo,1000,4.512414,4099.874,284632,260072,0.0,480,480,0.0,3676,3676,1883.933,3672,4460
-4,fs,/proc/meminfo,1000,4.488802,3979.423,258052,254264,0.0,480,480,0.0,3676,3676,1860.757,3668,4708
-5,plain,/proc/meminfo,1000,2.101979,117.504,253748,256400,0.0,480,480,1680.271,3676,4048,0.0,3668,3668
-6,direct,/proc/meminfo,1000,1.784441,83.284,255536,258272,1573.136,480,672,0.0,3676,3676,0.0,3668,3668
-7,idle,/proc/meminfo,0,10.000073,1076.277,275812,281024,0.0,480,480,0.0,3676,3676,0.0,3668,3668

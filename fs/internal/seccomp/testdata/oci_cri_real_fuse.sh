@@ -5,6 +5,8 @@ set -eu
 proof_dir=$1
 bin_dir=$2
 crictl=$3
+crun=${SYSRUNC_OCI_CRI_CRUN:-$(command -v crun)}
+[ -x "$crun" ] || { echo "Set SYSRUNC_OCI_CRI_CRUN to an executable crun path" >&2; exit 1; }
 socket=$proof_dir/containerd.sock
 mkdir -p "$proof_dir/bin"
 cp "$bin_dir/sysrunc-oci-runtime" "$bin_dir/sysrunc-oci-prep" "$bin_dir/sysrunc-oci-hook" "$proof_dir/bin/"
@@ -26,7 +28,7 @@ state = "$proof_dir/state"
 [plugins."io.containerd.grpc.v1.cri".containerd.runtimes.crun]
   runtime_type = "io.containerd.runc.v2"
 [plugins."io.containerd.grpc.v1.cri".containerd.runtimes.crun.options]
-  BinaryName = "/usr/local/bin/crun-1.30.1"
+  BinaryName = "$crun"
   SystemdCgroup = false
 EOF
 containerd --config "$proof_dir/config.toml" >"$proof_dir/containerd.log" 2>&1 &

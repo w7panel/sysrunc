@@ -30,7 +30,7 @@ import (
 	"unsafe"
 
 	"github.com/w7panel/sysrunc/fs/internal/domain"
-	cap "github.com/w7panel/sysrunc/libs/capability"
+	cap "github.com/w7panel/sysrunc/pkg/capability"
 	"github.com/opencontainers/runc/libcontainer/user"
 	"golang.org/x/sys/unix"
 	setxid "gopkg.in/hlandau/service.v1/daemon/setuid"

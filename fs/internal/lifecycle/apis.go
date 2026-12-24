@@ -29,8 +29,8 @@ import (
 	"github.com/w7panel/sysrunc/fs/internal/handler/implementations"
 	"github.com/w7panel/sysrunc/fs/internal/recovery"
 	"github.com/w7panel/sysrunc/fs/internal/worker"
-	pb "github.com/w7panel/sysrunc/ipc/api/fs/v1"
-	grpc "github.com/w7panel/sysrunc/ipc/sysruncFsGrpc"
+	pb "github.com/w7panel/sysrunc/pkg/ipc/api/fs/v1"
+	grpc "github.com/w7panel/sysrunc/pkg/ipc/sysruncFsGrpc"
 	grpcCodes "google.golang.org/grpc/codes"
 	grpcStatus "google.golang.org/grpc/status"
 )
@@ -240,10 +240,6 @@ func ContainerRegister(ctx interface{}, data *ContainerData) error {
 	}
 
 	return nil
-}
-
-func ContainerMount(ctx interface{}, data *ContainerData) error {
-	return ctx.(*ipcService).containerMount(context.Background(), data)
 }
 
 func (ips *ipcService) containerMount(ctx context.Context, data *ContainerData) error {

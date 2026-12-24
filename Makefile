@@ -19,14 +19,13 @@ ZPK_PROXY_URL ?= https://gh-proxy.org/$(ZPK_DOWNLOAD_URL)
 
 build: build-oci-adapter
 	mkdir -p $(BIN_DIR)
-	rm -f $(BIN_DIR)/sysbox-runc $(BIN_DIR)/sysbox-runc-lite
 	go build -tags seccomp -ldflags '-linkmode external -extldflags -static' -o $(BIN_DIR)/sysrunc github.com/opencontainers/runc
 	cd fs && go build -ldflags '-linkmode external -extldflags -static -X main.version=$(VERSION) -X main.commitId=$(COMMIT)' -o ../$(BIN_DIR)/sysrunc-fs ./cmd/sysrunc-fs
 	cd fs && go build -ldflags '-linkmode external -extldflags -static' -o ../$(BIN_DIR)/sysrunc-fd-broker ./cmd/sysrunc-fd-broker
 	cd admission && go build -ldflags '-X main.version=$(VERSION) -X main.revision=$(COMMIT)' -o ../$(BIN_DIR)/sysrunc-admission ./cmd/sysrunc-admission
 	cd snapshotter && CGO_ENABLED=0 go build -ldflags '-X github.com/w7panel/sysrunc/snapshotter/cmd/sysrunc-snapshotter/version.Version=$(VERSION) -X github.com/w7panel/sysrunc/snapshotter/cmd/sysrunc-snapshotter/version.Revision=$(COMMIT)' -o ../$(BIN_DIR)/sysrunc-snapshotter ./cmd/sysrunc-snapshotter
 
-# These three binaries are built only from FS-owned packages. Runtime choice
+# These four binaries are built only from FS-owned packages. Runtime choice
 # is made at invocation time through SYSRUNC_OCI_RUNTIME.
 build-oci-adapter:
 	mkdir -p $(BIN_DIR)
@@ -37,10 +36,9 @@ build-oci-adapter:
 	cd fs && CGO_ENABLED=0 go build -trimpath -o ../$(BIN_DIR)/sysrunc-oci-hook ./cmd/sysrunc-oci-hook
 
 test:
-	cd ipc && go test ./...
-	cd admission && go test ./...
-	cd snapshotter && go test ./...
-	cd fs && go test ./...
+	@for module in admission fs snapshotter pkg/*; do \
+		[ ! -f "$$module/go.mod" ] || (cd "$$module" && go test ./...) || exit; \
+	done
 
 chart:
 	helm lint $(CHART_DIR) --set installMode=host

@@ -541,12 +541,6 @@ func hostFile(path string) ([]byte, error) {
 	return os.ReadFile(path)
 }
 
-func passThroughProcResource(path string) resourceReader {
-	return func(req *domain.HandlerRequest) ([]byte, error) {
-		return hostFile(path)
-	}
-}
-
 func readDiskstats(req *domain.HandlerRequest) ([]byte, error) {
 	cg := pruneInitScopeCgroup(cgroupForReq(req))
 	// An empty io.stat means this cgroup has not done any accounted I/O yet.
@@ -1062,15 +1056,6 @@ func writeProcStatNonCPULinesWithTasks(out *bytes.Buffer, lines []string, ctime 
 		out.WriteString(line)
 		out.WriteByte('\n')
 	}
-}
-
-func procStatCPUTicks(req *domain.HandlerRequest, cpus int, fieldCount int, now time.Time) []uint64 {
-	uptime := 0.0
-	if req.Container != nil {
-		uptime = containerUptime(req.Container.Ctime(), now)
-	}
-
-	return procStatCPUTicksFromUsage(uptime, cpus, fieldCount, cpuUsageFromCgroup(cgroupForReq(req)))
 }
 
 func procStatCPUViewForOwner(req *domain.HandlerRequest, ctime time.Time, owner string, cpus int, fieldCount int, now time.Time, hostCPUs [][]uint64) ([]uint64, [][]uint64) {
@@ -2093,19 +2078,6 @@ type diskDevice struct {
 
 func (d diskDevice) key() string {
 	return fmt.Sprintf("%d:%d", d.major, d.minor)
-}
-
-func diskDeviceFromKey(key string) (diskDevice, bool) {
-	parts := strings.SplitN(key, ":", 2)
-	if len(parts) != 2 {
-		return diskDevice{}, false
-	}
-	major, majorErr := strconv.ParseUint(parts[0], 10, 64)
-	minor, minorErr := strconv.ParseUint(parts[1], 10, 64)
-	if majorErr != nil || minorErr != nil {
-		return diskDevice{}, false
-	}
-	return diskDevice{major: major, minor: minor}, true
 }
 
 func diskstatsHostDevices() []diskDevice {

@@ -19,7 +19,6 @@ package seccomp
 import (
 	"fmt"
 	"path/filepath"
-	"strings"
 	"syscall"
 
 	"github.com/sirupsen/logrus"
@@ -506,18 +505,6 @@ func (u *umountSyscallInfo) targetAdjust() {
 	}
 
 	u.Target = filepath.Join(root, u.Target)
-}
-
-// Undo targetAdjust().
-func (u *umountSyscallInfo) targetUnadjust() {
-
-	root := u.syscallCtx.root
-
-	if root == "/" {
-		return
-	}
-
-	u.Target = strings.TrimPrefix(u.Target, u.root)
 }
 
 func (u *umountSyscallInfo) String() string {

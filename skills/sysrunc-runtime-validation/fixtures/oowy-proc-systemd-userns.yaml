@@ -1,0 +1,42 @@
+# 通用验收模板：应用前设置目标 namespace、可用镜像及 StorageClass；持久化复测保留 PVC。
+apiVersion: v1
+kind: Pod
+metadata:
+  name: oowy-rocky-proc-systemd-fresh
+  namespace: default
+  annotations:
+    sysrunc.io/fs: "true"
+spec:
+
+  hostUsers: false
+  restartPolicy: Always
+  containers:
+    - name: systemd
+      image: registry.cdn.w7.cc/oowy/systemd:rockylinux-10
+      imagePullPolicy: IfNotPresent
+      command: ["/sbin/init"]
+      resources:
+        limits:
+          cpu: "2"
+          memory: 3Gi
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: oowy-ubuntu-proc-systemd-fresh
+  namespace: default
+  annotations:
+    sysrunc.io/fs: "true"
+spec:
+
+  hostUsers: false
+  restartPolicy: Always
+  containers:
+    - name: systemd
+      image: registry.cdn.w7.cc/oowy/systemd:ubuntu-22.04
+      imagePullPolicy: IfNotPresent
+      command: ["/bin/sh", "-ec", "ssh-keygen -A; exec /sbin/init"]
+      resources:
+        limits:
+          cpu: "2"
+          memory: 3Gi

@@ -25,7 +25,7 @@ import (
 	"testing"
 
 	"github.com/w7panel/sysrunc/fs/internal/domain"
-	cap "github.com/w7panel/sysrunc/libs/capability"
+	cap "github.com/w7panel/sysrunc/pkg/capability"
 )
 
 func TestCheckPermOwner(t *testing.T) {

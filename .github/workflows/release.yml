@@ -45,11 +45,7 @@ jobs:
       - name: Test
         shell: bash
         run: |
-          (cd ipc && go test ./...)
-          (cd admission && go test ./...)
-          (cd snapshotter && go test ./...)
-          (cd fs && go test ./...)
-          (cd runc && go test ./libcontainer/specconv ./libcontainer/sysruncfs)
+          make test
 
       - name: Build Linux amd64 binaries for the installer image
         shell: bash

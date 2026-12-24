@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
-	"github.com/w7panel/sysrunc/libs/capability"
+	"github.com/w7panel/sysrunc/pkg/capability"
 	"golang.org/x/sys/unix"
 )
 
@@ -169,15 +169,6 @@ func applyNestedSystemProcessSecurity(process *specs.Process, runtimeCaps []stri
 	process.ApparmorProfile = ""
 }
 
-func prepareNestedSystemProcess(process *specs.Process) error {
-	runtimeCaps, err := nestedRuntimeCaps()
-	if err != nil {
-		return err
-	}
-	applyNestedSystemProcessSecurity(process, runtimeCaps)
-	return nil
-}
-
 func removeNestedPaths(paths []string, allowed ...string) []string {
 	result := paths[:0]
 	for _, path := range paths {
@@ -248,15 +239,6 @@ func liteMountReadOnly(mount specs.Mount) bool {
 		}
 	}
 	return false
-}
-
-// detectLitePVCSource accepts only recognized PVC kubelet paths for the current Pod.
-// This comprises all CSI drivers (kubernetes.io~csi) and K3s local-path
-// (kubernetes.io~local-volume).
-// It intentionally skips emptyDir, projected volumes, hostPath, and unknown
-// storage plugins because runc-lite has no Kubernetes API client.
-func detectLitePVCSource(source, podUID, containerName string) (string, bool) {
-	return detectLitePVCSourceAt(source, podUID, containerName, liteKubeletPodsDir)
 }
 
 func detectLitePVCSourceAt(source, podUID, containerName, podsDir string) (string, bool) {
@@ -525,5 +507,3 @@ func dirEmpty(path string) (bool, error) {
 		}
 	}
 }
-
-func copyDir(src, dst string) error { return copyLiteDir(src, dst, nil) }

@@ -10,9 +10,9 @@ import (
 	"time"
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
-	pb "github.com/w7panel/sysrunc/ipc/api/fs/v1"
-	grpc "github.com/w7panel/sysrunc/ipc/sysruncFsGrpc"
-	fsPolicy "github.com/w7panel/sysrunc/libs/fsPolicy"
+	pb "github.com/w7panel/sysrunc/pkg/ipc/api/fs/v1"
+	grpc "github.com/w7panel/sysrunc/pkg/ipc/sysruncFsGrpc"
+	fsPolicy "github.com/w7panel/sysrunc/pkg/fsPolicy"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 

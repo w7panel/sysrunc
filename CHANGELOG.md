@@ -1,53 +1,12 @@
-# Changelog
+# 更新记录
 
-## Unreleased
+## 未发布：runtime-agnostic 实验分支
 
-- 废弃 Sysrunc 对 Pod 父 cgroup CPU、内存限额的改写，移除 installer DaemonSet 中的 `pod-cgroup` 容器及对应控制器；Pod 级限额由 kubelet 管理。
-- Use only the `sysrunc` runtime name and `sysrunc.io/*` annotations. Remove the old runtime executable aliases, rootfs annotation and handoff fallbacks, dual gRPC service, and Chart compatibility switch. Rename the FUSE source, snapshotter plugin ID, metrics, and user-facing diagnostics to Sysrunc.
-- Remove the stale FUSE submodule declaration; the vendored `fs/bazil` sources are already tracked directly in this repository.
-- Move the remaining container-cached virtual proc/sys values into each registered proc worker's state and replay successful writes after a worker restart. Seed complete values on the first host-backed read, including when the caller requests only one byte; retain existing write validation and host-side behavior.
-- Move four host-absent virtual sysctls into per-container proc worker state, replay writes after worker restart, and align seccomp reads with the shared FUSE state for containers in one network namespace. Serialize concurrent writes to preserve replay order; verified read and restart behavior on 218.
-- Move normal-path `sysinfo` process selection into each registered container's proc worker; the manager checks process identity only when the worker is unavailable. A 256Mi 218 Pod returned its cgroup memory for `free` and host kernel memory for the same program under another name.
-- Read intercepted `statx` metadata from the tracee's virtual mount rather than host proc. Host inode, device, and ownership differed from the container's FUSE view; 218 now returns the same metadata as `stat()` for virtual and host-absent proc files.
-- Recognize a single virtual filename prefixed with `./` relative to its FUSE directory fd in the seccomp open and statx path. Traversal through `..` and nested components keeps kernel/FUSE resolution.
-- Add explicit host node cleanup with completion readiness checks and admission resource cleanup. The 218 cleanup and reinstall restored the runtime and node label, then the inner FS, nginx, and persistent rootfs probes returned Ready.
-- Delegate cgroup memory calculation for intercepted `sysinfo` calls to each container's proc worker, with the manager calculation retained as a fallback when the worker is unavailable.
-- Continue virtual file reads after a short `ReadAt` and reject short proc/sys writes instead of caching or reporting incomplete data as successful.
-- Store FS crash checkpoints on container tmpfs and migrate an existing `/run/sysrunc` checkpoint on upgrade. CKM Server rootfs backed by fuse-overlayfs can reject atomic rename over a file inherited from a lower layer with `ENOTDIR`; the new path retained the checkpoint across an FS SIGKILL on 218.
-- Added an independent Unix packet FD broker for non-systemd L1 FS recovery. The nested installer starts it and restarts FS with session recovery; runtime checkpoints, old FUSE mount repair, and listener restoration survived an FS SIGKILL on 218. Recovery discards stale checkpoints after the CKM Server PID namespace is replaced.
-- Route FUSE reads of registered containers' read-only proc and CPU resource snapshots through the proc worker, with local handler fallback. Keep seccomp fallback from retrying a failed worker request.
-- Check that every enabled emulated proc/sys file resource has an exact read path, including the IPVS resources.
-- Add plain-read snapshots for the four virtual `/proc/sys/net/ipv4/vs` entries when the IPVS directory exists; preserve the absent-module behavior and leave writes on FUSE.
-- Route eligible `/proc/slabinfo` plain reads through the registered proc worker; preserve its FUSE fallback and access error when the nested user namespace cannot read the backing file.
-- Use the same `installer` DaemonSet and container naming in host and nested Chart modes. Installer and admission now share the single `installer.image` value, including the nested uninstall Job image.
-- Move container-specific `product_uuid` rendering into the registered proc worker, retaining the manager handler as a fallback when the worker is unavailable.
-- Accelerate plain reads of four owner-only virtual proc/sys files after checking the tracee filesystem UID against the virtual root owner; retain their 0600 or 0400 descriptor modes and leave other users on the FUSE permission path.
-- Match manager-to-worker replies by request ID so one container's slow proc, ticker, or FUSE repair request does not hold up another container in the same worker process.
-- Read virtual hostname and domainname in the requesting container's namespace, then serve plain read opens through sealed memfd snapshots. Added FUSE worker pre-registration replay and mountpoint lifecycle handling; the normal FUSE connection still runs in the manager.
-- Require the FUSE worker to prepare mountpoints for new registrations and roll back the container and network namespace record if preparation fails.
-- Run FUSE mount repair through each registered container's cancellable worker goroutine and reject repair after that container unregisters.
-- Serve five global read-only `/proc/sys/kernel` values through the per-container proc worker for seccomp notify reads, with the original virtual handler as fallback.
-- Added `getdents64` seccomp notify fast paths for registered virtual `/proc` and `/sys` directories. The fast path reads the same directory handler as FUSE, and both paths sort entries before assigning byte-offset cookies; masked paths and unsupported directory fds retain FUSE handling.
-- Moved cgroup-scoped `/proc/pressure/{cpu,io,memory}` and `/sys/devices/system/cpu/{online,present}` snapshot calculation from the FS manager into each registered container's proc worker goroutine. Seccomp still injects the read-only result as a memfd; worker failure retains the manager handler and FUSE fallbacks.
-- Built the rsync bundled for nested K3s as a static binary with ACL and xattr support. The first 0.1.1 empty-PVC integration test exposed its missing glibc loader; 0.1.2 fixes the copy path in the minimal K3s rootfs.
-- Made L2 rootfs empty-PVC seeding serial and retryable after an interrupted copy, and published persistent special directories only after a complete rsync. The copy now preserves hard links, ACLs, xattrs, and mapped ownership; image and special mount paths reject symlink traversal.
-- Added seccomp notify read and statx fast paths for the three read-only UTS files `/proc/sys/kernel/{ostype,osrelease,version}`. Other `/proc/sys` paths continue through the existing kernel and FUSE path.
-- Added `make full` to validate and package the Sysrunc Chart, build and push its matching installer image to CCR, and attach the Chart to the `w7panel-sysrunc` ZPK application. The command downloads the ZPK CLI when missing, using the same URL as `w7panel-ckm/.cnb.yml`.
-- Sent opted-in ticker `read_loadavg` requests through each container's cancellable worker goroutine, so request handling follows container task lifecycle.
-- Deferred `getdents64` seccomp requests with nonzero high count bits to the kernel: the syscall takes a 32-bit count, and interpreting the full 64-bit register could write beyond the caller's requested buffer.
-- Restored Sysbox's system-container capability, AppArmor, and `/proc` OCI spec conversion for rootfs-backed nested containers, including `runc exec` processes. CKM had to declare `NET_ADMIN`, `SYS_ADMIN`, `SYS_PTRACE`, Unconfined AppArmor, and Unmasked proc explicitly because Sysrunc omitted this conversion; root processes now receive the runtime's effective capabilities and writable namespaced proc paths without CKM-specific security overrides. The first 218 test passed K3s startup but `kubectl exec` still lacked `NET_ADMIN`, which exposed the missing exec path.
-- Prepared nested `sysfs` mounts before entering the L0 Server user namespace, so L1 native runc can mount sysfs without enabling an L0 FS listener. The previous L0 listener was inherited by L2 and made its seccomp notify setup fail with `EBUSY`.
-- Allowed FS to use the existing zero UUID fallback when nested user namespaces deny access to `product_uuid`; the L1 FS daemon previously exited before the snapshotter started.
-- Replaced pre-existing mounts at persistent special paths and made the replacements recursively shared, matching Sysbox's K3s mount behavior. Duplicate private `/var/lib/kubelet` mounts had prevented the L1 cert-manager CSI driver from starting.
-- Built the snapshotter without CGO so the L1 agent can run it in the minimal K3s rootfs.
-- Enabled a writable, delegated cgroup v2 hierarchy for rootfs-intent containers, moved their init process into `init.scope`, and seeded the nested OOM adjustment floor before restoring the Pod QoS value. The 218 L1 K3s server had failed on a read-only cgroup mount, then on `domain-invalid` cgroups; after these changes it started kubelet and attempted L1 system Pods. L1 is still blocked by nested sysfs mounts.
-- Supplied a `/dev/kmsg` to `/dev/null` shim for rootfs-enabled Sysrunc system Pods. The 218 nested K3s kubelet stopped when `/dev/kmsg` was absent; the shim gives it a character device without exposing the host kernel log.
-- Exposed `/dev/fuse` for rootfs-enabled Sysrunc Pods without a Kubernetes hostPath, built static `fuse-overlayfs` and `fusermount3` helpers, and allowed the actual FUSE source in the host AppArmor profile. The 218 L0 Pod received the device, but nested K3s still failed on `/dev/kmsg` and iptables permissions; FS mode also lacks a required virtual `/proc/sys` entry.
-- Preserved the original OCI source path while checking a bind mount through its idmapped mount fd, so a managed FS mount at `/proc/sys` passes the narrow source and filesystem validation.
-- Kept `hostUsers` unchanged for FS-enabled Pods using the new `sysrunc` RuntimeClass, because nested K3s must not require user namespaces on L2 workloads; the legacy `sysbox-runc` admission rule remains in place.
-- Added a Sysrunc-specific nested integration skill and recorded the 218 CKM PVC and persistence regression, so future checks use the new handler and avoid old Sysbox cleanup scripts.
-- Made the OCI runtime static and allowed FS registration without explicit UID/GID mappings for L1 Pods without `hostUsers:false`; removed FUSE bind propagation flags that failed during OCI setup. Added a narrow `/proc/sys` mount exception for a Sysrunc FS FUSE source; FS startup still fails when OCI writes a sysctl through the overmount.
-- Kept the L0 Sysrunc installer from replacing old Sysbox runtime files and handlers, so the new handler can be prepared alongside existing workloads.
-- Kept seccomp notify's openat2 handling within the known structure size and original path-resolution semantics; `statx` and `getdents64` retain kernel and FUSE behavior because ADDFD cannot return their buffers.
-- Created a single source tree for the Kubernetes runtime and supporting services from the Sysbox sources, so subsequent changes can be developed and built together.
-- Rewired local Go module imports to the `github.com/w7panel/sysrunc` namespace and added a Go workspace, so components resolve local code without Git submodules.
+- OCI adapter 调用未修改的上游 runc/crun，默认和用户指定的兼容 RuntimeClass 保持原选择。
+- FS 通过版本化 IPC、seccomp listener 和 broker 提供虚拟文件与会话恢复。
+- rootfs snapshotter 为持久层提供 FUSE 挂载，无持久 rootfs 的工作负载使用内核 overlay/bind。
+- 自有共享库及 IPC 整理到 `pkg`，第三方 FUSE fork 移至 `third_party/bazil`；内部 Go 导入路径同步更新。
+- 删除历史测试产物和现场配置，保留脱敏验收方法与工具。
+- 安装器限定现有 containerd/K3s，移除 CRI-O/kubelet 切换、旧版迁移和无关系统调优；保留恢复检查、有效路由标签及卸载还原。
+
+历史实现变更可通过 Git 历史查询；实际支持范围以当前 README 和验收说明为准。

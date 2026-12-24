@@ -1,2 +1,0 @@
-sysrunc-runtime-config: default runc still points to adapter; restore original configuration first
-command terminated with exit code 1

@@ -71,7 +71,6 @@ ARG DEST=/opt/sysrunc
 ARG KUBECTL_VERSION="1.32.13"
 ARG KUBECTL_RPM_RELEASE="150500.1.1"
 ARG KUBECTL_RPM_MIRROR="https://mirrors.aliyun.com/kubernetes-new/core/stable"
-ARG CRICTL_VERSION="v1.35.0"
 ARG GITHUB_PROXY="https://gh-proxy.org/"
 ARG CENTOS_MIRROR="https://mirrors.aliyun.com/centos-stream"
 
@@ -95,14 +94,6 @@ RUN case "${SYS_ARCH}" in \
     && rpm -i /tmp/kubectl.rpm \
     && rm -f /tmp/kubectl.rpm
 
-RUN wget "${GITHUB_PROXY}https://github.com/TomWright/dasel/releases/download/v1.27.3/dasel_linux_${SYS_ARCH}" \
-    && mv dasel_linux_${SYS_ARCH} dasel && chmod +x dasel && mv ./dasel /usr/local/bin/dasel
-
-# crictl will be copied to the host, and used by the runtime installation agents.
-RUN wget "${GITHUB_PROXY}https://github.com/kubernetes-sigs/cri-tools/releases/download/${CRICTL_VERSION}/crictl-${CRICTL_VERSION}-linux-${SYS_ARCH}.tar.gz" \
-    && tar zxvf crictl-${CRICTL_VERSION}-linux-${SYS_ARCH}.tar.gz -C /usr/local/bin \
-    && chmod +x /usr/local/bin/crictl \
-    && rm -f crictl-${CRICTL_VERSION}-linux-${SYS_ARCH}.tar.gz
 
 #
 # Load Sysrunc installation artifacts
@@ -122,8 +113,6 @@ COPY --from=fuse-helper /tmp/fuse-overlayfs-src/fuse-overlayfs /opt/sysrunc/bin/
 
 RUN ln -s /opt/sysrunc/bin/generic/sysrunc-admission /usr/local/bin/sysrunc-admission
 
-COPY deploy/systemd/50-sysrunc-mod.conf /opt/sysrunc/systemd/50-sysrunc-mod.conf
-COPY deploy/systemd/99-sysrunc-sysctl.conf /opt/sysrunc/systemd/99-sysrunc-sysctl.conf
 COPY deploy/systemd/sysrunc-installer-helper.service /opt/sysrunc/systemd/sysrunc-installer-helper.service
 COPY deploy/systemd/sysrunc-fs.service /opt/sysrunc/systemd/sysrunc-fs.service
 COPY deploy/systemd/sysrunc-fd-broker.service /opt/sysrunc/systemd/sysrunc-fd-broker.service

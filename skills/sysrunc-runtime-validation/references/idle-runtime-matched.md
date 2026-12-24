@@ -1,11 +1,9 @@
-# 218 三运行时同 snapshotter 空闲负载对照
+# 同条件空闲运行时对照
 
-此测试比较 runc、crun、youki 的直连、Sysrunc OCI adapter 空载、adapter+FS 九只 Pod。全部使用 `server1`、BusyBox 1.36、相同资源配置和 `sysrunc` snapshotter。youki 0.8.0 不支持 ID 映射挂载，因此九只 Pod 均不设置 `hostUsers`；本测试不能替代 `hostUsers:false` 验收。
+比较 direct、adapter 无 FS、adapter 有 FS 时，镜像、snapshotter、资源限额和采样窗口必须一致。直接 handler 需在隔离测试环境预先配置，避免安装器再次将其纳入代理；以已加载配置和 sandbox 身份证明 direct 路径。
 
-1. 保存现有 FS Pod 的名称、UID、Ready、重启数和 broker FD Store。确认目标节点是 218 `server1`，Helm 测试 release 的 `admission.additionalRuntimeClasses` 初始为空。使用[临时 handler drop-in](../fixtures/idle-runtime-handlers-218.toml)，将其复制到宿主 `/var/lib/rancher/k3s/agent/etc/containerd/config-v3.toml.d/98-sysrunc-idle-runtime-218.toml`。
-2. 下载官方 `youki-0.8.0-x86_64-musl.tar.gz`，校验二进制 SHA-256 为 `e101875d5181e7ea439ec2d416e7b5d5c909c146bef4788f2e0dc7203ed562f9`。在宿主 `/tmp/sysrunc-idle-runtime-218/` 放入 `youki-0.8.0`、当前已安装 wrapper 的副本 `sysrunc-oci-runtime-youki`，以及同目录的 `sysrunc-oci-prep`、`sysrunc-oci-hook`；相邻 `sysrunc-oci-runtime-youki.runtime` 写入绝对 youki 路径。**只复制 wrapper 会让 youki adapter sandbox 创建失败**，kubelet 只报 wrapper exit 1；补齐 prep/hook 后原测试 Pod 在 kubelet 重试中变为 Ready。核对宿主 wrapper、副本和镜像哈希一致。
-3. Helm 仅把 `sysrunc-youki-idle-218` 加入 `admission.additionalRuntimeClasses`，不要加入 `additionalSeccompRuntimeClasses`。重启 K3s 后用 `k3s crictl info` 核对四个临时 handler 的 `BinaryName`、`snapshotter=sysrunc`。K3s 重启可能断开 offline-agent 的 `kubectl exec` WebSocket；以节点重新 Ready 和已加载 CRI 配置判断结果。
-4. 用 `python3 scripts/generate-idle-runtime-manifest.py` 生成具名清单。先创建四个 RuntimeClass，再对九只 Pod 做服务端 dry-run 和创建；同一个 `List` 的 dry-run 不会让其中刚创建的 RuntimeClass 对后续 Pod admission 可见。等待九只 Pod Ready、零重启。运行 `scripts/compare-idle-runtime-load.py --kubeconfig /root/.kube/218.config --agent-pod <offline-agent> --rounds 4 --idle-seconds 15 --output <CSV>`。脚本核对当前 sandbox handler、二进制、有效 FUSE 挂载、PID 1 与 exec 的 seccomp，并从宿主读取 Pod 父 cgroup、shim PSS/CPU、共享 FS 服务 cgroup；结束时复核 Pod 身份和状态。对一只直连 Pod 做固定读取正向校验，证明 Pod 父 cgroup `usage_usec` 确实增长。
-5. 依次删除九只测试 Pod、四个 RuntimeClass，恢复 Helm 的 `additionalRuntimeClasses=[]`，删除宿主 drop-in 与 `/tmp/sysrunc-idle-runtime-218/`，重启 K3s 并确认临时 handler 消失。检查原有 FS Pod 清单、节点、FS/broker 服务及 FD Store 回基线；只删除本轮具名文件和 Pod。
+使用 `scripts/generate-idle-runtime-manifest.py --node NODE` 生成清单，显式传入各 `--direct-RUNTIME-class` 与 `--adapter-RUNTIME-class`。脚本不创建 RuntimeClass，所有 handler 和 RuntimeClass 须事先存在。用同样参数运行 `scripts/compare-idle-runtime-load.py`，并提供 kubeconfig、agent Pod 与仓库外 output 路径。
 
-共享 FS 服务同时服务原有 FS Pod，因此其空闲 CPU 和内存计数不能直接分摊到新增的三只 FS Pod。shim PSS 会受共享页分摊变化影响；报告每个窗口的原始值和范围，不把几十到几百 KiB 的差值当成稳定的 adapter 开销。youki FS Pod 的 PID 1 为 `Seccomp: 2`、`kubectl exec` 为 `Seccomp: 0`，与 runc/crun FS 的 `2/2` 不同。
+每组记录 UID、重启数、上游路径、shim/cgroup 和 FS daemon CPU/RSS；前后身份不变才可比较。共享 daemon 的整体 CPU 不能全部归因于某一组。计时和稳态 CPU 分别使用 compare-oci-overhead.py、compare-k8s-overhead.py、compare-steady-load.py。
+
+原始 CSV/JSON 保存在仓库外。记录样本量、测量窗口、基线和候选制品，不能把共享节点的相对 perf 占比当成服务总 CPU 的因果结论。

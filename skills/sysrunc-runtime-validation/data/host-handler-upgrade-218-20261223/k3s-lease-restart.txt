@@ -1,5 +1,0 @@
-Dec 23 19:30:59 dell-1u k3s[1154805]: I1223 11:30:59.318036 1154805 leaderelection.go:304] "Failed to renew lease" lock="kube-system/k3s-cloud-controller-manager" err="context deadline exceeded"
-Dec 23 19:30:59 dell-1u k3s[1154805]: E1223 11:30:59.395915 1154805 controllermanager.go:274] "leaderelection lost"
-Dec 23 19:30:59 dell-1u k3s[1154805]: I1223 11:30:59.395965 1154805 leaderelection.go:304] "Failed to renew lease" lock="kube-system/kube-controller-manager" err="context deadline exceeded"
-Dec 23 19:30:59 dell-1u systemd[1]: k3s.service: Main process exited, code=exited, status=1/FAILURE
-Dec 23 19:31:04 dell-1u systemd[1]: k3s.service: Scheduled restart job, restart counter is at 1.

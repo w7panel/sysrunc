@@ -22,8 +22,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-
-	"github.com/w7panel/sysrunc/fs/internal/domain"
 )
 
 func loadavgStatsForPID(pid int) (int, int, int) {
@@ -89,94 +87,6 @@ func loadavgCgroupContains(parent, child cgroupView) bool {
 		}
 	}
 	return false
-}
-func visibleProcessStats(req *domain.HandlerRequest) (int, int, int) {
-	if req.Pid != 0 {
-		if total, running, lastPID, ok := samePIDNamespaceStats(int(req.Pid)); ok {
-			return total, running, lastPID
-		}
-	}
-	if req.Container != nil && req.Container.InitPid() != 0 {
-		if total, running, lastPID, ok := samePIDNamespaceStats(int(req.Container.InitPid())); ok {
-			return total, running, lastPID
-		}
-		if total, running, lastPID, ok := containerProcStats(int(req.Container.InitPid())); ok {
-			return total, running, lastPID
-		}
-		count := descendantProcessCount(int(req.Container.InitPid()))
-		if count > 0 {
-			return count, 1, count
-		}
-	}
-
-	return visibleProcessStatsFromCgroup(cgroupForReq(req))
-}
-
-func visibleProcessStatsFromCgroup(target cgroupView) (int, int, int) {
-	entries, err := os.ReadDir("/proc")
-	if err != nil {
-		return 0, 0, 0
-	}
-	count := 0
-	running := 0
-	lastPID := 0
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
-		pid, err := strconv.Atoi(entry.Name())
-		if err != nil {
-			continue
-		}
-		if !sameOrChildCgroupView(target, cgroupForPid(uint32(pid))) {
-			continue
-		}
-		count++
-		nsPID := namespacePID(pid)
-		if nsPID > lastPID {
-			lastPID = nsPID
-		}
-		if state, ok := procState(filepath.Join("/proc", entry.Name(), "status")); ok && loadavgActiveState(state) {
-			running++
-		}
-	}
-	return count, running, lastPID
-}
-func samePIDNamespaceStats(initPID int) (int, int, int, bool) {
-	initNS, err := os.Readlink(fmt.Sprintf("/proc/%d/ns/pid", initPID))
-	if err != nil {
-		return 0, 0, 0, false
-	}
-	entries, err := os.ReadDir("/proc")
-	if err != nil {
-		return 0, 0, 0, false
-	}
-
-	total := 0
-	running := 0
-	lastPID := 0
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
-		hostPID, err := strconv.Atoi(entry.Name())
-		if err != nil {
-			continue
-		}
-		ns, err := os.Readlink(filepath.Join("/proc", entry.Name(), "ns/pid"))
-		if err != nil || ns != initNS {
-			continue
-		}
-		total++
-		nsPID := namespacePID(hostPID)
-		if nsPID > lastPID {
-			lastPID = nsPID
-		}
-		if state, ok := procState(filepath.Join("/proc", entry.Name(), "status")); ok && loadavgActiveState(state) {
-			running++
-		}
-	}
-	return total, running, lastPID, total > 0
 }
 
 func containerProcStats(initPID int) (int, int, int, bool) {

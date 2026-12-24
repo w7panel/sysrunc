@@ -27,7 +27,7 @@ import (
 	grpcStatus "google.golang.org/grpc/status"
 
 	"github.com/w7panel/sysrunc/fs/internal/domain"
-	"github.com/w7panel/sysrunc/libs/formatter"
+	"github.com/w7panel/sysrunc/pkg/formatter"
 )
 
 type containerStateService struct {

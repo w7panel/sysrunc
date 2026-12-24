@@ -19,8 +19,8 @@ import (
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
 	"github.com/w7panel/sysrunc/fs/internal/oci"
-	pb "github.com/w7panel/sysrunc/ipc/api/fs/v1"
-	grpc "github.com/w7panel/sysrunc/ipc/sysruncFsGrpc"
+	pb "github.com/w7panel/sysrunc/pkg/ipc/api/fs/v1"
+	grpc "github.com/w7panel/sysrunc/pkg/ipc/sysruncFsGrpc"
 	"golang.org/x/sys/unix"
 )
 

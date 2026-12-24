@@ -19,7 +19,7 @@ package mount
 import (
 	"strings"
 
-	libutils "github.com/w7panel/sysrunc/libs/utils"
+	libutils "github.com/w7panel/sysrunc/pkg/utils"
 	"golang.org/x/sys/unix"
 )
 

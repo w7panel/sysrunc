@@ -29,7 +29,7 @@ import (
 
 	iradix "github.com/hashicorp/go-immutable-radix"
 
-	"github.com/w7panel/sysrunc/libs/linuxUtils"
+	"github.com/w7panel/sysrunc/pkg/linuxUtils"
 )
 
 // Slice of sysrunc-fs' default handlers and the respective paths where they

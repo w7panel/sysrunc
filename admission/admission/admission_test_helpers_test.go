@@ -2,9 +2,10 @@ package admission_test
 
 import (
 	"encoding/json"
+	"testing"
+
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
-	"testing"
 
 	admissionv1 "k8s.io/api/admission/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -35,15 +36,6 @@ func admissionTestResource(resource string) metav1.GroupVersionResource {
 		return metav1.GroupVersionResource{Version: "v1", Resource: resource}
 	}
 	return metav1.GroupVersionResource{Group: "apps", Version: "v1", Resource: resource}
-}
-
-func assertAdmissionDenied(t *testing.T, raw []byte, expectedMessage string) {
-	t.Helper()
-	var review admissionv1.AdmissionReview
-	require.NoError(t, json.Unmarshal(raw, &review))
-	require.NotNil(t, review.Response)
-	require.False(t, review.Response.Allowed)
-	require.Contains(t, review.Response.Result.Message, expectedMessage)
 }
 
 func assertAdmissionAllowed(t *testing.T, raw []byte) {

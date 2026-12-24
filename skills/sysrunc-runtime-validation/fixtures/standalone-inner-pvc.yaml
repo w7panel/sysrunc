@@ -1,0 +1,52 @@
+# 通用验收模板：应用前设置目标 namespace、可用镜像及 StorageClass；持久化复测保留 PVC。
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: sysrunc-inner-pvc
+  namespace: default
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sysrunc-inner-pvc
+  namespace: default
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: sysrunc-inner-pvc
+  template:
+    metadata:
+      labels:
+        app: sysrunc-inner-pvc
+    spec:
+      containers:
+        - name: data
+          image: busybox:1.36
+          imagePullPolicy: IfNotPresent
+          command: ["sh", "-c"]
+          args:
+            - |
+              if [ ! -f /data/marker ]; then
+                date -u +%Y-%m-%dT%H:%M:%SZ > /data/marker
+              fi
+              cat /data/marker
+              exec sleep 3600
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          readinessProbe:
+            exec:
+              command: ["cat", "/data/marker"]
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: sysrunc-inner-pvc

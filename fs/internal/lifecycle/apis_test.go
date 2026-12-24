@@ -29,7 +29,7 @@ import (
 	ipc "github.com/w7panel/sysrunc/fs/internal/lifecycle"
 	"github.com/w7panel/sysrunc/fs/internal/mocks"
 	"github.com/w7panel/sysrunc/fs/internal/state"
-	grpc "github.com/w7panel/sysrunc/ipc/sysruncFsGrpc"
+	grpc "github.com/w7panel/sysrunc/pkg/ipc/sysruncFsGrpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )

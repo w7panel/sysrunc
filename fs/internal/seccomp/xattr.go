@@ -32,8 +32,8 @@ import (
 
 	"github.com/w7panel/sysrunc/fs/internal/domain"
 	"github.com/w7panel/sysrunc/fs/internal/fuse"
-	cap "github.com/w7panel/sysrunc/libs/capability"
-	utils "github.com/w7panel/sysrunc/libs/utils"
+	cap "github.com/w7panel/sysrunc/pkg/capability"
+	utils "github.com/w7panel/sysrunc/pkg/utils"
 
 	"github.com/sirupsen/logrus"
 )

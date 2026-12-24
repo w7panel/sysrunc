@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/w7panel/sysrunc/fs/internal/domain"
-	libpidfd "github.com/w7panel/sysrunc/libs/pidfd"
+	libpidfd "github.com/w7panel/sysrunc/pkg/pidfd"
 	"golang.org/x/sys/unix"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"

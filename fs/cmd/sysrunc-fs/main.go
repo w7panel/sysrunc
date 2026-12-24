@@ -42,7 +42,7 @@ import (
 	"github.com/w7panel/sysrunc/fs/internal/state"
 	"github.com/w7panel/sysrunc/fs/internal/sysio"
 	"github.com/w7panel/sysrunc/fs/internal/worker"
-	libutils "github.com/w7panel/sysrunc/libs/utils"
+	libutils "github.com/w7panel/sysrunc/pkg/utils"
 
 	systemd "github.com/coreos/go-systemd/daemon"
 

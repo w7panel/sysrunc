@@ -18,9 +18,12 @@ def main():
     parser.add_argument("--output", required=True)
     parser.add_argument("--runtimes", default="runc,crun", help="逗号分隔：runc,crun,youki")
     parser.add_argument("--modes", default="direct,adapter-plain,adapter-fs", help="逗号分隔：direct,adapter-plain,adapter-fs")
-    parser.add_argument("--direct-crun-class", default="crun")
-    parser.add_argument("--direct-youki-class", default="youki-direct-perf-218")
-    parser.add_argument("--adapter-youki-class", default="sysrunc-youki-perf-218")
+    parser.add_argument("--direct-crun-class", default="crun-direct-perf")
+    parser.add_argument("--direct-youki-class", default="youki-direct-perf")
+    parser.add_argument("--adapter-youki-class", default="youki")
+    parser.add_argument("--direct-runc-class", default="runc-direct-perf")
+    parser.add_argument("--adapter-runc-class", default="runc")
+    parser.add_argument("--adapter-crun-class", default="crun")
     args = parser.parse_args()
     selected = [value.strip() for value in args.runtimes.split(",")]
     if not selected or len(selected) != len(set(selected)) or any(
@@ -33,8 +36,8 @@ def main():
     ):
         parser.error("--modes 只能包含不重复的 direct、adapter-plain、adapter-fs")
     classes = {
-        "runc": ("runc-direct-perf-218", "sysrunc"),
-        "crun": (args.direct_crun_class, "sysrunc-crun"),
+        "runc": (args.direct_runc_class, args.adapter_runc_class),
+        "crun": (args.direct_crun_class, args.adapter_crun_class),
         "youki": (args.direct_youki_class, args.adapter_youki_class),
     }
     variants = []
@@ -47,7 +50,7 @@ def main():
         for round_index in range(args.rounds):
             order = variants[round_index % len(variants):] + variants[:round_index % len(variants)]
             for runtime, mode, runtime_class, fs in order:
-                name = f"sysrunc-perf-{runtime}-{mode}-218-{round_index}"
+                name = f"sysrunc-perf-{runtime}-{mode}-{round_index}"
                 pod = {
                     "apiVersion": "v1", "kind": "Pod",
                     "metadata": {"name": name, "namespace": "default", "annotations": {"sysrunc.io/fs": "true"} if fs else {}},

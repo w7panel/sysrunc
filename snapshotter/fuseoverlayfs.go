@@ -53,17 +53,6 @@ type SnapshotterConfig struct {
 // Opt is an option to configure the overlay snapshotter
 type Opt func(config *SnapshotterConfig) error
 
-// AsynchronousRemove defers removal of filesystem content until
-// the Cleanup method is called. Removals will make the snapshot
-// referred to by the key unavailable and make the key immediately
-// available for re-use.
-//
-// AsynchronousRemove is untested for fuse-overlayfs
-func AsynchronousRemove(config *SnapshotterConfig) error {
-	config.asyncRemove = true
-	return nil
-}
-
 type snapshotter struct {
 	materializeLocks locker.Locker
 	overlayOptions   []string

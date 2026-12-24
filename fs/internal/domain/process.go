@@ -19,7 +19,7 @@ package domain
 import (
 	"reflect"
 
-	cap "github.com/w7panel/sysrunc/libs/capability"
+	cap "github.com/w7panel/sysrunc/pkg/capability"
 	"github.com/opencontainers/runc/libcontainer/user"
 )
 

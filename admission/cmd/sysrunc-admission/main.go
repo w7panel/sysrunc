@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/w7panel/sysrunc/admission/admission"
-	containerdUtils "github.com/w7panel/sysrunc/libs/containerdUtils"
+	containerdUtils "github.com/w7panel/sysrunc/pkg/containerdUtils"
 	"k8s.io/client-go/kubernetes"
 	admissionregistrationv1client "k8s.io/client-go/kubernetes/typed/admissionregistration/v1"
 	coordinationv1client "k8s.io/client-go/kubernetes/typed/coordination/v1"
