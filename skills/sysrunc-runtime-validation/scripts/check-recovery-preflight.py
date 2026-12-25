@@ -33,7 +33,8 @@ def read_mounts(path):
 
 
 def check(checkpoint, root, mounts):
-    containers = checkpoint.get("Containers", [])
+    # Go 的空 slice 会写成 null；没有 FS 会话也是有效的 checkpoint。
+    containers = checkpoint.get("Containers") or []
     known = {str(root / item["ID"]): item for item in containers}
     problems = []
     for path, values in mounts.items():

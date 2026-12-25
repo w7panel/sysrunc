@@ -48,6 +48,8 @@ description: 验证 OCI adapter 的运行时选择、宿主与内层 K3s 安装�
 
 统一注解后的现场结果见[统一 FS 验收记录](references/unified-fs-validation.md)。
 
+FS 可选 `hostUsers` 的宿主与内层验收见[可选用户命名空间验收](references/optional-userns-validation.md)，其中记录了无 rootfs 时 Docker 的数据卷要求。
+
 合并前的历史现场结果与未通过项见[验收记录](references/explicit-security-validation.md)。
 
 ## 测试与持久化
