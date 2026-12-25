@@ -2,7 +2,7 @@
 
 优先使用项目 `charts/sysrunc-k3s` 部署独立测试实例；需要最小 K3s 对照时使用 [PVC 模板](../fixtures/standalone-k3s-disk.yaml)。应用前指定 namespace、StorageClass、可用镜像及互不冲突的 Pod/Service CIDR；镜像 mirror、凭证和 token 只保存在现场配置中。
 
-1. 先按[系统容器安全约束](system-container-security.md)使用统一 FS 注解和默认系统容器策略；RBAC 开关开启时还需授权；仍失败时记录具体限制，不绕过用户命名空间检查。外层保持 `hostUsers:false`，确认 rootfs PVC Bound、K3s API 可用。记录外层 Pod UID、实际 handler 和上游运行时。
+1. 先按[系统容器安全约束](system-container-security.md)使用统一 FS 注解和默认系统容器策略；RBAC 开关开启时还需授权；FS 不强制创建本层用户命名空间；显式选择 `hostUsers:false` 时仍需确认父级可用 UID/GID 范围。此 Chart 的外层保持 `hostUsers:false`，确认 rootfs PVC Bound、K3s API 可用。记录外层 Pod UID、实际 handler 和上游运行时。
 2. 内层 Sysrunc 安装 Job 必须 Completed，Helm release deployed，agent/admission 和系统组件 Ready。外层 Ready 不能替代内层安装结论。
 3. 使用[投射卷和 Service 模板](../fixtures/standalone-inner-deployment.yaml)，确认内层应用省略 `hostUsers`、ServiceAccount 投射可读、CoreDNS 解析和 Service HTTP 成功。
 4. 使用[普通 PVC 模板](../fixtures/standalone-inner-pvc.yaml)，写入 `/data/marker`；只重建应用 Pod，确认原标记存在。

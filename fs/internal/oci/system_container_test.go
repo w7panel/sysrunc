@@ -27,7 +27,10 @@ func TestSystemContainerPolicy(t *testing.T) {
 				delete(spec.Annotations, FSAnnotation)
 				wantErr = false
 			case "missing-userns":
+				wantErr = false
 				spec.Linux.Namespaces = spec.Linux.Namespaces[1:]
+				spec.Linux.UIDMappings = nil
+				spec.Linux.GIDMappings = nil
 			case "host-root-map":
 				spec.Linux.UIDMappings[0].HostID = 0
 			case "missing-gid-map":
@@ -85,7 +88,7 @@ func TestSystemdWithoutOptInPreservesMounts(t *testing.T) {
 	}
 }
 
-func TestSystemContainerSandboxValidatesUserIsolationWithoutApplicationCgroup(t *testing.T) {
+func TestSystemContainerSandboxAllowsOptionalUserNamespace(t *testing.T) {
 	spec := &specs.Spec{Annotations: map[string]string{FSAnnotation: "true", "io.kubernetes.cri.container-type": "sandbox"}, Process: &specs.Process{Args: []string{"/pause"}}, Linux: isolatedSystemLinux()}
 	spec.Linux.Namespaces = spec.Linux.Namespaces[:1]
 	if err := ValidateSystemContainer(spec); err != nil {
@@ -108,8 +111,10 @@ func TestSystemContainerSandboxValidatesUserIsolationWithoutApplicationCgroup(t 
 	}
 	spec.Linux = isolatedSystemLinux()
 	spec.Linux.Namespaces = nil
-	if err := ValidateSystemContainer(spec); err == nil {
-		t.Fatal("sandbox without user namespace accepted")
+	spec.Linux.UIDMappings = nil
+	spec.Linux.GIDMappings = nil
+	if err := ValidateSystemContainer(spec); err != nil {
+		t.Fatalf("sandbox without user namespace rejected: %v", err)
 	}
 	delete(spec.Annotations, "io.kubernetes.cri.container-type")
 	spec.Linux = isolatedSystemLinux()

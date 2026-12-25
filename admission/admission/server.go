@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"reflect"
 
 	admissionv1 "k8s.io/api/admission/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -58,6 +59,9 @@ func (s *Server) mutate(r *http.Request, review *admissionv1.AdmissionReview) *a
 		if err := s.authorizeSystemContainer(r.Context(), review.Request); err != nil {
 			return admissionError(review.Request.UID, err)
 		}
+		if err := s.validateFinalRoute(r, review.Request); err != nil {
+			return admissionError(review.Request.UID, err)
+		}
 		return &admissionv1.AdmissionResponse{UID: review.Request.UID, Allowed: true}
 	}
 	patch, err := s.patch(r, review.Request)
@@ -76,6 +80,12 @@ func (s *Server) mutate(r *http.Request, review *admissionv1.AdmissionReview) *a
 func (s *Server) patch(r *http.Request, request *admissionv1.AdmissionRequest) ([]byte, error) {
 	if err := s.authorizeSystemContainer(r.Context(), request); err != nil {
 		return nil, err
+	}
+	if request.Resource.Resource == "pods" && request.Operation == admissionv1.Update {
+		if err := validateRouteUpdate(request); err != nil {
+			return nil, err
+		}
+		return []byte("[]"), nil
 	}
 	if request.SubResource == "ephemeralcontainers" {
 		return []byte("[]"), nil
@@ -114,4 +124,58 @@ func writeAdmissionResponse(w http.ResponseWriter, typeMeta metav1.TypeMeta, res
 	w.Header().Set("Content-Type", "application/json")
 	review := admissionv1.AdmissionReview{TypeMeta: typeMeta, Response: response}
 	_ = json.NewEncoder(w).Encode(review)
+}
+
+// 存活 Pod 的路由不可变，旧 Pod UPDATE 不触发新路由转换。
+func validateRouteUpdate(request *admissionv1.AdmissionRequest) error {
+	var old, pod corev1.Pod
+	if err := json.Unmarshal(request.OldObject.Raw, &old); err != nil {
+		return fmt.Errorf("read old Pod route: %w", err)
+	}
+	if err := json.Unmarshal(request.Object.Raw, &pod); err != nil {
+		return err
+	}
+	for _, key := range []string{AnnotationOriginalRuntimeClass, AnnotationUpstreamHandler} {
+		a, hasA := old.Annotations[key]
+		b, hasB := pod.Annotations[key]
+		if a != b || hasA != hasB {
+			return fmt.Errorf("Pod route annotation %s is immutable", key)
+		}
+	}
+	if !reflect.DeepEqual(old.Spec.RuntimeClassName, pod.Spec.RuntimeClassName) {
+		return fmt.Errorf("Pod RuntimeClass is immutable")
+	}
+	return nil
+}
+
+func (s *Server) validateFinalRoute(r *http.Request, request *admissionv1.AdmissionRequest) error {
+	if request.Resource.Resource != "pods" {
+		return nil
+	}
+	if request.Operation == admissionv1.Update {
+		return validateRouteUpdate(request)
+	}
+	if s.mutator.routes == nil {
+		return nil
+	}
+	var pod corev1.Pod
+	if err := json.Unmarshal(request.Object.Raw, &pod); err != nil {
+		return err
+	}
+	if !hasManagedAnnotations(pod.Annotations) {
+		for _, key := range []string{AnnotationOriginalRuntimeClass, AnnotationUpstreamHandler} {
+			if _, ok := pod.Annotations[key]; ok {
+				return fmt.Errorf("route annotations require FS or rootfs")
+			}
+		}
+		return nil
+	}
+	copy := pod.DeepCopy()
+	if err := s.mutator.routePod(r.Context(), copy, true); err != nil {
+		return err
+	}
+	if !reflect.DeepEqual(copy.Spec.RuntimeClassName, pod.Spec.RuntimeClassName) || !reflect.DeepEqual(copy.Annotations, pod.Annotations) || !reflect.DeepEqual(copy.Spec.Affinity, pod.Spec.Affinity) || !reflect.DeepEqual(copy.Spec.NodeSelector, pod.Spec.NodeSelector) || !reflect.DeepEqual(copy.Spec.Tolerations, pod.Spec.Tolerations) {
+		return fmt.Errorf("Pod route was modified after Sysrunc admission")
+	}
+	return nil
 }

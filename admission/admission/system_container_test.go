@@ -28,7 +28,7 @@ func TestSystemContainerAdmission(t *testing.T) {
 			pod := systemPod()
 			yes := true
 			username := "alice"
-			wantAllowed := tc == "allowed" || tc == "ordinary"
+			wantAllowed := tc == "allowed" || tc == "ordinary" || tc == "host-users" || tc == "omitted-users"
 			switch tc {
 			case "host-users":
 				pod.Spec.HostUsers = &yes
@@ -147,7 +147,7 @@ func TestSystemContainerRBACDefaultsOffWithoutWeakeningIsolation(t *testing.T) {
 			server := NewServer(NewMutator(Config{}))
 			for _, path := range []string{"/mutate", "/validate"} {
 				response := server.mutate(httptest.NewRequest("POST", path, nil), &admissionv1.AdmissionReview{Request: request})
-				if response.Allowed != (mode == "valid") {
+				if response.Allowed != (mode == "valid" || mode == "host-users") {
 					t.Fatalf("%s: allowed=%v result=%+v", path, response.Allowed, response.Result)
 				}
 			}

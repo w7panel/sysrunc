@@ -29,15 +29,17 @@ func main() {
 	}
 }
 
-func run(args []string) error {
+func run(args []string) (result error) {
 	self, err := os.Executable()
 	if err != nil {
 		return err
 	}
-	runtimePath, err := selectedRuntimePath(self)
+	selection, err := selectContainerRoute(self, args)
 	if err != nil {
 		return err
 	}
+	runtimePath := selection.runtime
+	defer func() { selection.finish(result, hasDetachFlag(args)) }()
 	if filepath.Clean(runtimePath) == filepath.Clean(self) {
 		return fmt.Errorf("OCI runtime points to the wrapper itself")
 	}
@@ -103,6 +105,11 @@ func run(args []string) error {
 		if err := prepareExecProcess(runtimePath, args, at); err != nil {
 			return err
 		}
+	}
+	if selection.tracked && (selection.created || selection.command == "delete") {
+		cmd := exec.Command(runtimePath, args...)
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+		return runtimeCommandError(cmd.Run())
 	}
 	return syscall.Exec(runtimePath, append([]string{runtimePath}, args...), os.Environ())
 }

@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 
 setup() {
-  source <(sed '/^case "${1:-}" in$/,$d' "$BATS_TEST_DIRNAME/sysrunc-inner-agent.sh")
+  source <(sed '/^case "${1:-}" in$/,$d' "$BATS_TEST_DIRNAME/../scripts/sysrunc-inner-agent.sh")
   agent_dir="$BATS_TEST_TMPDIR/agent"
   routes="$agent_dir/runtime-routes.json"
   node_agent_dir="$agent_dir"
@@ -66,11 +66,11 @@ EOF
 }
 
 @test "内层发布标签保留有效路由并一次更新新增与失效路由" {
-  printf '{"defaultHandler":"runc","routes":[{"handler":"runc"}]}' > "$routes"
+  printf '{"defaultHandler":"runc","routes":[{"handler":"runc","eligible":true}]}' > "$routes"
   in_node() {
     case "$*" in
       *'get nodes'*) echo inner ;;
-      *'get node inner'*) printf '{"metadata":{"labels":{"sysrunc.io/adapter-default":"ready","sysrunc.io/adapter-stale":"ready"}}}' ;;
+      *'get node inner'*) printf '{"metadata":{"labels":{"sysrunc.io/dispatch-default":"ready","sysrunc.io/dispatch-stale":"ready"}}}' ;;
       *'label node'*) printf '%s\n' "$*" >> "$agent_dir/label-calls" ;;
       *) return 1 ;;
     esac
@@ -78,9 +78,9 @@ EOF
   publish_routes
   [ "$(wc -l < "$agent_dir/label-calls")" -eq 1 ]
   call=$(cat "$agent_dir/label-calls")
-  [[ "$call" == *'sysrunc.io/adapter-501e03083c73=ready'* ]]
-  [[ "$call" == *'sysrunc.io/adapter-stale-'* ]]
-  [[ "$call" != *'sysrunc.io/adapter-default-'* ]]
+  [[ "$call" == *'sysrunc.io/dispatch-501e03083c73=ready'* ]]
+  [[ "$call" == *'sysrunc.io/dispatch-stale-'* ]]
+  [[ "$call" != *'sysrunc.io/dispatch-default-'* ]]
 }
 
 @test "内层配置升级请求重启前保留已有路由标签" {

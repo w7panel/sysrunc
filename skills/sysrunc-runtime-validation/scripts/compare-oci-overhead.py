@@ -30,7 +30,12 @@ def main():
     ap.add_argument("--output", required=True)
     ap.add_argument("--rounds", type=int, default=30)
     ap.add_argument("--warmup", type=int, default=3)
-    ap.add_argument("--youki", required=True)
+    ap.add_argument("--youki", default="/usr/bin/youki")
+    ap.add_argument("--runc", default="/usr/bin/sysrunc")
+    ap.add_argument("--crun", default="/usr/local/bin/crun-1.30.1")
+    ap.add_argument("--uid-map-base", type=int, help="FS 系统容器使用的宿主 UID/GID 起点；rootfs 必须已按此映射准备")
+    ap.add_argument("--route-handler-runc", default="")
+    ap.add_argument("--route-handler-crun", default="")
     ap.add_argument("--adapter", default="/usr/bin/sysrunc-oci-runtime")
     ap.add_argument("--modes", default="direct,adapter-plain")
     ap.add_argument("--runtimes", default="runc,crun,youki")
@@ -49,10 +54,23 @@ def main():
     spec["process"]["terminal"] = False
     spec["hostname"] = "sysrunc-perf"
     spec.pop("annotations", None)
+    if args.uid_map_base is not None:
+        if args.uid_map_base <= 0:
+            ap.error("--uid-map-base 必须大于 0")
+        linux = spec.setdefault("linux", {})
+        namespaces = linux.setdefault("namespaces", [])
+        for kind in ("user", "cgroup"):
+            namespaces[:] = [entry for entry in namespaces if entry["type"] != kind]
+            namespaces.append({"type": kind})
+        mapping = [{"containerID": 0, "hostID": args.uid_map_base, "size": 65536}]
+        linux["uidMappings"] = mapping
+        linux["gidMappings"] = mapping
+    elif "adapter-fs" in args.modes.split(","):
+        ap.error("adapter-fs 需要 --uid-map-base 和对应的 rootfs 所有权")
     original = json.dumps(spec, separators=(",", ":"))
     state = work / "state"
     state.mkdir()
-    runtimes = {"runc": "/usr/bin/sysrunc", "crun": "/usr/local/bin/crun-1.30.1", "youki": args.youki}
+    runtimes = {"runc": args.runc, "crun": args.crun, "youki": args.youki}
     modes = args.modes.split(",")
     if any(mode not in ("direct", "adapter-plain", "adapter-fs") for mode in modes):
         raise ValueError("invalid --modes")
@@ -68,6 +86,12 @@ def main():
                     current = json.loads(original)
                     if mode == "adapter-fs":
                         current["annotations"] = {"sysrunc.io/fs": "true"}
+                    handler = getattr(args, "route_handler_" + name, "")
+                    if handler and mode != "direct":
+                        current.setdefault("annotations", {}).update({
+                            "sysrunc.io/original-runtimeclass": name,
+                            "sysrunc.io/upstream-handler": handler,
+                        })
                     (bundle / "config.json").write_text(json.dumps(current))
                     container_id = f"sysrunc-perf-{name}-{mode}-{pass_name}-{index}"
                     binary = runtimes[name] if mode == "direct" else str(adapter)

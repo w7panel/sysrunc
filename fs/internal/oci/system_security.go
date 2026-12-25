@@ -9,8 +9,8 @@ import (
 	"github.com/w7panel/sysrunc/pkg/capability"
 )
 
-// PrepareSystemContainer applies the Sysbox system-container policy only after
-// validating this container's own user namespace. Rootfs alone never opts in.
+// PrepareSystemContainer 在显式 FS 开关和配置校验通过后应用系统容器策略。
+// 用户命名空间可选；仅 rootfs 不开启此策略。
 func PrepareSystemContainer(spec *specs.Spec) error {
 	if err := ValidateSystemContainer(spec); err != nil {
 		return err
@@ -60,13 +60,20 @@ func PrepareSystemContainer(spec *specs.Spec) error {
 				env = append(env, value)
 			}
 		}
-		spec.Process.Env = append(env, "container=private-users")
+		containerEnv := "container=oci"
+		for _, ns := range spec.Linux.Namespaces {
+			if ns.Type == specs.UserNamespace {
+				containerEnv = "container=private-users"
+				break
+			}
+		}
+		spec.Process.Env = append(env, containerEnv)
 	}
 	return nil
 }
 
 func applySystemProcess(p *specs.Process, runtimeCaps []string) {
-	// Like Sysbox, root receives the runtime's capabilities inside its userns.
+	// 显式 FS 模式下 root 获得运行时的有效 capabilities；userns 由用户选择。
 	// SYS_RAWIO is omitted so systemd skips filesystems unavailable in userns.
 	caps := removeSystemPaths(append([]string(nil), runtimeCaps...), "CAP_SYS_RAWIO")
 	p.Capabilities = &specs.LinuxCapabilities{Bounding: append([]string(nil), caps...)}

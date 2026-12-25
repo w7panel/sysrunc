@@ -5,13 +5,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"reflect"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 )
 
-const adapterLabelPrefix = "sysrunc.io/adapter-"
+const adapterLabelPrefix = "sysrunc.io/dispatch-"
 
 func AdapterNodeLabel(handler string) string {
 	if handler == "" {
@@ -25,29 +26,113 @@ type RouteResolver struct {
 	Client kubernetes.Interface
 }
 
-func (r *RouteResolver) NodeLabel(ctx context.Context, class string) (string, error) {
-	if r == nil || r.Client == nil {
-		return "", fmt.Errorf("runtime route resolver unavailable")
+const (
+	AnnotationOriginalRuntimeClass = "sysrunc.io/original-runtimeclass"
+	AnnotationUpstreamHandler      = "sysrunc.io/upstream-handler"
+)
+
+// 模板只验证；实际 Pod 保存原始选择后清空 RuntimeClass。
+func (m *Mutator) routePod(ctx context.Context, pod *corev1.Pod, rewrite bool) error {
+	if m.routes == nil || m.routes.Client == nil {
+		return fmt.Errorf("runtime route resolver unavailable")
 	}
-	label := AdapterNodeLabel("")
+	spec := &pod.Spec
+	class := ""
+	if spec.RuntimeClassName != nil {
+		class = *spec.RuntimeClassName
+	}
+	saved, hasSaved := pod.Annotations[AnnotationOriginalRuntimeClass]
+	expected, hasHandler := pod.Annotations[AnnotationUpstreamHandler]
+	if hasSaved != hasHandler {
+		return fmt.Errorf("incomplete Sysrunc route annotations")
+	}
+	if hasSaved {
+		if !rewrite {
+			return fmt.Errorf("route annotations belong to Pods, not workload templates")
+		}
+		if class != "" && class != saved {
+			return fmt.Errorf("conflicting RuntimeClass route annotation")
+		}
+		class = saved
+	}
+	handler := ""
 	if class != "" {
-		runtimeClass, err := r.Client.NodeV1().RuntimeClasses().Get(ctx, class, metav1.GetOptions{})
+		rc, err := m.routes.Client.NodeV1().RuntimeClasses().Get(ctx, class, metav1.GetOptions{})
 		if err != nil {
-			return "", fmt.Errorf("RuntimeClass %q: %w", class, err)
+			return fmt.Errorf("RuntimeClass %q: %w", class, err)
 		}
-		if runtimeClass.Handler == "" {
-			return "", fmt.Errorf("RuntimeClass %q has no handler", class)
+		if rc.Handler == "" {
+			return fmt.Errorf("RuntimeClass %q has no handler", class)
 		}
-		label = AdapterNodeLabel(runtimeClass.Handler)
+		if rc.Overhead != nil && len(rc.Overhead.PodFixed) > 0 {
+			return fmt.Errorf("RuntimeClass %q overhead cannot be preserved through the default handler", class)
+		}
+		handler = rc.Handler
+		if rewrite && rc.Scheduling != nil {
+			if spec.NodeSelector == nil {
+				spec.NodeSelector = map[string]string{}
+			}
+			for k, v := range rc.Scheduling.NodeSelector {
+				if old, ok := spec.NodeSelector[k]; ok && old != v {
+					return fmt.Errorf("RuntimeClass nodeSelector conflict for %s", k)
+				}
+				spec.NodeSelector[k] = v
+			}
+			for _, t := range rc.Scheduling.Tolerations {
+				found := false
+				for _, existing := range spec.Tolerations {
+					found = found || reflect.DeepEqual(existing, t)
+				}
+				if !found {
+					spec.Tolerations = append(spec.Tolerations, t)
+				}
+			}
+		}
 	}
-	nodes, err := r.Client.CoreV1().Nodes().List(ctx, metav1.ListOptions{LabelSelector: label + "=ready"})
+	if len(spec.Overhead) > 0 {
+		return fmt.Errorf("Pod overhead cannot be preserved through the default handler")
+	}
+	if hasHandler && expected != handler {
+		return fmt.Errorf("upstream handler annotation does not match RuntimeClass")
+	}
+	labels := []string{AdapterNodeLabel("")}
+	if handler != "" {
+		labels = append(labels, AdapterNodeLabel(handler))
+	}
+	selector := labels[0] + "=ready"
+	if len(labels) > 1 {
+		selector += "," + labels[1] + "=ready"
+	}
+	nodes, err := m.routes.Client.CoreV1().Nodes().List(ctx, metav1.ListOptions{LabelSelector: selector})
 	if err != nil {
-		return "", err
+		return err
 	}
 	if len(nodes.Items) == 0 {
-		return "", fmt.Errorf("RuntimeClass %q has no node with a ready Sysrunc OCI adapter", class)
+		return fmt.Errorf("RuntimeClass %q has no node with a ready default adapter and eligible delegate", class)
 	}
-	return label, nil
+	if spec.NodeName != "" {
+		found := false
+		for _, node := range nodes.Items {
+			found = found || node.Name == spec.NodeName
+		}
+		if !found {
+			return fmt.Errorf("node %q has no ready Sysrunc route", spec.NodeName)
+		}
+	}
+	if rewrite {
+		for _, label := range labels {
+			if err := requireAdapterNode(spec, label); err != nil {
+				return err
+			}
+		}
+		if pod.Annotations == nil {
+			pod.Annotations = map[string]string{}
+		}
+		pod.Annotations[AnnotationOriginalRuntimeClass] = class
+		pod.Annotations[AnnotationUpstreamHandler] = handler
+		spec.RuntimeClassName = nil
+	}
+	return nil
 }
 
 func requireAdapterNode(spec *corev1.PodSpec, label string) error {

@@ -30,7 +30,7 @@ func run() error {
 	socket := flag.String("snapshotter-socket", "", "Sysrunc snapshotter socket; empty inherits source snapshotter")
 	format := flag.String("format", "delegate", "delegate, handler, config, or path")
 	template := flag.String("template", "", "K3s template to preserve; a missing file uses the base template")
-	multi := flag.Bool("multi", false, "proxy every compatible OCI handler")
+	multi := flag.Bool("multi", false, "proxy default handler and discover compatible OCI delegates")
 	stateFile := flag.String("state", "", "previous route state JSON")
 	flag.Parse()
 	selected, path, err := findContainerd(*pid, *config)
@@ -163,6 +163,9 @@ func runMulti(m map[string]any, selected int, upstream, wrapper, socket, format,
 	}
 	if format == "wrappers" {
 		for _, route := range state.Routes {
+			if route.Wrapper == "" {
+				continue
+			}
 			if strings.ContainsAny(route.Wrapper+route.Upstream, "\t\n") {
 				return fmt.Errorf("runtime path contains a tab or newline")
 			}

@@ -24,9 +24,6 @@ func validateSystemContainer(annotations map[string]string, spec *corev1.PodSpec
 	if raw != "true" {
 		return nil
 	}
-	if spec.HostUsers == nil || *spec.HostUsers {
-		return fmt.Errorf("system-container requires explicit hostUsers:false")
-	}
 	if spec.HostPID || spec.HostIPC || spec.HostNetwork {
 		return fmt.Errorf("system-container forbids hostPID, hostIPC and hostNetwork")
 	}

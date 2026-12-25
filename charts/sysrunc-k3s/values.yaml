@@ -6,7 +6,7 @@ image:
   pullPolicy: IfNotPresent
 imagePullSecrets: []
 runtimeClassName: ""
-# 开启统一 FS/系统容器注解，adapter 默认放权；必须 hostUsers:false，RBAC 开关开启时另需授权。
+# 开启统一 FS/系统容器注解，adapter 默认放权；hostUsers 由工作负载选择，RBAC 开关开启时另需授权。
 systemContainer:
   enabled: false
 securityContext: {}

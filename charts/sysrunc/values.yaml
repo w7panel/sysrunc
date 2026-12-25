@@ -24,7 +24,7 @@ admission:
   enabled: true
   systemContainer:
     # 默认允许直接添加系统容器注解；开启后额外检查请求者的 use 权限。
-    # 此开关不影响 hostUsers:false、privileged 和宿主命名空间限制。
+    # 此开关不影响 privileged 和宿主 PID/IPC/network 限制；hostUsers 可选。
     requireRBAC: false
   replicas: 1
   # 留空时从节点上的 K3s/containerd 标准路径探测 sandbox image。

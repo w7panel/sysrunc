@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func TestUnifiedFSGrantsOnlyAfterIsolation(t *testing.T) {
+func TestUnifiedFSGrantsOnlyAfterValidation(t *testing.T) {
 	for _, enabled := range []bool{false, true} {
 		spec := &specs.Spec{Annotations: map[string]string{}, Process: &specs.Process{Args: []string{"/sbin/init"}, ApparmorProfile: "cri-default"}, Linux: isolatedSystemLinux()}
 		spec.Linux.MaskedPaths = []string{"/proc/sys", "/keep"}
@@ -30,7 +30,7 @@ func TestUnifiedFSGrantsOnlyAfterIsolation(t *testing.T) {
 		before, _ = json.Marshal(spec)
 		err := PrepareSystemContainer(spec)
 		if enabled && err == nil {
-			t.Fatal("unisolated FS accepted")
+			t.Fatal("explicit user namespace without mappings accepted")
 		}
 		after, _ = json.Marshal(spec)
 		if string(before) != string(after) {
@@ -84,5 +84,21 @@ func TestSystemProcessNonRootAndRawIO(t *testing.T) {
 		if (len(p.Capabilities.Effective) > 0) != (uid == 0) {
 			t.Fatal("non-root capabilities wrong")
 		}
+	}
+}
+
+func TestSystemContainerWithoutUserNamespace(t *testing.T) {
+	spec := &specs.Spec{Annotations: map[string]string{FSAnnotation: "true"}, Process: &specs.Process{Args: []string{"/sbin/init"}, ApparmorProfile: "cri-default", Env: []string{"container=private-users"}}, Linux: &specs.Linux{Namespaces: []specs.LinuxNamespace{{Type: specs.CgroupNamespace}}}}
+	if err := PrepareSystemContainer(spec); err != nil {
+		t.Fatal(err)
+	}
+	if spec.Process.ApparmorProfile != "" || spec.Process.Capabilities == nil {
+		t.Fatal("explicit FS policy missing")
+	}
+	if len(spec.Linux.Namespaces) != 1 || len(spec.Linux.UIDMappings) != 0 || len(spec.Linux.GIDMappings) != 0 {
+		t.Fatal("user namespace was injected")
+	}
+	if len(spec.Process.Env) != 1 || spec.Process.Env[0] != "container=oci" {
+		t.Fatalf("incorrect container environment: %v", spec.Process.Env)
 	}
 }

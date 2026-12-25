@@ -16,15 +16,17 @@ description: 验证 OCI adapter 的运行时选择、宿主与内层 K3s 安装�
 
 ## RuntimeClass 与 FS
 
-安装器包装目标 containerd/K3s 中兼容的 `io.containerd.runc.v2` handler，保留默认 handler 名称。分别检查不指定 RuntimeClass、显式 runc、显式 crun。`ociAdapter.upstreamRuntimePath` 只覆盖默认 handler；其余 handler 继承自己的 `options.BinaryName`，缺省时按目标 containerd 进程的 PATH 解析 runc。
+安装器只包装目标 containerd/K3s 的默认 `io.containerd.runc.v2` handler；第三方条目保持原样，不创建 RuntimeClass。FS/rootfs 的实际 Pod 保存原类名与 handler 注解后清空 runtimeClassName；普通 Pod 和控制器模板保留用户选择。分别检查不指定 RuntimeClass、显式 runc、显式 crun。`ociAdapter.upstreamRuntimePath` 只覆盖默认 handler；其余 handler 继承自己的 `options.BinaryName`，缺省时按目标 containerd 进程的 PATH 解析 runc。
 
-核对已加载的 handler、wrapper、相邻 `.runtime` 文件、上游版本与哈希。普通 Pod 不应获得 FS listener。FS Pod 使用 `sysrunc.io/fs=true`，不再注入 `Localhost/sysrunc-fs.json`；按统一系统容器策略核对最终 OCI 权限、PID 1 和 exec 的 `Seccomp: 2`、真实 `sysruncfs` 挂载以及虚拟文件读写。就绪 socket 和 Ready 状态不能单独证明 FS 工作正常。
+核对默认 handler、wrapper 的 `.routes` 和 `.runtime` 文件、原样保留的第三方配置，以及上游版本与哈希。检查 `/run/sysrunc/oci-routes` 中创建时固定的上游，验证 exec/start/delete 在路由表更新后仍保持一致。普通 Pod 不应获得 FS listener。FS Pod 使用 `sysrunc.io/fs=true`，不再注入 `Localhost/sysrunc-fs.json`；按统一系统容器策略核对最终 OCI 权限、PID 1 和 exec 的 `Seccomp: 2`、真实 `sysruncfs` 挂载以及虚拟文件读写。就绪 socket 和 Ready 状态不能单独证明 FS 工作正常。
 
-启用 snapshotter 时普通 overlayfs/native handler 使用 Sysrunc snapshotter，专用 snapshotter 保留。无 rootfs 持久化的容器应走内核 overlay/bind；只有持久 rootfs 使用相应 FUSE 路径。按容器 ID 检查，不能用共享 FS 进程存在与否判断。
+默认入口改造的实测结果及限制见[默认入口路由验收](references/default-route-validation.md)。
+
+启用 snapshotter 时只修改默认 handler；不兼容专用 snapshotter 的第三方 FS/rootfs 请求拒绝，普通第三方 Pod 保持原配置。无 rootfs 持久化的容器应走内核 overlay/bind；只有持久 rootfs 使用相应 FUSE 路径。按容器 ID 检查，不能用共享 FS 进程存在与否判断。
 
 ## 升级、恢复与卸载
 
-安装前记录现有工作负载的 UID、Ready、重启数、各 handler、snapshotter 和 broker FD Store。升级时有效 adapter 标签须持续存在；完成后一次更新标签。只有版本或配置工具变化不能刷新存活 Pod；FS 单独更新应恢复既有挂载。
+安装前记录现有工作负载的 UID、Ready、重启数、各 handler、snapshotter 和 broker FD Store。升级时有效 adapter 标签须持续存在；完成后一次更新标签。升级不自动刷新存活 Pod；保留旧 wrapper 和 adapter 标签，新路由使用 dispatch 标签。FS 更新应恢复既有挂载。
 
 宿主要求 `sysrunc`、FS、broker，以及启用时的 snapshotter 服务 active。等待 installer `Done.` 和 readiness 标记，核对镜像 digest、imageID 和宿主二进制哈希。不能只凭 Helm `--wait` 成功判为安装完成。
 
@@ -34,11 +36,11 @@ description: 验证 OCI adapter 的运行时选择、宿主与内层 K3s 安装�
 
 ## 系统容器安全验收
 
-统一注解 `sysrunc.io/fs=true` 同时开启 FS 和系统容器默认权限；必须 `hostUsers:false`，禁止 privileged 和宿主 PID/IPC/network。L0/L1 都要求本层隔离。旧 system-container 注解直接拒绝。
+统一注解 `sysrunc.io/fs=true` 同时开启 FS 和系统容器默认权限；`hostUsers` 可省略或显式设为 true/false，不自动注入或改写。禁止 privileged 和宿主 PID/IPC/network；显式配置用户命名空间时仍校验映射，应用容器要求私有 cgroup namespace。旧 system-container 注解直接拒绝。
 
 | 场景 | 是否强制 `hostUsers:false` |
 | --- | --- |
-| `sysrunc.io/fs=true`，含 FS + rootfs | 必须 |
+| `sysrunc.io/fs=true`，含 FS + rootfs | 不强制，仍开启系统容器权限 |
 | 仅 rootfs 持久化 | 不强制，不放权 |
 | 普通 Pod | 不强制，不放权 |
 
@@ -50,10 +52,10 @@ description: 验证 OCI adapter 的运行时选择、宿主与内层 K3s 安装�
 
 ## 测试与持久化
 
-1. 运行相关 Go 单元测试、部署 Bats、两套 Chart lint/render。构建镜像时使用项目 Makefile 与 Dockerfile。
+1. 运行相关 Go 单元测试、`deploy/tests` 下的部署 Bats、两套 Chart lint/render。构建镜像时使用项目 Makefile 与 Dockerfile。
 2. 按实际能力执行真实 FUSE/CRI 测试：`fs/internal/seccomp` 的 `TestOCIRealFuseIntegration` 及其 testdata 脚本定义 opt-in 环境变量。普通环境跳过不算通过。CRI 子用例需提供 `SYSRUNC_OCI_CRICTL` 和 `SYSRUNC_OCI_CRI_CRUN`，并从含 `testdata/oci_cri_real_fuse.sh` 的目录运行；containerd、ctr、shim 必须在测试 PATH 中。
 3. 发布验收镜像后核对远端 digest；以具名测试 release 安装，先测宿主，后测内层。使用 `build-image-to-zpk` skill 发布到 CCR。
-4. rootfs 使用 `Always` 策略，在应用 `/root` 写唯一标记；仅重建应用 Pod，保留原 PVC，确认新 UID 读回标记。初始 `sysrunc sidecar oci spec unavailable` 仅在随后重试且最终 Ready 时可忽略。
+4. rootfs 使用 `Always` 策略，在应用 `/root` 写唯一标记；仅重建应用 Pod，保留原 PVC，确认新 UID 读回标记。Deployment 先缩容到 0，等待旧 Pod 完全退出，再恢复原副本数，避免两个 Docker daemon 同时打开持久化数据库；仅设置 `strategy: Recreate` 不能保证手动删除 Pod 时没有重叠。初始 `sysrunc sidecar oci spec unavailable` 仅在随后重试且最终 Ready 时可忽略。
 5. Docker 覆盖镜像拉取、无网络子容器、bridge DNS、外部 HTTP/HTTPS 和发布端口。持久化需重建上层 Pod 后 `--pull=never` 启动原镜像并读回 Docker 数据标记。
 6. 观察现有 Pod 与系统组件的稳定窗口，分别说明主动重建、服务重启、异常重启和未覆盖情形。原始结果保存在仓库外，只交付脱敏摘要。
 

@@ -93,7 +93,7 @@ func TestMultiHandlerKeepsExistingSnapshotter(t *testing.T) {
 	if err != nil || len(state.Routes) != 4 {
 		t.Fatalf("routes=%+v error=%v", state, err)
 	}
-	for _, render := range []func(map[string]any, RouteState, string) ([]byte, error){ApplyRoutes, RouteFragment} {
+	for _, render := range []func(map[string]any, RouteState, string) ([]byte, error){ApplyRoutes} {
 		data, err := render(m, state, "/run/sysrunc-snapshotter.sock")
 		if err != nil {
 			t.Fatal(err)
@@ -117,7 +117,7 @@ func TestMultiHandlerKeepsExistingSnapshotter(t *testing.T) {
 			t.Fatalf("platform snapshotter changed: %s", data)
 		}
 		for _, name := range []string{"crun", "native"} {
-			if table(runtimes, name)["snapshotter"] != "sysrunc" || table(platforms, name)["snapshotter"] != "sysrunc" {
+			if table(runtimes, name)["snapshotter"] != map[string]string{"crun": "overlayfs", "native": "native"}[name] {
 				t.Fatalf("ordinary snapshotter bypassed persistent rootfs: %s", data)
 			}
 		}
@@ -142,7 +142,7 @@ func TestMultiHandlerKeepsExistingSnapshotter(t *testing.T) {
 
 func TestRouteTemplatePreservesOtherSections(t *testing.T) {
 	original := "{{ template \"base\" . }}\n[plugins.custom]\nvalue=1\n[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.runc]\nruntime_type='io.containerd.runc.v2'\n"
-	state := RouteState{Routes: []HandlerRoute{{Handler: "runc"}}}
+	state := RouteState{Routes: []HandlerRoute{{Handler: "runc", Wrapper: "/usr/bin/wrapper"}}}
 	first, err := TemplateRoutes(original, []byte("[plugins.runtimes.runc]\n"), state)
 	if err != nil {
 		t.Fatal(err)
@@ -233,13 +233,85 @@ func TestSystemContainerOptInForwardedByEveryWrappedHandler(t *testing.T) {
 		annotations := handler["pod_annotations"].([]any)
 		found := false
 		for _, key := range annotations {
-			found = found || key == "sysrunc.io/fs"
+			found = found || key == "sysrunc.io/*"
 		}
 		if !found {
 			t.Fatalf("%s lost explicit opt-in", binary)
 		}
 		if annotations[0] != "vendor.example/setting" {
 			t.Fatal("existing annotations lost")
+		}
+	}
+}
+
+func TestDefaultDispatcherRestoresLegacyThirdParty(t *testing.T) {
+	dir := t.TempDir()
+	runc := binary(t, filepath.Join(dir, "runc"))
+	crun := binary(t, filepath.Join(dir, "crun"))
+	m, _ := ParseEffective([]byte("version=3\n[plugins.'" + V3 + "'.containerd]\ndefault_runtime_name='native'\n[plugins.'" + V3 + "'.containerd.runtimes.native]\nruntime_type='io.containerd.runc.v2'\n[plugins.'" + V3 + "'.containerd.runtimes.native.options]\nBinaryName='" + runc + "'\n[plugins.'" + V3 + "'.containerd.runtimes.vendor]\nruntime_type='io.containerd.runc.v2'\npod_annotations=['vendor/*']\ncontainer_annotations=['vendor/container']\nsnapshotter='native'\n[plugins.'" + V3 + "'.containerd.runtimes.vendor.options]\nBinaryName='" + crun + "'\n"))
+	_, runtimes, _ := RuntimeTables(m)
+	original, _ := cloneTable(runtimes["vendor"].(map[string]any))
+	old := RouteState{DefaultHandler: "native"}
+	for _, name := range []string{"native", "vendor"} {
+		source, _ := cloneTable(runtimes[name].(map[string]any))
+		upstream := runc
+		if name == "vendor" {
+			upstream = crun
+		}
+		wrapper := filepath.Join(dir, "legacy-"+name)
+		old.Routes = append(old.Routes, HandlerRoute{Handler: name, Original: source, OriginalPresent: true, Wrapper: wrapper, Upstream: upstream})
+		runtimes[name], _ = ForwardedHandler(source, wrapper)
+		runtimes[name].(map[string]any)["snapshotter"] = "sysrunc"
+	}
+	state, err := PlanRoutes(m, old, "/usr/bin/sysrunc-oci-runtime", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := ApplyRoutes(m, state, "/run/snapshot.sock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := ParseEffective(data)
+	c, rt, _ := RuntimeTables(got)
+	a, _ := json.Marshal(original)
+	b, _ := json.Marshal(rt["vendor"])
+	if string(a) != string(b) {
+		t.Fatalf("third party configuration changed: %s != %s", a, b)
+	}
+	if c["default_runtime_name"] != "native" || table(rt, "native")["snapshotter"] != "sysrunc" {
+		t.Fatal("default changed")
+	}
+	frag, err := RouteFragment(m, state, "/run/snapshot.sock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(frag), "runtimes.vendor") {
+		t.Fatalf("third party injected in template: %s", frag)
+	}
+	for _, route := range state.Routes {
+		if route.Handler == "vendor" && (!route.Eligible || route.Wrapper != "") {
+			t.Fatalf("invalid delegate: %+v", route)
+		}
+	}
+	again, err := PlanRoutes(got, state, "/usr/bin/sysrunc-oci-runtime", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, _ := ApplyRoutes(got, again, "/run/snapshot.sock")
+	if string(data) != string(next) {
+		t.Fatal("repeat installation not idempotent")
+	}
+}
+
+func TestWildcardAnnotationsPreserveVendor(t *testing.T) {
+	handler, err := ForwardedHandler(map[string]any{"pod_annotations": []any{"vendor/*", "sysrunc.io/fs", "sysrunc.io/*"}, "container_annotations": []any{"vendor/container", "sysrunc.io/ticker"}}, "/wrapper")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{"pod_annotations", "container_annotations"} {
+		list := handler[field].([]any)
+		if len(list) != 2 || list[1] != "sysrunc.io/*" {
+			t.Fatalf("bad forwarding: %v", handler)
 		}
 	}
 }

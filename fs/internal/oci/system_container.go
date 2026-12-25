@@ -13,7 +13,7 @@ func SystemContainerEnabled(spec *specs.Spec) bool {
 }
 
 // ValidateSystemContainer fails closed before any bundle or host-side changes.
-// An inherited host namespace is never a substitute for Pod user isolation.
+// 用户命名空间可选；显式配置时仍校验其映射，应用保持私有 cgroup namespace。
 func ValidateSystemContainer(spec *specs.Spec) error {
 	if _, ok := spec.Annotations["sysrunc.io/system-container"]; ok {
 		return fmt.Errorf("use sysrunc.io/fs instead of removed system-container annotation")
@@ -67,8 +67,8 @@ func ValidateSystemContainer(spec *specs.Spec) error {
 			cgroupns = true
 		}
 	}
-	if !userns || (!cgroupns && !systemContainerSandbox(spec)) || !isolatedMappings(spec.Linux.UIDMappings) || !isolatedMappings(spec.Linux.GIDMappings) {
-		return fmt.Errorf("system-container requires isolated user mappings (hostUsers:false) and a private cgroup namespace")
+	if (!cgroupns && !systemContainerSandbox(spec)) || (userns && (!isolatedMappings(spec.Linux.UIDMappings) || !isolatedMappings(spec.Linux.GIDMappings))) {
+		return fmt.Errorf("system-container requires a private cgroup namespace and valid isolated mappings when a user namespace is configured")
 	}
 	return nil
 }

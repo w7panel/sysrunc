@@ -31,12 +31,12 @@ publish_routes() {
   node=$(in_node /bin/kubectl get nodes -o jsonpath='{.items[0].metadata.name}') || return 1
   [ -n "$node" ] || return 1
   current=$(in_node /bin/kubectl get node "$node" -o json) || return 1
-  desired="sysrunc.io/adapter-default"
-	for handler in $(jq -r '.routes[].handler' "$routes"); do
+  desired="sysrunc.io/dispatch-default"
+	for handler in $(jq -r '.routes[] | select(.eligible == true) | .handler' "$routes"); do
 		suffix=$(printf '%s' "$handler" | sha256sum | cut -c1-12)
-    desired="$desired sysrunc.io/adapter-$suffix"
+    desired="$desired sysrunc.io/dispatch-$suffix"
   done
-  existing=$(printf '%s\n' "$current" | jq -r '(.metadata.labels // {}) | keys[] | select(startswith("sysrunc.io/adapter-"))') || return 1
+  existing=$(printf '%s\n' "$current" | jq -r '(.metadata.labels // {}) | keys[] | select(startswith("sysrunc.io/dispatch-"))') || return 1
   set --
   while IFS= read -r label; do
     [ -n "$label" ] || continue
@@ -55,7 +55,7 @@ EOF
 clear_routes() {
   node=$(in_node /bin/kubectl get nodes -o jsonpath='{.items[0].metadata.name}') || return 1
   current=$(in_node /bin/kubectl get node "$node" -o json) || return 1
-  existing=$(printf '%s\n' "$current" | jq -r '(.metadata.labels // {}) | keys[] | select(startswith("sysrunc.io/adapter-"))') || return 1
+  existing=$(printf '%s\n' "$current" | jq -r '(.metadata.labels // {}) | keys[] | select(startswith("sysrunc.io/dispatch-"))') || return 1
   while IFS= read -r label; do
     [ -n "$label" ] || continue
     in_node /bin/kubectl label node "$node" "$label-" || return 1
@@ -112,7 +112,7 @@ active_has_adapter() {
     [ -n "$expected_runtime" ] || return 1
     grep -Fq -e "BinaryName = \"$expected_runtime\"" -e "BinaryName = '$expected_runtime'" "$active_config" || return 1
   done <<EOF
-$(jq -r '.routes[].wrapper' "$routes")
+$(jq -r '.routes[] | select(.wrapper != "") | .wrapper' "$routes")
 EOF
   if [ "$snapshotter_enabled" = true ]; then
     grep -Fq -e 'snapshotter = "sysrunc"' -e "snapshotter = 'sysrunc'" "$active_config" || return 1

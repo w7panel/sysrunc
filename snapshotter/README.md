@@ -33,14 +33,9 @@ All runtime paths are explicit. `--socket` must match the containerd proxy
 plugin address, `--root` stores metadata and snapshots, and
 `--containerd-socket` reads Kubernetes container labels and sidecar OCI specs.
 
-The `sysrunc` CRI handler uses this snapshotter. The global CRI image
-snapshotter remains the host default, for example `overlayfs`.
+启用 snapshotter 时，安装器仅为默认 CRI handler 配置该 snapshotter；全局 CRI 镜像 snapshotter 保留宿主默认值，例如 `overlayfs`。以下示例假设默认 handler 为 `runc`，实际安装时使用节点原有名称，不创建 `sysrunc` RuntimeClass。
 
-Configure containerd so the `sysrunc` runtime uses this snapshotter. Forward
-`sysrunc.io/rootfs-rw-layer` into each container OCI spec. A matching rootfs entry makes the snapshotter write a root-only
-PVC handoff under `/run/sysrunc/rootfs-pvc-handoff`; `sysrunc-fs` consumes it to
-prepare and bind-mount PVC-backed special directories without adding a PVC mount to the
-application Pod. Empty or `false` annotations create no special mounts.
+默认 handler 通过 `sysrunc.io/*` 将 Pod 和容器注解转发到 OCI spec。匹配的 `sysrunc.io/rootfs-rw-layer` 条目使 snapshotter 在 `/run/sysrunc/rootfs-pvc-handoff` 下写入仅 root 可读的 PVC 交接信息；`sysrunc-fs` 据此准备并绑定 PVC 上的特殊目录，无需给应用容器增加 PVC 挂载。空值或 `false` 不创建特殊挂载。
 
 ```toml
 [proxy_plugins."sysrunc"]
@@ -48,10 +43,11 @@ application Pod. Empty or `false` annotations create no special mounts.
   address = "/run/sysrunc-snapshotter.sock"
   capabilities = ["remap-ids"]
 
-[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.sysrunc]
+[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.runc]
   runtime_type = "io.containerd.runc.v2"
   snapshotter = "sysrunc"
-  pod_annotations = ["sysrunc.io/rootfs-rw-layer"]
+  pod_annotations = ["sysrunc.io/*"]
+  container_annotations = ["sysrunc.io/*"]
 ```
 
 ## Remap Contract

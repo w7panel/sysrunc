@@ -148,20 +148,11 @@ func Generate(m map[string]any, wrapper, snapshotterSocket string, handlerOnly b
 	if err = toml.Unmarshal(raw, &handler); err != nil {
 		return nil, err
 	}
-	table(handler, "options")["BinaryName"] = wrapper
-	annotations, _ := handler["pod_annotations"].([]any)
-	for _, key := range []string{"sysrunc.io/rootfs-rw-layer", "sysrunc.io/rootfs-specialmounts", "sysrunc.io/fs", "sysrunc.io/ticker"} {
-		found := false
-		for _, a := range annotations {
-			if a == key {
-				found = true
-			}
-		}
-		if !found {
-			annotations = append(annotations, key)
-		}
+	handler, err = ForwardedHandler(handler, wrapper)
+	if err != nil {
+		return nil, err
 	}
-	handler["pod_annotations"] = annotations
+
 	if snapshotterSocket != "" {
 		handler["snapshotter"] = "sysrunc"
 	}

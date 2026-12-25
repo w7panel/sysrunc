@@ -375,11 +375,14 @@ wrapper_rows=$("$bin_dir/sysrunc-runtime-config" --multi --config /var/lib/ranch
   --upstream "$upstream_runtime" --wrapper "$runtime_binary" --state "$route_pending" --format wrappers) ||
   die "cannot list inner OCI wrappers"
 while IFS="$(printf '\t')" read -r wrapper upstream; do
-  case "$wrapper" in "$runtime_binary"-[0-9a-f]*) ;; *) die "invalid inner OCI wrapper path" ;; esac
+  case "$wrapper" in "$runtime_binary"-dispatch-[0-9a-f]*) ;; *) die "invalid inner OCI wrapper path" ;; esac
   cp "$runtime_binary" "$wrapper.tmp"
   chmod 0755 "$wrapper.tmp"
   mv "$wrapper.tmp" "$wrapper"
   printf '%s\n' "$upstream" >"$wrapper.runtime"
+  cp "$route_pending" "$wrapper.routes.tmp"
+  chmod 0600 "$wrapper.routes.tmp"
+  mv "$wrapper.routes.tmp" "$wrapper.routes"
 done <<EOF
 $wrapper_rows
 EOF

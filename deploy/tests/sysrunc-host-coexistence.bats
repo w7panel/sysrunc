@@ -2,7 +2,7 @@
 
 setup() {
   export SYSRUNC_VERSION=test
-  source <(sed '$d' "$BATS_TEST_DIRNAME/sysrunc-deploy-k8s.sh")
+  source <(sed '$d' "$BATS_TEST_DIRNAME/../scripts/sysrunc-deploy-k8s.sh")
   test_root="$BATS_TEST_TMPDIR/host"
   mkdir -p "$test_root/bin" "$test_root/var" "$test_root/artifacts" "$test_root/containerd" "$test_root/etc"
   host_bin="$test_root/bin"
@@ -55,10 +55,10 @@ EOF
 
 @test "发布路由标签时原子保留已有能力并移除失效路由" {
   NODE_NAME=test-node
-  printf '{"defaultHandler":"runc","routes":[{"handler":"runc","wrapper":"/usr/bin/adapter"}]}' > "$sysrunc_route_state"
+  printf '{"defaultHandler":"runc","routes":[{"handler":"runc","eligible":true,"wrapper":"/usr/bin/adapter"}]}' > "$sysrunc_route_state"
   kubectl() {
     if [[ "$1" == get ]]; then
-      printf '{"metadata":{"labels":{"sysrunc.io/adapter-default":"ready","sysrunc.io/adapter-501e03083c73":"ready","sysrunc.io/adapter-obsolete":"ready","other":"keep"}}}'
+      printf '{"metadata":{"labels":{"sysrunc.io/dispatch-default":"ready","sysrunc.io/dispatch-501e03083c73":"ready","sysrunc.io/dispatch-obsolete":"ready","other":"keep"}}}'
     else
       printf '%s\n' "$*" >> "$test_root/label-calls"
     fi
@@ -67,11 +67,11 @@ EOF
   [ "$(wc -l < "$test_root/label-calls")" -eq 1 ]
   local call
   call=$(cat "$test_root/label-calls")
-  [[ "$call" == *'sysrunc.io/adapter-default=ready'* ]]
-  [[ "$call" == *'sysrunc.io/adapter-501e03083c73=ready'* ]]
-  [[ "$call" == *'sysrunc.io/adapter-obsolete-'* ]]
-  [[ "$call" != *'sysrunc.io/adapter-default-'* ]]
-  [[ "$call" != *'sysrunc.io/adapter-501e03083c73-'* ]]
+  [[ "$call" == *'sysrunc.io/dispatch-default=ready'* ]]
+  [[ "$call" == *'sysrunc.io/dispatch-501e03083c73=ready'* ]]
+  [[ "$call" == *'sysrunc.io/dispatch-obsolete-'* ]]
+  [[ "$call" != *'sysrunc.io/dispatch-default-'* ]]
+  [[ "$call" != *'sysrunc.io/dispatch-501e03083c73-'* ]]
   [[ "$call" != *'other-'* ]]
 }
 
@@ -101,11 +101,11 @@ EOF
 @test "packaged runtime route is recalculated after the host copy" {
   host_etc=/etc
   sysrunc_upstream_runtime="$host_bin/sysrunc"
-  printf '{"defaultHandler":"runc","routes":[{"handler":"runc","wrapper":"%s/sysrunc-oci-runtime-old","upstream":"/var/lib/sysrunc-deploy-k8s/sysrunc"}]}\n' "$host_bin" >"$sysrunc_route_pending"
+  printf '{"defaultHandler":"runc","routes":[{"handler":"runc","eligible":true,"wrapper":"%s/sysrunc-oci-runtime-old","upstream":"/var/lib/sysrunc-deploy-k8s/sysrunc"}]}\n' "$host_bin" >"$sysrunc_route_pending"
   sysrunc_config_tool=/bin/sysrunc-runtime-config
   sysrunc_source_config=/etc/containerd/config.toml
   nsenter() {
-    printf '{"defaultHandler":"runc","routes":[{"handler":"runc","wrapper":"%s/sysrunc-oci-runtime-new","upstream":"%s"}]}\n' "$host_bin" "$sysrunc_upstream_runtime"
+    printf '{"defaultHandler":"runc","routes":[{"handler":"runc","eligible":true,"wrapper":"%s/sysrunc-oci-runtime-new","upstream":"%s"}]}\n' "$host_bin" "$sysrunc_upstream_runtime"
   }
   copy_sysrunc_to_host
   [ -x "$host_bin/sysrunc-oci-runtime-new" ]
@@ -163,34 +163,29 @@ EOF
   [ "$status" -eq 1 ]
 }
 
-@test "仅更新 snapshotter 保留存活 Pod，更新 OCI adapter 仍刷新" {
+@test "snapshotter 和 OCI adapter 变化均触发产物更新" {
   sysrunc_snapshotter_enabled=true
   printf 'old snapshotter\n' > "$test_root/artifacts/sysrunc-snapshotter"
   copy_sysrunc_to_host
   printf 'new snapshotter\n' > "$test_root/artifacts/sysrunc-snapshotter"
   is_sysrunc_artifact_changed
-  [ "$sysrunc_artifact_needs_pod_refresh" = false ]
   printf 'new adapter\n' > "$test_root/artifacts/sysrunc-oci-runtime"
   is_sysrunc_artifact_changed
-  [ "$sysrunc_artifact_needs_pod_refresh" = true ]
 }
 
 @test "FS-only binary update does not require Pod refresh" {
   copy_sysrunc_to_host
   printf 'rebuilt FS\n' > "$test_root/artifacts/sysrunc-fs"
   is_sysrunc_artifact_changed
-  [ "$sysrunc_artifact_needs_pod_refresh" = false ]
 
   printf 'rebuilt OCI adapter\n' > "$test_root/artifacts/sysrunc-oci-runtime"
   is_sysrunc_artifact_changed
-  [ "$sysrunc_artifact_needs_pod_refresh" = true ]
 }
 
 @test "仅配置工具更新安装二进制但不刷新存活 Pod" {
   copy_sysrunc_to_host
   printf 'rebuilt configuration tool\n' > "$test_root/artifacts/sysrunc-runtime-config"
   is_sysrunc_artifact_changed
-  [ "$sysrunc_artifact_needs_pod_refresh" = false ]
 }
 
 @test "same-version systemd unit changes trigger host update" {
@@ -296,7 +291,7 @@ EOF
   [ "$status" -eq 1 ]
 }
 
-@test "unit-only update preserves sysrunc Pods while a binary update refreshes them" {
+@test "unit and binary updates only request installer update" {
   NODE_NAME=test-node
   runtime_precheck() { :; }
   systemctl() { return 0; }
@@ -308,20 +303,16 @@ EOF
 
   install_precheck
   [ "$do_sysrunc_update" = true ]
-  [ "$do_sysrunc_pod_refresh" = false ]
 
   do_sysrunc_update=false
-  is_sysrunc_artifact_changed() { sysrunc_artifact_needs_pod_refresh=true; return 0; }
+  is_sysrunc_artifact_changed() { return 0; }
   install_precheck
   [ "$do_sysrunc_update" = true ]
-  [ "$do_sysrunc_pod_refresh" = true ]
 
   do_sysrunc_update=false
-  do_sysrunc_pod_refresh=false
-  is_sysrunc_artifact_changed() { sysrunc_artifact_needs_pod_refresh=false; return 0; }
+  is_sysrunc_artifact_changed() { return 0; }
   install_precheck
   [ "$do_sysrunc_update" = true ]
-  [ "$do_sysrunc_pod_refresh" = false ]
 }
 
 @test "version bump with FS-only binary change preserves sysrunc Pods" {
@@ -332,17 +323,15 @@ EOF
   is_sysrunc_upgraded() { return 0; }
   is_sysrunc_config_changed() { return 1; }
   is_sysrunc_unit_changed() { return 1; }
-  is_sysrunc_artifact_changed() { sysrunc_artifact_needs_pod_refresh=false; return 0; }
+  is_sysrunc_artifact_changed() { return 0; }
 
   install_precheck
   [ "$do_sysrunc_update" = true ]
-  [ "$do_sysrunc_pod_refresh" = false ]
 
   do_sysrunc_update=false
-  is_sysrunc_artifact_changed() { sysrunc_artifact_needs_pod_refresh=true; return 0; }
+  is_sysrunc_artifact_changed() { return 0; }
   install_precheck
   [ "$do_sysrunc_update" = true ]
-  [ "$do_sysrunc_pod_refresh" = true ]
 }
 
 @test "K3s configuration restores the original template on cleanup" {
@@ -389,25 +378,9 @@ EOF
   [ "$(wc -l < "$test_root/restarts")" -eq 1 ]
 }
 
-@test "runtime refresh deletes only annotated Pods on the target node" {
-  NODE_NAME=test-node
-  cat > "$test_root/pods.json" <<'EOF'
-{"items":[
-  {"metadata":{"name":"old","namespace":"business"},"spec":{"nodeName":"test-node","runtimeClassName":"sysbox-runc"}},
-  {"metadata":{"name":"new","namespace":"integration","annotations":{"sysrunc.io/fs":"true"}},"spec":{"nodeName":"test-node","runtimeClassName":"crun"}},
-  {"metadata":{"name":"other-node","namespace":"integration","annotations":{"sysrunc.io/fs":"true"}},"spec":{"nodeName":"other-node"}},
-  {"metadata":{"name":"plain","namespace":"integration"},"spec":{"nodeName":"test-node"}}
-]}
-EOF
-  kubectl() {
-    if [ "$1" = get ]; then
-      cat "$test_root/pods.json"
-    else
-      printf '%s\n' "$*" >> "$test_root/deleted"
-    fi
-  }
-  delete_sysrunc_pods
-  [ "$(cat "$test_root/deleted")" = 'delete pod/new -n integration --grace-period=1 --wait=false' ]
+@test "安装器不包含自动删除已有 Pod 的路径" {
+  ! declare -F delete_sysrunc_pods
+  ! grep -q 'kubectl delete pod/' "$BATS_TEST_DIRNAME/../scripts/sysrunc-deploy-k8s.sh"
 }
 
 @test "empty FS checkpoint does not trigger Pod migration" {

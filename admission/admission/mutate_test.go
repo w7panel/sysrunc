@@ -119,18 +119,14 @@ func TestMutator_allowsHostUsersTrueForSysrunc(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func TestMutator_FSRequiresExplicitHostUsers(t *testing.T) {
-	runtimeClass := admission.RuntimeClassSysrunc
-	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{admission.AnnotationFS: "true"}},
-		Spec: corev1.PodSpec{
-			RuntimeClassName: &runtimeClass,
-			Containers:       []corev1.Container{{Name: "app"}},
-		},
+func TestMutator_FSPreservesOptionalHostUsers(t *testing.T) {
+	yes, no := true, false
+	for _, hostUsers := range []*bool{nil, &yes, &no} {
+		pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{admission.AnnotationFS: "true"}}, Spec: corev1.PodSpec{HostUsers: hostUsers, Containers: []corev1.Container{{Name: "app"}}}}
+		mutated, err := newTestMutator().Mutate(context.Background(), pod)
+		require.NoError(t, err)
+		require.Equal(t, hostUsers, mutated.Spec.HostUsers)
 	}
-	mutated, err := newTestMutator().Mutate(context.Background(), pod)
-	require.ErrorContains(t, err, "hostUsers:false")
-	require.Nil(t, mutated.Spec.HostUsers)
 }
 
 func TestMutator_FSDoesNotInjectSeccompProfile(t *testing.T) {

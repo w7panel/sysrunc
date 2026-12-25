@@ -67,8 +67,6 @@ sysrunc_route_pending="${host_var_lib_sysrunc_deploy_k8s}/runtime-routes.pending
 # Installation flags
 do_sysrunc_install="true"
 do_sysrunc_update="false"
-do_sysrunc_pod_refresh="false"
-sysrunc_artifact_needs_pod_refresh="false"
 sysrunc_install_in_progress="false"
 sysrunc_snapshotter_enabled="true"
 fs_mounts_present="false"
@@ -106,7 +104,9 @@ function copy_sysrunc_to_host() {
 			[[ "$wrapper" == "${host_bin#/host}/sysrunc-oci-runtime-"* && "$upstream" == /* ]] || die "invalid OCI handler route"
 			install_host_binary "${artifacts_dir}/sysrunc-oci-runtime" "${host_etc%/etc}${wrapper}"
 			printf '%s\n' "$upstream" >"${host_etc%/etc}${wrapper}.runtime"
-		done < <(jq -r '.routes[] | [.wrapper, .upstream] | @tsv' "$sysrunc_route_pending")
+   install -m 0600 "$sysrunc_route_pending" "${host_etc%/etc}${wrapper}.routes.tmp"
+   mv "${host_etc%/etc}${wrapper}.routes.tmp" "${host_etc%/etc}${wrapper}.routes"
+		done < <(jq -r '.routes[] | select(.wrapper != "") | [.wrapper, .upstream] | @tsv' "$sysrunc_route_pending")
 	fi
 	install_host_binary "${artifacts_dir}/sysrunc-admission" "${host_bin}/sysrunc-admission"
 	if [[ "${sysrunc_snapshotter_enabled}" == "true" ]]; then
@@ -666,7 +666,6 @@ function is_sysrunc_upgraded() {
 # artifacts with the binaries actually installed on this node.
 function is_sysrunc_artifact_changed() {
 	local artifacts_dir name source installed source_hash installed_hash changed=false
-	sysrunc_artifact_needs_pod_refresh="false"
 	artifacts_dir=$(get_artifacts_dir)
 	local names=(sysrunc-runtime-config sysrunc sysrunc-fs sysrunc-fd-broker sysrunc-admission sysrunc-oci-runtime sysrunc-oci-prep sysrunc-oci-hook)
 	if [[ "${sysrunc_snapshotter_enabled}" == "true" ]]; then
@@ -689,12 +688,7 @@ function is_sysrunc_artifact_changed() {
 				continue
 			fi
 		fi
-		# FS 可恢复既有挂载；snapshotter 更新仅影响后续挂载请求，无需删除存活 Pod。
-		# 配置工具不参与存活容器执行；实际运行时配置变化由配置检查处理。
-		# OCI 运行时等其他二进制变化仍执行原有刷新流程。
-		if [[ "$name" != sysrunc-fs && "$name" != sysrunc-fd-broker && "$name" != sysrunc-snapshotter && "$name" != sysrunc-runtime-config ]]; then
-			sysrunc_artifact_needs_pod_refresh="true"
-		fi
+
 	done
 	[[ "$changed" == true ]]
 }
@@ -750,7 +744,7 @@ function is_sysrunc_config_changed() {
 			echo "Sysrunc OCI handler wrapper changed: $wrapper"
 			return 0
 		fi
-	done < <(jq -r '.routes[] | [.wrapper, .upstream] | @tsv' "$sysrunc_route_state")
+	done < <(jq -r '.routes[] | select(.wrapper != "") | [.wrapper, .upstream] | @tsv' "$sysrunc_route_state")
 	local sysrunc_fs_config=""
 	local sysrunc_snapshotter_config="true"
 	local sysrunc_upstream_runtime_config=""
@@ -802,7 +796,7 @@ function rm_label_from_node() {
 
 function clear_adapter_node_labels() {
 	local label labels
-	labels=$(kubectl get node "$NODE_NAME" -o json | jq -r '(.metadata.labels // {}) | keys[] | select(startswith("sysrunc.io/adapter-"))') || die "cannot list adapter node labels"
+	labels=$(kubectl get node "$NODE_NAME" -o json | jq -r '(.metadata.labels // {}) | keys[] | select(startswith("sysrunc.io/dispatch-"))') || die "cannot list adapter node labels"
 	while IFS= read -r label; do
 		[[ -z "$label" ]] || kubectl label node "$NODE_NAME" "${label}-"
 	done <<< "$labels"
@@ -814,17 +808,17 @@ function publish_adapter_node_labels() {
 	local -A desired=()
 	local -a changes=()
 	default_handler=$(jq -r '.defaultHandler' "$sysrunc_route_state") || die "cannot read default OCI handler"
-	routes=$(jq -r '.routes[] | [.handler, .wrapper] | @tsv' "$sysrunc_route_state") || die "cannot read OCI handler routes"
+	routes=$(jq -r '.routes[] | select(.eligible == true) | [.handler, .wrapper] | @tsv' "$sysrunc_route_state") || die "cannot read OCI handler routes"
 	while IFS=$'\t' read -r handler wrapper; do
 		[[ -n "$handler" ]] || continue
 		suffix=$(printf '%s' "$handler" | sha256sum | cut -c1-12)
 		[[ "$suffix" =~ ^[0-9a-f]{12}$ ]] || die "invalid OCI handler route suffix"
-		desired["sysrunc.io/adapter-${suffix}"]=ready
+		desired["sysrunc.io/dispatch-${suffix}"]=ready
 		if [[ "$handler" == "$default_handler" ]]; then
-			desired[sysrunc.io/adapter-default]=ready
+			desired[sysrunc.io/dispatch-default]=ready
 		fi
 	done <<< "$routes"
-	existing=$(kubectl get node "$NODE_NAME" -o json | jq -r '(.metadata.labels // {}) | keys[] | select(startswith("sysrunc.io/adapter-"))') || die "cannot list adapter node labels"
+	existing=$(kubectl get node "$NODE_NAME" -o json | jq -r '(.metadata.labels // {}) | keys[] | select(startswith("sysrunc.io/dispatch-"))') || die "cannot list adapter node labels"
 	for label in "${!desired[@]}"; do
 		changes+=("${label}=ready")
 	done
@@ -860,18 +854,12 @@ function install_precheck() {
 		sysrunc_install_in_progress="true"
 	fi
 
-	# Classify every change before deciding whether to refresh Pods. A version
-	# bump alone does not change the running OCI runtime; an FS-only binary or
-	# unit update can recover existing mounts in place.
+	# 更新安装产物并恢复已有挂载，不自动重建或迁移 Pod。
 	if is_sysrunc_config_changed; then
 		do_sysrunc_update="true"
-		do_sysrunc_pod_refresh="true"
 	fi
 	if is_sysrunc_artifact_changed; then
 		do_sysrunc_update="true"
-		if [[ "$sysrunc_artifact_needs_pod_refresh" == true ]]; then
-			do_sysrunc_pod_refresh="true"
-		fi
 	fi
 	if is_sysrunc_unit_changed; then
 		do_sysrunc_update="true"
@@ -881,27 +869,6 @@ function install_precheck() {
 	fi
 }
 
-
-# Delete Sysrunc-annotated pods on the node to ensure that the newly installed/updated runtime
-# is used. This is needed because the sysrunc pods are not automatically restarted when the sysrunc
-# runtime is updated, and these may not work correctly otherwise. Similarly, this routine is also
-# needed after sysrunc removal to ensure that the sysrunc pods are not left running.
-function delete_sysrunc_pods() {
-
-	# Turn off errexit in these steps as we don't want to interrupt the installation/update
-	# process if any of the pods fail to be deleted for any reason.
-	set +e
-
-	echo "Deleting preexisting Sysrunc-annotated pods on the node..."
-	kubectl get pod -A -o json | jq -r --arg node "$NODE_NAME" '.items[] |
-		select(.spec.nodeName==$node and ([ (.metadata.annotations // {}) | keys[] | select(startswith("sysrunc.io/")) ] | length > 0)) | "\(.metadata.name) \(.metadata.namespace)"' | \
-        while read name namespace; do \
-                echo "Deleting sysrunc pod ${name} from namespace ${namespace}..."; \
-				kubectl delete pod/${name} -n ${namespace} --grace-period=1 --wait=false; \
-        done
-
-	set -e
-}
 
 function cleanup_sysrunc_admission_resources() {
 	echo "Cleaning up sysrunc-admission runtime-owned Kubernetes resources..."
@@ -953,9 +920,7 @@ function main() {
 			fi
 			echo yes >"$host_var_lib_sysrunc_deploy_k8s/sysrunc_installed"
 		fi
-		if [[ "$do_sysrunc_install" == true || "$do_sysrunc_pod_refresh" == true || "$sysrunc_install_in_progress" == true ]]; then
-			delete_sysrunc_pods
-		fi
+        # 既有 Pod 和旧 wrapper 保留；新建 Pod 才采用新的默认入口路由。
 		publish_adapter_node_labels
 		add_label_to_node "sysrunc-runtime=running"
 		;;

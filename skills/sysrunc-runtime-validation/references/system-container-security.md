@@ -4,7 +4,7 @@
 
 只使用 `sysrunc.io/fs: "true"`，同时开启 FS 虚拟化与系统容器策略。Pod 注解放在 metadata；Deployment 等放在 Pod template；CronJob 放在 jobTemplate 的 Pod template。旧 `sysrunc.io/system-container`、`sysrunc.io/nested-system-container` 注解直接拒绝，不兼容。
 
-必须显式设置 `spec.hostUsers: false`，禁止 hostPID、hostIPC、hostNetwork，以及应用/init/临时容器的 privileged。L0/L1 均检查本层独立用户命名空间及非宿主 root 的 UID/GID 映射；应用容器还需私有 cgroup namespace。CRI pause sandbox 仅校验 userns 隔离，不获得系统容器权限。
+`spec.hostUsers` 可省略或显式设为 true/false，admission 不改写此字段。禁止 hostPID、hostIPC、hostNetwork，以及应用/init/临时容器的 privileged。显式配置用户命名空间时仍校验 UID/GID 映射；应用容器要求私有 cgroup namespace。CRI pause sandbox 不获得系统容器权限。未创建本层用户命名空间时，系统容器权限不受该层 UID/GID 映射隔离；内层继承外层 userns 与宿主直接使用宿主 userns 的边界不同。
 
 `sysrunc.io/rootfs-rw-layer` 独立控制 PVC 持久化。仅 rootfs 不放权、不强制 hostUsers:false；和 FS 同时使用时才执行系统容器规则。镜像名称、systemd 进程或 rootfs 持久目录不能隐式开启该模式。
 
@@ -15,8 +15,8 @@
 - root 进程获得运行时自身有效 capabilities，写入 bounding/effective/permitted/inheritable/ambient；非 root 仅保留 bounding。排除 SYS_RAWIO，避免 systemd 尝试用户命名空间不支持的 debugfs 等挂载。CRI `exec --process` 使用 init 已准备的 bounding 集。
 - 清空 OCI AppArmor profile。不能再把 Pod 中的 RuntimeDefault AppArmor 当作仍在执行的限制。
 - 按 Sysbox 系统调用允许列表调整 seccomp，移除对应拒绝和参数限制，保留 personality 参数约束及列表外规则；随后合并必须的 FS notification。不是删除整个 seccomp 过滤器。显式 Unconfined seccomp 仍与必须安装 FS 过滤器的要求冲突。
-- 解除 `/proc`、`/proc/sys` 的 readonly/masked 限制，以及 `/proc/kcore`、`/proc/kallsyms`、`/proc/kmsg` 的 masked 限制；访问仍受 userns 和内核权限约束。
-- 检测 systemd 后补充 `/run`、`/run/lock` tmpfs 与 `container=private-users`；现有同路径挂载保留。将运行时默认 cgroup/cgroup2 挂载设为可写，修复 systemd 的 CRI 匿名可写 cgroup 卷、委派 cgroup，并提供 kmsg/journald 配置；用户自定义 cgroup bind（包括只读 bind）不改写。
+- 解除 `/proc`、`/proc/sys` 的 readonly/masked 限制，以及 `/proc/kcore`、`/proc/kallsyms`、`/proc/kmsg` 的 masked 限制；访问仍受实际用户命名空间和内核权限约束。
+- 检测 systemd 后补充 `/run`、`/run/lock` tmpfs 与 容器环境标记（独立 userns 为 `container=private-users`，否则为 `container=oci`）；现有同路径挂载保留。将运行时默认 cgroup/cgroup2 挂载设为可写，修复 systemd 的 CRI 匿名可写 cgroup 卷、委派 cgroup，并提供 kmsg/journald 配置；用户自定义 cgroup bind（包括只读 bind）不改写。
 - 保留 SELinux、noNewPrivileges 和 kubelet OOM score。未照搬 Sysbox 的所有节点策略；Docker/K3s 实际可用性必须现场验证。
 
 因此无需为了启用系统容器再逐项添加 capabilities 或手写两个内存卷。此开关表示接受上述放权策略；Pod capabilities.drop 和 AppArmor 原配置不能覆盖运行时策略。若要普通容器权限，省略 FS 注解，仅按需使用 rootfs。
@@ -28,7 +28,7 @@ metadata:
   annotations:
     sysrunc.io/fs: "true"
 spec:
-  hostUsers: false
+  hostUsers: false # 可选；省略或 true 也允许
 ```
 
 ## 授权开关
@@ -43,7 +43,7 @@ admission:
     requireRBAC: true
 ```
 
-对应二进制参数为 `--system-container-require-rbac=true`。以下授权规则只在开关开启时执行。两种模式都执行 `hostUsers:false`、禁止 privileged/宿主命名空间、内部注解校验和 OCI 隔离检查；关闭授权不等于关闭安全检查。
+对应二进制参数为 `--system-container-require-rbac=true`。以下授权规则只在开关开启时执行。两种模式都执行禁止 privileged/宿主 PID/IPC/network、内部注解校验和 OCI 配置检查；关闭授权不等于关闭安全检查。
 
 准入使用 SubjectAccessReview 检查**本次 API 请求者**在目标 namespace 对 `sysrunc.io/systemcontainers` 的 `use` 权限。该资源用于 RBAC 授权，无须创建 CRD。开关开启时 Chart 只授予 webhook 发起授权查询的权限，不自动授权任何使用者。查询失败、拒绝或返回 evaluationError 均拒绝；`/validate` 最终校验会再次检查，防止后续 mutating webhook 改写对象。
 

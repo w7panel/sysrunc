@@ -1,6 +1,6 @@
 # sysrunc-admission
 
-Webhook 处理显式设置 FS、rootfs、系统盘、特殊挂载、ticker 注解的 Pod，保留 `hostUsers`。未配置 RuntimeClass 时使用节点默认 handler；指定 `runc`、`crun` 等已有 RuntimeClass 时使用其对应 handler。带 Sysrunc 注解的 Pod 仅能调度到该 handler 的 adapter 已就绪的节点；不兼容的 handler 会被拒绝。
+Webhook 处理 FS/rootfs Pod，保留 hostUsers。实际 Pod 的原 RuntimeClass 与 handler 写入 sysrunc.io/original-runtimeclass、sysrunc.io/upstream-handler，再清空 runtimeClassName，走默认 adapter。普通 Pod 不改写。只调度到默认入口与目标上游均就绪的节点；不兼容 handler、专用快照和非空 RuntimeClass overhead 会拒绝转换。
 
 ## Adapter 统一配置 FS seccomp
 
@@ -25,13 +25,13 @@ Pod `CREATE` 请求满足任一条件时会进入 Webhook：
 
 - 包含 `sysrunc.io/rootfs-rw-layer`、`sysrunc.io/rootfs-specialmounts`、`sysrunc.io/rootfs-disk-*`、`sysrunc.io/fs` 或 `sysrunc.io/ticker` 注解。
 
-Webhook 保留 Pod 原有的 `runtimeClassName`，未指定时也不会补写。启用 rootfs 注解需要所选 handler 已安装 OCI adapter；空值或 `false` 关闭 rootfs rw-layer，不创建持久化特殊挂载。直接创建的 Pod 使用系统盘注解时，必须在 `sysrunc.io/rootfs-disk-volume` 提供已有 PVC；工作负载 webhook 会为控制器模板创建 PVC。非空 `sysrunc.io/rootfs-specialmounts` 需要启用 rootfs rw-layer。
+Webhook 为 FS/rootfs Pod 保存原 RuntimeClass 并清空实际字段；原类的 nodeSelector/tolerations 合并到 Pod，冲突拒绝。启用 rootfs 注解需要所选上游可通过默认 adapter 调用；空值或 `false` 关闭 rootfs rw-layer，不创建持久化特殊挂载。直接创建的 Pod 使用系统盘注解时，必须在 `sysrunc.io/rootfs-disk-volume` 提供已有 PVC；工作负载 webhook 会为控制器模板创建 PVC。非空 `sysrunc.io/rootfs-specialmounts` 需要启用 rootfs rw-layer。
 
 PVC initialization works without a rootfs annotation. The sidecar is injected
 only when that annotation contains a valid, enabled entry list.
 
 The workload webhook handles Deployments, StatefulSets, DaemonSets, ReplicationControllers, Jobs, and CronJobs. Set `sysrunc.io/rootfs-disk-size` and `sysrunc.io/rootfs-disk-storage` on the workload or its Pod template. It creates or expands a PVC, fills `sysrunc.io/rootfs-disk-volume`, and supplies a rootfs entry for each app container when no custom entry is provided. PVC shrinking is rejected. Kubernetes dry-run requests do not persist PVC changes.
-工作负载 webhook 保留模板中的 `runtimeClassName`；未指定时使用节点默认 handler。FS/rootfs 注解还会为模板添加已就绪 adapter 节点的调度约束。
+工作负载 webhook 保留模板中的 `runtimeClassName`；未指定时使用节点默认 handler。模板只校验路由；实际 Pod 创建时才改写路由并添加就绪节点约束。
 
 ## Rootfs Rw-Layer Annotation
 
@@ -94,11 +94,12 @@ contains a `sysrunc-rootfs` container, it is removed and replaced with the
 canonical sidecar. This prevents users from tampering with sidecar image,
 command, environment, or mounts.
 
-sidecar 不通过环境变量传递 rootfs rw-layer 意图。配置保留在 Pod 注解中；安装器为每个兼容 handler 配置 containerd 注解转发，例如：
+sidecar 不通过环境变量传递 rootfs rw-layer 意图。配置保留在 Pod 注解中；安装器只为默认 handler 配置注解转发，保留其他供应方规则，例如默认 handler 为 runc：
 
 ```toml
-[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.crun]
-  pod_annotations = ["sysrunc.io/rootfs-rw-layer", "sysrunc.io/rootfs-specialmounts"]
+[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.runc]
+  pod_annotations = ["sysrunc.io/*"]
+  container_annotations = ["sysrunc.io/*"]
 ```
 
 `sysrunc-snapshotter` reads that OCI annotation for container intent and reads
@@ -175,10 +176,7 @@ Important flags:
 
 When `--bootstrap-webhook=true`, one elected replica manages certificate resources and webhook configuration. All replicas wait for and refresh the serving TLS certificate from the configured Secret.
 
-The generated webhook matches Pod create requests that use a managed
-RuntimeClass or carry either rootfs rw-layer annotation. It uses
-`failurePolicy: Fail`, `sideEffects: None`, `reinvocationPolicy: IfNeeded`, and
-a 10 second timeout.
+Webhook 匹配带 Sysrunc 注解的 Pod CREATE 请求，使用 `failurePolicy: Fail`、`sideEffects: None`、`reinvocationPolicy: IfNeeded` 和 10 秒超时。
 
 ## Sandbox Image
 
@@ -203,4 +201,4 @@ make build
 
 ## 统一 FS 系统容器模式
 
-`sysrunc.io/fs: "true"` 同时开启 FS 与 Sysbox 风格的默认系统容器权限，必须显式 `hostUsers:false`，禁止 privileged 与宿主命名空间。旧 `sysrunc.io/system-container` 注解拒绝使用。rootfs-only 保持独立，不放权、不强制用户命名空间。RBAC 额外授权仍由默认关闭的 `admission.systemContainer.requireRBAC` 控制。最终 OCI 权限与 API 原始 securityContext 可能不同，详见[策略](../skills/sysrunc-runtime-validation/references/system-container-security.md)。
+`sysrunc.io/fs: "true"` 同时开启 FS 与 Sysbox 风格的默认系统容器权限，`hostUsers` 可省略或显式设为 true/false，禁止 privileged 与宿主命名空间。旧 `sysrunc.io/system-container` 注解拒绝使用。rootfs-only 保持独立，不放权、不强制用户命名空间。RBAC 额外授权仍由默认关闭的 `admission.systemContainer.requireRBAC` 控制。最终 OCI 权限与 API 原始 securityContext 可能不同，详见[策略](../skills/sysrunc-runtime-validation/references/system-container-security.md)。

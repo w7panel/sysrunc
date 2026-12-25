@@ -20,8 +20,18 @@ func patchForPod(original *corev1.Pod, mutated *corev1.Pod) ([]byte, error) {
 		if original.Spec.RuntimeClassName != nil {
 			op = "replace"
 		}
+		if mutated.Spec.RuntimeClassName == nil {
+			op = "remove"
+		}
 		patches = append(patches, jsonPatch{Op: op, Path: "/spec/runtimeClassName", Value: mutated.Spec.RuntimeClassName})
 	}
+	if !reflect.DeepEqual(original.Spec.NodeSelector, mutated.Spec.NodeSelector) {
+		patches = append(patches, jsonPatch{Op: "add", Path: "/spec/nodeSelector", Value: mutated.Spec.NodeSelector})
+	}
+	if !reflect.DeepEqual(original.Spec.Tolerations, mutated.Spec.Tolerations) {
+		patches = append(patches, jsonPatch{Op: "add", Path: "/spec/tolerations", Value: mutated.Spec.Tolerations})
+	}
+
 	if !reflect.DeepEqual(original.Spec.HostUsers, mutated.Spec.HostUsers) {
 		op := "add"
 		if original.Spec.HostUsers != nil {

@@ -43,6 +43,11 @@ func (m *Mutator) MutateWorkload(ctx context.Context, raw []byte, resourceName, 
 	if err := validateSystemContainer(template.Annotations, &template.Spec); err != nil {
 		return nil, err
 	}
+	for _, key := range []string{AnnotationOriginalRuntimeClass, AnnotationUpstreamHandler} {
+		if _, ok := template.Annotations[key]; ok {
+			return nil, fmt.Errorf("route annotations belong to actual Pods")
+		}
+	}
 	original := *template.DeepCopy()
 	if template.Annotations == nil {
 		template.Annotations = map[string]string{}
@@ -57,7 +62,7 @@ func (m *Mutator) MutateWorkload(ctx context.Context, raw []byte, resourceName, 
 	}
 	if hasManagedAnnotations(template.Annotations) {
 		if m.routes != nil {
-			if err := m.routePod(ctx, &template.Spec); err != nil {
+			if err := m.routePod(ctx, &corev1.Pod{ObjectMeta: template.ObjectMeta, Spec: template.Spec}, false); err != nil {
 				return nil, err
 			}
 		}

@@ -1,5 +1,5 @@
 # 通用验收模板：应用前设置目标 namespace、可用镜像及 StorageClass；持久化复测保留 PVC。
-# 外层 K3s Pod 使用 hostUsers:false；本内层工作负载也必须 hostUsers:false。
+# 外层 K3s Pod 使用 hostUsers:false；本例显式选择内层 hostUsers:false，FS/rootfs 均不强制该值。
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:

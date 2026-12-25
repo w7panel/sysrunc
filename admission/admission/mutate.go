@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	authclient "k8s.io/client-go/kubernetes/typed/authorization/v1"
 	coreclient "k8s.io/client-go/kubernetes/typed/core/v1"
 )
@@ -79,12 +78,18 @@ func (m *Mutator) mutatePod(ctx context.Context, pod *corev1.Pod) ([]RootfsRwLay
 	managedAnnotations := hasManagedAnnotations(pod.Annotations)
 	if managedAnnotations {
 		if m.routes != nil {
-			if err := m.routePod(ctx, spec); err != nil {
+			if err := m.routePod(ctx, pod, true); err != nil {
 				return nil, false, err
 			}
 		}
 	}
 	if !managedAnnotations {
+		if _, ok := pod.Annotations[AnnotationOriginalRuntimeClass]; ok {
+			return nil, false, fmt.Errorf("route annotations require FS or rootfs")
+		}
+		if _, ok := pod.Annotations[AnnotationUpstreamHandler]; ok {
+			return nil, false, fmt.Errorf("route annotations require FS or rootfs")
+		}
 		return nil, false, nil
 	}
 	fs := false
@@ -131,27 +136,6 @@ func (m *Mutator) mutatePod(ctx context.Context, pod *corev1.Pod) ([]RootfsRwLay
 		}
 	}
 	return entries, true, nil
-}
-
-func (m *Mutator) routePod(ctx context.Context, spec *corev1.PodSpec) error {
-	class := ""
-	if spec.RuntimeClassName != nil {
-		class = *spec.RuntimeClassName
-	}
-	label, err := m.routes.NodeLabel(ctx, class)
-	if err != nil {
-		return err
-	}
-	if spec.NodeName != "" {
-		node, err := m.routes.Client.CoreV1().Nodes().Get(ctx, spec.NodeName, metav1.GetOptions{})
-		if err != nil {
-			return err
-		}
-		if node.Labels[label] != "ready" {
-			return fmt.Errorf("node %q has no ready Sysrunc OCI adapter for RuntimeClass %q", spec.NodeName, class)
-		}
-	}
-	return requireAdapterNode(spec, label)
 }
 
 func hasManagedAnnotations(annotations map[string]string) bool {

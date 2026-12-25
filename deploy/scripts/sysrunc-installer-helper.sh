@@ -27,7 +27,7 @@ set -o nounset
 # 仅补齐实际依赖；不修改 sysctl、proc 挂载或修复宿主包管理器。
 [[ $(id -u) == 0 ]] || { echo "installer helper requires root" >&2; exit 1; }
 missing=()
-for tool in rsync fusermount3 fuse-overlayfs iptables; do
+for tool in rsync fusermount3 fuse-overlayfs; do
     command -v "$tool" >/dev/null 2>&1 || missing+=("$tool")
 done
 if (( ${#missing[@]} > 0 )); then
@@ -48,6 +48,6 @@ if (( ${#missing[@]} > 0 )); then
         exit 1
     fi
 fi
-for tool in rsync fusermount3 fuse-overlayfs iptables; do
+for tool in rsync fusermount3 fuse-overlayfs; do
     command -v "$tool" >/dev/null 2>&1 || { echo "Missing host dependency: $tool" >&2; exit 1; }
 done

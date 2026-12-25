@@ -1,5 +1,7 @@
 # 统一 FS 系统容器验收（2026-12-24）
 
+> 历史验收记录：以下结果产生于 FS 强制 hostUsers:false 的版本。当前源码已改为 hostUsers 可选；这些结果不代表新版非 userns 场景已实测通过。
+
 验收分支 `experiment/runtime-agnostic-fs`，源码 `5d46bc8`，镜像 `it-unified-fs-v2-20261224`，digest `sha256:a528710bd6d791524c1e9f65489d57d126457c26a8721865c77d1727db28a3b2`。共享 FS 恢复预检 `problems=[]`；安装器 `Done.` 且 Ready，宿主 prep/runtime 哈希与镜像一致，宿主服务 active。升级主动重建相关 Pod。
 
 ## rootfs 与 FS 独立性

@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 
@@ -15,6 +16,7 @@ import (
 
 // HandlerRoute records the node-local OCI delegate. No binary path is published to Kubernetes.
 type HandlerRoute struct {
+	Eligible         bool           `json:"eligible"`
 	Handler          string         `json:"handler"`
 	Wrapper          string         `json:"wrapper"`
 	Upstream         string         `json:"upstream"`
@@ -24,6 +26,7 @@ type HandlerRoute struct {
 }
 
 type RouteState struct {
+	Version        int            `json:"version"`
 	DefaultHandler string         `json:"defaultHandler"`
 	Routes         []HandlerRoute `json:"routes"`
 	OriginalProxy  map[string]any `json:"originalProxy,omitempty"`
@@ -68,7 +71,7 @@ func restoreManagedFields(current, original map[string]any) (map[string]any, err
 	} else {
 		delete(options, "BinaryName")
 	}
-	for _, field := range []string{"snapshotter", "pod_annotations"} {
+	for _, field := range []string{"snapshotter", "pod_annotations", "container_annotations"} {
 		if value, ok := original[field]; ok {
 			restored[field] = value
 		} else {
@@ -129,7 +132,7 @@ func PlanRoutes(m map[string]any, previous RouteState, wrapper, override, runtim
 		}
 	}
 	sort.Strings(names)
-	state := RouteState{DefaultHandler: defaultHandler}
+	state := RouteState{Version: 2, DefaultHandler: defaultHandler}
 	if len(previous.Routes) > 0 {
 		state.OriginalProxy = previous.OriginalProxy
 	} else if proxy, ok := table(m, "proxy_plugins")["sysrunc"].(map[string]any); ok {
@@ -152,7 +155,7 @@ func PlanRoutes(m map[string]any, previous RouteState, wrapper, override, runtim
 			continue
 		}
 		original := current
-		if old, exists := prior[name]; exists {
+		if old, exists := prior[name]; exists && old.Wrapper != "" {
 			binary, _ := table(current, "options")["BinaryName"].(string)
 			originalBinary, _ := table(old.Original, "options")["BinaryName"].(string)
 			if binary != old.Wrapper && binary != originalBinary {
@@ -187,11 +190,14 @@ func PlanRoutes(m map[string]any, previous RouteState, wrapper, override, runtim
 			table(resolveSource, "options")["BinaryName"] = strings.TrimSpace(string(delegate))
 		}
 		upstream, _, err := Resolve(resolveSource, selected, runtimePATH)
-		if err != nil {
+		if err != nil && name == defaultHandler {
 			return RouteState{}, fmt.Errorf("handler %q: %w", name, err)
 		}
-		route := HandlerRoute{Handler: name, Wrapper: routeWrapper(wrapper, name, upstream), Upstream: upstream, Original: copy, OriginalPresent: present[name]}
-		if old, exists := prior[name]; exists {
+		route := HandlerRoute{Handler: name, Upstream: upstream, Original: copy, OriginalPresent: present[name]}
+		if name == defaultHandler {
+			route.Wrapper = routeWrapper(wrapper+"-dispatch", name, upstream)
+		}
+		if old, exists := prior[name]; exists && old.Wrapper != "" {
 			route.OriginalPresent = old.OriginalPresent
 			if currentPlatform, ok := platforms[name].(map[string]any); ok {
 				route.OriginalPlatform, err = cloneTable(currentPlatform)
@@ -226,7 +232,7 @@ func PlanRoutes(m map[string]any, previous RouteState, wrapper, override, runtim
 		for _, route := range state.Routes {
 			found = found || route.Handler == name
 		}
-		if !found {
+		if !found && prior[name].Wrapper != "" {
 			return RouteState{}, fmt.Errorf("managed handler %q was removed or became incompatible; restore it before changing Sysrunc routes", name)
 		}
 	}
@@ -240,7 +246,80 @@ func PlanRoutes(m map[string]any, previous RouteState, wrapper, override, runtim
 	if !defaultReady {
 		return RouteState{}, fmt.Errorf("default handler %q is not a supported runc-v2 handler", defaultHandler)
 	}
+
+	var base HandlerRoute
+	for _, route := range state.Routes {
+		if route.Handler == defaultHandler {
+			base = route
+		}
+	}
+	for i := range state.Routes {
+		state.Routes[i].Eligible = compatibleDelegate(base, state.Routes[i])
+	}
 	return state, nil
+}
+
+// 共享默认 shim 参数；不把第三方的特殊选项或快照语义静默丢弃。
+func compatibleDelegate(base, route HandlerRoute) bool {
+	if route.Upstream == "" {
+		return false
+	}
+	if route.Handler == base.Handler {
+		return true
+	}
+	a, _ := cloneTable(base.Original)
+	b, _ := cloneTable(route.Original)
+	for _, t := range []map[string]any{a, b} {
+		delete(table(t, "options"), "BinaryName")
+		if len(table(t, "options")) == 0 {
+			delete(t, "options")
+		}
+		for _, key := range []string{"pod_annotations", "container_annotations", "snapshotter"} {
+			delete(t, key)
+		}
+	}
+	for _, t := range []map[string]any{route.Original, route.OriginalPlatform} {
+		value, _ := t["snapshotter"].(string)
+		if value != "" && value != "overlayfs" && value != "native" {
+			return false
+		}
+	}
+	// containerd dump 对内置 runc 输出零值，而第三方 options 常省略这些字段。
+	for _, t := range []map[string]any{a, b} {
+		if t["sandboxer"] == "podsandbox" {
+			delete(t, "sandboxer")
+		}
+		stripZeroOptions(t)
+	}
+	return reflect.DeepEqual(a, b)
+}
+
+func stripZeroOptions(t map[string]any) {
+	for key, value := range t {
+		switch typed := value.(type) {
+		case map[string]any:
+			stripZeroOptions(typed)
+			if len(typed) == 0 {
+				delete(t, key)
+			}
+		case string:
+			if typed == "" {
+				delete(t, key)
+			}
+		case bool:
+			if !typed {
+				delete(t, key)
+			}
+		case int64:
+			if typed == 0 {
+				delete(t, key)
+			}
+		case float64:
+			if typed == 0 {
+				delete(t, key)
+			}
+		}
+	}
 }
 
 func ForwardedHandler(original map[string]any, wrapper string) (map[string]any, error) {
@@ -249,17 +328,18 @@ func ForwardedHandler(original map[string]any, wrapper string) (map[string]any, 
 		return nil, err
 	}
 	table(handler, "options")["BinaryName"] = wrapper
-	annotations, _ := handler["pod_annotations"].([]any)
-	for _, key := range []string{"sysrunc.io/rootfs-rw-layer", "sysrunc.io/rootfs-specialmounts", "sysrunc.io/fs", "sysrunc.io/ticker"} {
-		found := false
-		for _, value := range annotations {
-			found = found || value == key
+	for _, field := range []string{"pod_annotations", "container_annotations"} {
+		existing, _ := handler[field].([]any)
+		values := make([]any, 0, len(existing)+1)
+		for _, value := range existing {
+			key, _ := value.(string)
+			if !strings.HasPrefix(key, "sysrunc.io/") {
+				values = append(values, value)
+			}
 		}
-		if !found {
-			annotations = append(annotations, key)
-		}
+		handler[field] = append(values, "sysrunc.io/*")
 	}
-	handler["pod_annotations"] = annotations
+
 	return handler, nil
 }
 
@@ -290,7 +370,7 @@ func applyRoutePlatforms(m map[string]any, state RouteState, useSnapshotter bool
 		} else {
 			delete(platforms, route.Handler)
 		}
-		if useSnapshotter {
+		if useSnapshotter && route.Wrapper != "" {
 			table(platforms, route.Handler)["snapshotter"] = routeSnapshotter(route)
 		}
 	}
@@ -302,6 +382,13 @@ func ApplyRoutes(m map[string]any, state RouteState, snapshotterSocket string) (
 		return nil, err
 	}
 	for _, route := range state.Routes {
+		if route.Wrapper == "" {
+			runtimes[route.Handler], err = cloneTable(route.Original)
+			if err != nil {
+				return nil, err
+			}
+			continue
+		}
 		runtimes[route.Handler], err = ForwardedHandler(route.Original, route.Wrapper)
 		if err != nil {
 			return nil, err
@@ -328,6 +415,9 @@ func RestoreRoutes(m map[string]any, state RouteState) ([]byte, error) {
 		return nil, err
 	}
 	for _, route := range state.Routes {
+		if route.Wrapper == "" {
+			continue
+		}
 		current, ok := runtimes[route.Handler].(map[string]any)
 		if !ok {
 			return nil, fmt.Errorf("managed handler %q disappeared", route.Handler)
@@ -342,7 +432,7 @@ func RestoreRoutes(m map[string]any, state RouteState) ([]byte, error) {
 		} else {
 			delete(options, "BinaryName")
 		}
-		for _, field := range []string{"snapshotter", "pod_annotations"} {
+		for _, field := range []string{"snapshotter", "pod_annotations", "container_annotations"} {
 			if value, ok := route.Original[field]; ok {
 				current[field] = value
 			} else {
@@ -357,6 +447,9 @@ func RestoreRoutes(m map[string]any, state RouteState) ([]byte, error) {
 	if plugin == V3 {
 		platforms := table(table(table(m, "plugins"), "io.containerd.cri.v1.images"), "runtime_platforms")
 		for _, route := range state.Routes {
+			if route.Wrapper == "" {
+				continue
+			}
 			if route.OriginalPlatform != nil {
 				platforms[route.Handler] = normalizeJSONNumbers(route.OriginalPlatform)
 			} else {
@@ -395,6 +488,9 @@ func RouteFragment(m map[string]any, state RouteState, snapshotterSocket string)
 	fragment := map[string]any{"version": m["version"]}
 	_, runtimes, _ := RuntimeTables(fragment)
 	for _, route := range state.Routes {
+		if route.Wrapper == "" {
+			continue
+		}
 		runtimes[route.Handler], err = ForwardedHandler(route.Original, route.Wrapper)
 		if err != nil {
 			return nil, err
@@ -408,7 +504,14 @@ func RouteFragment(m map[string]any, state RouteState, snapshotterSocket string)
 	} else if state.OriginalProxy != nil {
 		table(fragment, "proxy_plugins")["sysrunc"] = normalizeJSONNumbers(state.OriginalProxy)
 	}
-	applyRoutePlatforms(fragment, state, snapshotterSocket != "")
+	managed := state
+	managed.Routes = nil
+	for _, route := range state.Routes {
+		if route.Wrapper != "" {
+			managed.Routes = append(managed.Routes, route)
+		}
+	}
+	applyRoutePlatforms(fragment, managed, snapshotterSocket != "")
 	data, err := toml.Marshal(fragment)
 	if err != nil {
 		return nil, err
@@ -434,6 +537,9 @@ const savedTemplateLine = "# SYSRUNC SAVED "
 func managedTemplateHeader(header string, state RouteState) bool {
 	normalized := strings.NewReplacer("\"", "", "'", "", " ", "").Replace(header)
 	for _, route := range state.Routes {
+		if route.Wrapper == "" {
+			continue
+		}
 		for _, part := range []string{".containerd.runtimes.", ".runtime_platforms."} {
 			prefix := part + route.Handler
 			if strings.Contains(normalized, prefix+"]") || strings.Contains(normalized, prefix+".") {
@@ -455,6 +561,7 @@ func TemplateRoutes(original string, fragment []byte, state RouteState) (string,
 	}
 	if start >= 0 {
 		original = original[:start] + original[end+len(templateEnd):]
+		original = strings.TrimRight(strings.ReplaceAll(original, savedTemplateLine, ""), "\n") + "\n"
 	}
 	lines := strings.Split(original, "\n")
 	kept := make([]string, 0, len(lines))

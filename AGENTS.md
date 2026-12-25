@@ -3,7 +3,7 @@
 ## 分支
 
 - `main` 是发布分支。默认 CRI handler 使用项目内置、基于 runc 的 Sysrunc 运行时；发布和生产变更放在此分支。
-- `experiment/runtime-agnostic-fs` 探索让 Sysrunc FS 不再依赖修改版 runc。OCI adapter 负责准备 bundle、协调 FS 挂载，再调用未修改的上游 OCI 运行时，例如 runc 或 crun。仍然需要 OCI 运行时；目标是摆脱对特定 runc fork 的依赖。安装器代理目标 containerd/K3s 中兼容的 `io.containerd.runc.v2` handler，保留 `default_runtime_name`；工作负载可不指定 RuntimeClass，也可指定已有的第三方 RuntimeClass。`ociAdapter.upstreamRuntimePath` 只覆盖默认 handler；其余 handler 继承各自的 `options.BinaryName`，缺省则使用目标 containerd 进程的 PATH 解析 runc。此分支已删除 `runc/` 源码目录。现行验收步骤见 `skills/sysrunc-runtime-validation/SKILL.md`。
+- `experiment/runtime-agnostic-fs` 探索让 Sysrunc FS 不再依赖修改版 runc。OCI adapter 负责准备 bundle、协调 FS 挂载，再调用未修改的上游 OCI 运行时，例如 runc 或 crun。仍然需要 OCI 运行时；目标是摆脱对特定 runc fork 的依赖。安装器只代理目标 containerd/K3s 的默认 `io.containerd.runc.v2` handler，保留 `default_runtime_name` 和第三方 handler 配置，不创建 RuntimeClass。普通 Pod 保留用户 RuntimeClass；启用 FS 或 rootfs 的实际 Pod 将原 RuntimeClass 与 handler 存入注解并清空 runtimeClassName，由默认入口分派上游；控制器模板保留原选择。`ociAdapter.upstreamRuntimePath` 只覆盖默认 handler；其余 handler 继承各自的 `options.BinaryName`，缺省则使用目标 containerd 进程的 PATH 解析 runc。此分支已删除 `runc/` 源码目录。现行验收步骤见 `skills/sysrunc-runtime-validation/SKILL.md`。
 
 ## 分支验收 skill
 
