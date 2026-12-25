@@ -36,12 +36,17 @@ setup() {
   wrapper="$node_bin_dir/sysrunc-oci-runtime-$suffix"
   printf '{"defaultHandler":"runc","routes":[{"handler":"runc","wrapper":"%s","upstream":"/bin/runc"}]}\n' "$wrapper" >"$routes"
   cat >"$active_config" <<EOF
+[plugins.'io.containerd.cri.v1.runtime']
+  restrict_oom_score_adj = true
 [plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.runc]
   snapshotter = "sysrunc"
 [plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.runc.options]
   BinaryName = "$wrapper"
 EOF
   active_has_adapter
+  sed -i 's/restrict_oom_score_adj = true/restrict_oom_score_adj = false/' "$active_config"
+  ! active_has_adapter
+  sed -i 's/restrict_oom_score_adj = false/restrict_oom_score_adj = true/' "$active_config"
   sed -i "s/\"/'/g" "$active_config"
   active_has_adapter
 

@@ -60,5 +60,6 @@ FS 可选 `hostUsers` 的宿主与内层验收见[可选用户命名空间验收
 4. rootfs 使用 `Always` 策略，在应用 `/root` 写唯一标记；仅重建应用 Pod，保留原 PVC，确认新 UID 读回标记。Deployment 先缩容到 0，等待旧 Pod 完全退出，再恢复原副本数，避免两个 Docker daemon 同时打开持久化数据库；仅设置 `strategy: Recreate` 不能保证手动删除 Pod 时没有重叠。初始 `sysrunc sidecar oci spec unavailable` 仅在随后重试且最终 Ready 时可忽略。
 5. Docker 覆盖镜像拉取、无网络子容器、bridge DNS、外部 HTTP/HTTPS 和发布端口。持久化需重建上层 Pod 后 `--pull=never` 启动原镜像并读回 Docker 数据标记。
 6. 观察现有 Pod 与系统组件的稳定窗口，分别说明主动重建、服务重启、异常重启和未覆盖情形。原始结果保存在仓库外，只交付脱敏摘要。
+7. 内层 K3s 必验“外层 FS + 内层仅 rootfs”：使用[内层 rootfs 模板](fixtures/standalone-inner-rootfs.yaml)，内层不设置 FS 注解，默认省略 `hostUsers`。核对生效的 `restrict_oom_score_adj = true`，验证内层普通 Pod、rootfs Pod 启动；在应用 `/root` 写唯一标记，保留 PVC、先停旧 Pod 再重建，要求新 Pod UID、原 PVC UID、原文件内容一致且最终全部容器 Ready，观察至少 30 秒无异常重启。rootfs 不得自动增加系统容器权限；继承外层 `/proc` 视图不能算内层 FS 通过。详细要求及现场结果见[内层仅 rootfs 验收](references/inner-rootfs-validation.md)。
 
 RPC、seccomp 或进程边界有实质改动时执行[性能门槛](references/refactor-performance.md)。空闲负载比较见[同条件对照](references/idle-runtime-matched.md)，其他运行时边界见[gVisor](references/gvisor.md)。

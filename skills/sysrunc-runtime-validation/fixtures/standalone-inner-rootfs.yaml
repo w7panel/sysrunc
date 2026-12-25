@@ -1,5 +1,5 @@
 # 通用验收模板：应用前设置目标 namespace、可用镜像及 StorageClass；持久化复测保留 PVC。
-# 外层 K3s Pod 使用 hostUsers:false；本例显式选择内层 hostUsers:false，FS/rootfs 均不强制该值。
+# 外层 K3s 开启 FS 并使用 hostUsers:false；内层只启用 rootfs，省略 hostUsers，避免嵌套 UID 映射。
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -29,10 +29,8 @@ spec:
       labels:
         app: sysrunc-inner-rootfs
       annotations:
-        sysrunc.io/fs: "true"
         sysrunc.io/rootfs-rw-layer: '[{"name":"app","volumeName":"rootfs","path":"rootfs/sysrunc-inner-rootfs"}]'
     spec:
-      hostUsers: false
       restartPolicy: Always
       containers:
         - name: app

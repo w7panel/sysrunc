@@ -388,7 +388,7 @@ $wrapper_rows
 EOF
 "$bin_dir/sysrunc-runtime-config" --multi --config /var/lib/rancher/k3s/agent/etc/containerd/config.toml \
   --upstream "$upstream_runtime" --wrapper "$runtime_binary" --snapshotter-socket "$snapshotter_config_socket" \
-  --state "$route_pending" --format config >"$config_template.tmp" || die "cannot render inner OCI handlers"
+  --state "$route_pending" --inner --format config >"$config_template.tmp" || die "cannot render inner OCI handlers"
 mv "$route_pending" "$route_state"
 mv "$config_template.tmp" "$config_template"
 

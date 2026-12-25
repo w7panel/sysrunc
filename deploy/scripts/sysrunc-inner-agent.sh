@@ -106,6 +106,8 @@ in_node() {
 
 active_has_adapter() {
   [ -f "$active_config" ] || return 1
+  # 内层用户命名空间不能调低继承的 OOM 分数；缺少此项时重新生成配置并请求重启。
+  grep -Eq '^[[:space:]]*restrict_oom_score_adj[[:space:]]*=[[:space:]]*true([[:space:]]|$)' "$active_config" || return 1
   [ -r "$routes" ] || return 1
   jq -e '.routes | length > 0' "$routes" >/dev/null || return 1
   while IFS= read -r expected_runtime; do

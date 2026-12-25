@@ -32,7 +32,11 @@ func run() error {
 	template := flag.String("template", "", "K3s template to preserve; a missing file uses the base template")
 	multi := flag.Bool("multi", false, "proxy default handler and discover compatible OCI delegates")
 	stateFile := flag.String("state", "", "previous route state JSON")
+	inner := flag.Bool("inner", false, "restrict OOM score adjustment for nested containerd; requires --format config")
 	flag.Parse()
+	if *inner && *format != "config" {
+		return fmt.Errorf("--inner requires --format config")
+	}
 	selected, path, err := findContainerd(*pid, *config)
 	if err != nil {
 		return err
@@ -48,6 +52,11 @@ func run() error {
 	m, err := runtimeconfig.ParseEffective(data)
 	if err != nil {
 		return err
+	}
+	if *inner {
+		if err := runtimeconfig.ConfigureInnerRuntime(m); err != nil {
+			return err
+		}
 	}
 	if *multi {
 		return runMulti(m, selected, *upstream, *wrapper, *socket, *format, *template, *stateFile)

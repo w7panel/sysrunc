@@ -44,6 +44,18 @@ func Plugin(m map[string]any) (string, error) {
 	}
 	return "", fmt.Errorf("only containerd config versions 2, 3 and 4 are supported")
 }
+
+// ConfigureInnerRuntime 仅用于内层 containerd，避免在用户命名空间内将
+// oom_score_adj 调低到继承值以下而导致 sandbox 创建失败。
+func ConfigureInnerRuntime(m map[string]any) error {
+	plugin, err := Plugin(m)
+	if err != nil {
+		return err
+	}
+	table(table(m, "plugins"), plugin)["restrict_oom_score_adj"] = true
+	return nil
+}
+
 func Source(m map[string]any) (map[string]any, error) {
 	plugin, err := Plugin(m)
 	if err != nil {
