@@ -90,12 +90,16 @@ func reaper(signal chan bool, mu *sync.RWMutex) {
 	defer signalpkg.Stop(childExit)
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
+	var nextUnreapableScan time.Time
 
 	for {
 		select {
 		case <-signal:
 		case <-childExit:
 		case <-ticker.C:
+		}
+		if time.Now().Before(nextUnreapableScan) {
+			continue
 		}
 
 		// Use TryLock instead of Lock to avoid blocking subsequent RLock
@@ -108,24 +112,39 @@ func reaper(signal chan bool, mu *sync.RWMutex) {
 		for !mu.TryLock() {
 			time.Sleep(time.Millisecond * 100)
 		}
-		reapAdoptedContainerChildren()
+		result := reapAdoptedContainerChildren()
 		mu.Unlock()
+		// An exited child in our own PID namespace may belong to another
+		// subsystem. We must not claim it, but it can make waitid report an
+		// exited child forever. Bound the ensuing full /proc task scan while
+		// retaining the existing one-second periodic reap opportunity.
+		if result.exited && !result.reaped {
+			nextUnreapableScan = time.Now().Add(time.Second)
+		} else {
+			nextUnreapableScan = time.Time{}
+		}
 	}
+}
+
+type reapResult struct {
+	exited bool
+	reaped bool
 }
 
 // Reap only adopted children in another PID namespace. FS starts helpers such
 // as fusermount in its own namespace and their callers must wait for them.
-func reapAdoptedContainerChildren() {
+func reapAdoptedContainerChildren() reapResult {
 	if !hasExitedChild() {
-		return
+		return reapResult{}
 	}
+	result := reapResult{exited: true}
 	selfNS, err := os.Readlink("/proc/self/ns/pid")
 	if err != nil {
-		return
+		return result
 	}
 	tasks, err := os.ReadDir("/proc/self/task")
 	if err != nil {
-		return
+		return result
 	}
 	for _, task := range tasks {
 		children, err := os.ReadFile(fmt.Sprintf("/proc/self/task/%s/children", task.Name()))
@@ -143,10 +162,12 @@ func reapAdoptedContainerChildren() {
 			}
 			var status syscall.WaitStatus
 			if reaped, err := syscall.Wait4(pid, &status, syscall.WNOHANG, nil); err == nil && reaped > 0 {
+				result.reaped = true
 				logrus.Infof("reaper: reaped adopted container pid %d", reaped)
 			}
 		}
 	}
+	return result
 }
 
 // waitid observes an exited child without claiming it. Most sweeps have no
