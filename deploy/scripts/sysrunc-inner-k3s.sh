@@ -240,9 +240,11 @@ wait_for_snapshotter() {
 	die "timed out waiting for $snapshotter_socket"
 }
 
-for binary in sysrunc sysrunc-fs sysrunc-fd-broker sysrunc-snapshotter rsync fusermount3 fuse-overlayfs; do
+for binary in sysrunc sysrunc-fs sysrunc-snapshotter rsync fusermount3 fuse-overlayfs; do
 	[ -x "$bin_dir/$binary" ] || die "inner K3s Sysrunc binary is missing: $bin_dir/$binary"
 done
+# 标记属于安装目录，不通过 Pod 环境变量选择 FS 模式。
+printf 'view-only\n' >"$bin_dir/sysrunc-oci-prep.view-only"
 [ -c /dev/fuse ] || die "inner K3s Sysrunc requires a /dev/fuse device"
 
 # The rancher/k3s image keeps its iptables and modprobe helpers under
@@ -403,17 +405,6 @@ managed_pids=
 managed_sockets=
 start_full_daemons="${SYSRUNC_INNER_START_DAEMONS:-true}"
 if [ "$start_full_daemons" = "true" ]; then
-	if ! socket_is_live "$broker_socket"; then
-		if daemon_is_live /run/sysrunc/sysfs.sock /run/sysrunc/sysfs.pid sysrunc-fs; then
-			die "FD broker disappeared while FS is live; restart CKM K3s before replacing the broker"
-		fi
-		runtime_shell 'rm -f "$1"' "$broker_socket"
-		start_runtime_daemon "$bin_dir/sysrunc-fd-broker" "$broker_socket" >"$log_dir/sysrunc-fd-broker.log" 2>&1 &
-		pid=$!
-		managed_pids="$managed_pids $pid"
-		managed_sockets="$managed_sockets $broker_socket"
-		wait_for_socket "$pid" "$broker_socket" "$log_dir/sysrunc-fd-broker.log"
-	fi
 	if ! daemon_is_live /run/sysrunc/sysfs.sock /run/sysrunc/sysfs.pid sysrunc-fs; then
 		stop_daemon /run/sysrunc/sysfs.sock /run/sysrunc/sysfs.pid sysrunc-fs
 	fi
@@ -425,7 +416,7 @@ if ! daemon_is_live /run/sysrunc/sysfs.sock /run/sysrunc/sysfs.pid sysrunc-fs; t
 	if [ "$start_full_daemons" != "true" ]; then
 		:
 	else
-	SYSRUNC_FD_BROKER_SOCKET="$broker_socket" start_runtime_daemon "$bin_dir/sysrunc-fs" --session-recovery --mountpoint "$fs_mountpoint" >"$log_dir/sysrunc-fs.log" 2>&1 &
+	start_runtime_daemon "$bin_dir/sysrunc-fs" --view-only --session-recovery --mountpoint "$fs_mountpoint" >"$log_dir/sysrunc-fs.log" 2>&1 &
 	pid=$!
 	managed_pids="$managed_pids $pid"
 	managed_sockets="$managed_sockets /run/sysrunc/sysfs.sock"

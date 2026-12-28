@@ -220,6 +220,7 @@ func main() {
 
 	app.Flags = []cli.Flag{
 		cli.DurationFlag{Name: "resource-cache-ttl", Value: 200 * time.Millisecond, Usage: "resource snapshot TTL (explicit setting also overrides uptime default)"},
+		cli.BoolFlag{Name: "view-only", Usage: "only provide FUSE views; disable Sysrunc seccomp notifications"},
 		cli.BoolFlag{Name: "session-recovery", Usage: "enable same-boot recovery (requires systemd FD store or a Sysrunc FD broker, plus kernel BPF/BTF)"},
 		cli.StringFlag{
 			Name:  "mountpoint",
@@ -399,6 +400,7 @@ func main() {
 		}
 		logrus.Infof("FUSE dir = %s", ctx.GlobalString("mountpoint"))
 
+		viewOnly := ctx.Bool("view-only")
 		// Construct sysrunc-fs services.
 		var nsenterService = nsenter.NewNSenterService()
 		var ioService = sysio.NewIOService(domain.IOOsFileService)
@@ -409,7 +411,7 @@ func main() {
 		var syscallMonitorService = seccomp.NewSyscallMonitorService()
 		var ipcService = lifecycle.NewIpcService()
 		var mountService = mount.NewMountService()
-		if ctx.Bool("session-recovery") {
+		if ctx.Bool("session-recovery") && !viewOnly {
 			if err := syscallMonitorService.EnableRecovery(); err != nil {
 				return err
 			}
@@ -460,7 +462,7 @@ func main() {
 
 		var recoveryState *recoveryRunner
 		if ctx.Bool("session-recovery") {
-			recoveryState, err = prepareRecovery(containerStateService, fuseServerService, ctx.GlobalString("mountpoint"), syscallMonitorService.RecoveryListenerCount())
+			recoveryState, err = prepareRecovery(containerStateService, fuseServerService, ctx.GlobalString("mountpoint"), syscallMonitorService.RecoveryListenerCount(), viewOnly)
 			if err != nil {
 				return err
 			}
@@ -509,7 +511,9 @@ func main() {
 		syscallMonitorService.SetStatReader(workers)
 		syscallMonitorService.SetResourceReader(workers)
 		syscallMonitorService.SetProcHandlers(handlerService)
-		implementations.SetProcSnapshotInvalidator(syscallMonitorService.InvalidateProcSnapshotPath)
+		if !viewOnly {
+			implementations.SetProcSnapshotInvalidator(syscallMonitorService.InvalidateProcSnapshotPath)
+		}
 		if endpoint, ok := ipcService.(interface{ SetWorkers(*worker.Supervisor) }); ok {
 			endpoint.SetWorkers(workers)
 		}
@@ -519,39 +523,44 @@ func main() {
 				DropProcSnapshots(string, bool)
 			})
 		}); ok {
-			endpoint.SetProcSnapshots(syscallMonitorService)
+			if !viewOnly {
+				endpoint.SetProcSnapshots(syscallMonitorService)
+			}
 		}
 		if recoveryState != nil {
 			recoveryState.workers = workers
-			if os.Getenv("SYSRUNC_FD_BROKER_SOCKET") != "" {
+			if os.Getenv("SYSRUNC_FD_BROKER_SOCKET") != "" || viewOnly {
 				ipcService.(interface{ SetCheckpoint(func() error) }).SetCheckpoint(func() error {
 					return recoveryState.checkpointCrash(fuseServerService)
 				})
 			}
 		}
-		syscallMonitorService.Setup(
-			nsenterService,
-			containerStateService,
-			processService,
-			mountService,
-			ctx.BoolT("allow-immutable-remounts"),
-			ctx.Bool("allow-immutable-unmounts"),
-			ctx.GlobalString("seccomp-fd-release"),
-		)
-		if recoveryState != nil {
-			recoveryState.notifMetrics = syscallMonitorService.NotificationMetrics
-		}
-		if recoveryState != nil {
-			for _, restored := range recoveryState.restored {
-				syscallMonitorService.PrepareProcSnapshots(restored.ID)
+		if !viewOnly {
+			syscallMonitorService.Setup(
+				nsenterService,
+				containerStateService,
+				processService,
+				mountService,
+				ctx.BoolT("allow-immutable-remounts"),
+				ctx.Bool("allow-immutable-unmounts"),
+				ctx.GlobalString("seccomp-fd-release"),
+			)
+			if recoveryState != nil {
+				recoveryState.notifMetrics = syscallMonitorService.NotificationMetrics
+			}
+			if recoveryState != nil {
+				for _, restored := range recoveryState.restored {
+					syscallMonitorService.PrepareProcSnapshots(restored.ID)
+				}
+			}
+
+			if recoveryState != nil {
+				if err := syscallMonitorService.RestoreSessions(); err != nil {
+					return err
+				}
 			}
 		}
 
-		if recoveryState != nil {
-			if err := syscallMonitorService.RestoreSessions(); err != nil {
-				return err
-			}
-		}
 		ipcService.Setup(
 			containerStateService,
 			processService,
@@ -577,7 +586,11 @@ func main() {
 		}
 
 		if recoveryState != nil {
-			return runRecoverable(recoveryState, ipcService, fuseServerService, syscallMonitorService.Quiesce, profile)
+			quiesce := func() error { return nil }
+			if !viewOnly {
+				quiesce = syscallMonitorService.Quiesce
+			}
+			return runRecoverable(recoveryState, ipcService, fuseServerService, quiesce, profile)
 		}
 
 		// Launch exit handler (performs proper cleanup of sysrunc-fs upon

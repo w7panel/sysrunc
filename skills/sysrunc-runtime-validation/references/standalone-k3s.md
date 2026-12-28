@@ -1,13 +1,13 @@
 # 独立 K3s 验收
 
-优先使用项目 `charts/sysrunc-k3s` 部署独立测试实例；需要最小 K3s 对照时使用 [PVC 模板](../fixtures/standalone-k3s-disk.yaml)。应用前指定 namespace、StorageClass、可用镜像及互不冲突的 Pod/Service CIDR；镜像 mirror、凭证和 token 只保存在现场配置中。
+优先使用 `w7panel-k3s/charts/w7panel-k3s` 部署独立测试实例；需要最小 K3s 对照时使用 [PVC 模板](../fixtures/standalone-k3s-disk.yaml)。应用前指定 namespace、StorageClass、可用镜像及互不冲突的 Pod/Service CIDR；镜像 mirror、凭证和 token 只保存在现场配置中。
 
 1. 先按[系统容器安全约束](system-container-security.md)使用统一 FS 注解和默认系统容器策略；RBAC 开关开启时还需授权。独立 K3s 外层 Pod 保留 `sysrunc.io/fs: "true"`、rootfs 注解、`hostUsers:false` 和正常 FS listener；核对 OCI 用户映射与 `Seccomp: 2`。确认 rootfs PVC Bound、K3s API 可用。记录外层 Pod UID、实际 handler 和上游运行时。
 2. 内层 Sysrunc 安装 Job 必须 Completed，Helm release deployed，agent/admission 和系统组件 Ready。外层 Ready 不能替代内层安装结论。
    内层配置生成使用 `sysrunc-runtime-config --inner --format config`，在对应 CRI runtime 插件设置 `restrict_oom_score_adj = true`。这会阻止内层容器将 OOM 分数调低到继承值以下，避免用户命名空间中 sandbox 报 `failed to update /proc/self/oom_score_adj: Permission denied`。agent 必须核对生效配置中的该项；宿主安装不传 `--inner`，保留宿主原配置。此设置不修改宿主全局 OOM 参数，也不增加容器权限。
 3. 使用[投射卷和 Service 模板](../fixtures/standalone-inner-deployment.yaml)，确认内层应用省略 `hostUsers`、ServiceAccount 投射可读、CoreDNS 解析和 Service HTTP 成功。
 4. 使用[普通 PVC 模板](../fixtures/standalone-inner-pvc.yaml)，写入 `/data/marker`；只重建应用 Pod，确认原标记存在。
-5. 验证内层 Admission 拒绝 `sysrunc.io/fs=true`，内层 OCI prep 的 `SYSRUNC_ROOTFS_ONLY=true` 也拒绝该请求；外层 listener 和正常 FS 读写继续工作。不要在内层运行 FS 测试工作负载。
+5. 按[内层视图模式](inner-view-only.md)创建两组不同 CPU/内存限制的 FS 应用，验证真实 FUSE、资源读数、用户权限保持、无内层 listener，以及进程重启恢复。仅继承外层读数不算通过。旧的 `SYSRUNC_ROOTFS_ONLY=true` 是显式兼容限制，新的内层安装不再设置它。
 6. 必验[仅 rootfs 模板](../fixtures/standalone-inner-rootfs.yaml)：外层开启 FS，内层无 FS 注解且默认省略 `hostUsers`。核对实际 Pod 没有隐式系统容器放权；在应用 `/root/marker` 写入唯一标记。保留 PVC，缩容到 0 并确认旧 Pod 完全退出后恢复到 1，核对 Pod UID 变化、PVC UID 不变、全部容器最终 Ready 且原标记可读，再观察至少 30 秒无异常重启。普通 `/data` volumeMount 不替代此项。详见[验收标准与现场结果](inner-rootfs-validation.md)。
 7. 分别覆盖默认、显式 runc/crun，以及 Docker 数据持久化。保留已存在的专用 snapshotter，检查无 rootfs 应用不使用根目录 fuse-overlayfs。
 

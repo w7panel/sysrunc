@@ -52,6 +52,7 @@ func readFSRestart(primary, legacy string, brokerRecovery bool) (*state.RestartS
 }
 
 type recoveryRunner struct {
+	viewOnly     bool
 	workers      *worker.Supervisor
 	notifMetrics func() seccomp.NotificationMetrics
 	events       interface {
@@ -158,11 +159,23 @@ func repairTargetExited(pid uint32, err error) bool {
 	return errors.Is(probeErr, os.ErrNotExist)
 }
 
-func prepareRecovery(css domain.ContainerStateServiceIface, fss *fuse.FuseServerService, root string, listenerCount int) (*recoveryRunner, error) {
-	brokerRecovery := os.Getenv("SYSRUNC_FD_BROKER_SOCKET") != ""
+func prepareRecovery(css domain.ContainerStateServiceIface, fss *fuse.FuseServerService, root string, listenerCount int, mode ...bool) (*recoveryRunner, error) {
+	viewOnly := len(mode) > 0 && mode[0]
+	brokerRecovery := os.Getenv("SYSRUNC_FD_BROKER_SOCKET") != "" || viewOnly
 	saved, err := readFSRestart(fsRestartFile, legacyFSRestartFile, brokerRecovery)
 	if err != nil {
 		return nil, err
+	}
+	if saved != nil && saved.ViewOnly != viewOnly {
+		live, err := hasLiveCheckpointContainers(saved)
+		if err != nil {
+			return nil, err
+		}
+		if live || listenerCount != 0 {
+			return nil, fmt.Errorf("FS checkpoint mode differs from daemon mode; preserve existing sessions")
+		}
+		// 模式升级只允许发生在旧会话全部退出之后；未知挂载仍由后续扫描拒绝。
+		saved = nil
 	}
 	if saved != nil && brokerRecovery {
 		boot, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
@@ -189,7 +202,7 @@ func prepareRecovery(css domain.ContainerStateServiceIface, fss *fuse.FuseServer
 			// none of its container sessions can be adopted here.
 			logrus.Info("discarding FS checkpoint from a previous K3s PID namespace")
 			saved = nil
-		} else if listenerCount == 0 {
+		} else if listenerCount == 0 && !viewOnly {
 			return nil, fmt.Errorf("FS crash checkpoint has containers but the FD broker retained no listeners")
 		}
 		if saved != nil {
@@ -215,7 +228,7 @@ func prepareRecovery(css domain.ContainerStateServiceIface, fss *fuse.FuseServer
 			}
 		}
 	}
-	r := &recoveryRunner{css: css, root: root, records: make(map[uint32][]state.RestartContainer), faultCounts: make(map[faultProcess]int)}
+	r := &recoveryRunner{viewOnly: viewOnly, css: css, root: root, records: make(map[uint32][]state.RestartContainer), faultCounts: make(map[faultProcess]int)}
 	var devices []uint32
 	if saved != nil {
 		r.restored = append([]state.RestartContainer(nil), saved.Containers...)
@@ -244,7 +257,7 @@ func prepareRecovery(css domain.ContainerStateServiceIface, fss *fuse.FuseServer
 			err = state.RestoreRestart(css, saved)
 		}
 	} else {
-		err = state.SaveRestart(css, fss.StateContainer, fsRestartFile, root, false)
+		err = state.SaveRestartWithMode(css, fss.StateContainer, fsRestartFile, root, false, viewOnly)
 	}
 	if err != nil {
 		r.events.Close()
@@ -850,7 +863,7 @@ func (r *recoveryRunner) checkpointCrash(fss *fuse.FuseServerService) error {
 	if r.workers != nil {
 		ticker = r.workers.TickerEnabled
 	}
-	return state.SaveRestart(r.css, fss.StateContainer, fsRestartFile, r.root, false, ticker)
+	return state.SaveRestartWithMode(r.css, fss.StateContainer, fsRestartFile, r.root, false, r.viewOnly, ticker)
 }
 
 func (r *recoveryRunner) exportMetrics(ctx context.Context, path string) {
@@ -897,10 +910,14 @@ func runRecoverable(r *recoveryRunner, ipc domain.IpcServiceIface, fss *fuse.Fus
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	checkpointDone := make(chan struct{})
-	if os.Getenv("SYSRUNC_FD_BROKER_SOCKET") != "" {
+	if os.Getenv("SYSRUNC_FD_BROKER_SOCKET") != "" || r.viewOnly {
 		go func() {
 			defer close(checkpointDone)
-			interval := time.NewTicker(time.Second)
+			period := time.Second
+			if r.viewOnly {
+				period = 15 * time.Second
+			}
+			interval := time.NewTicker(period)
 			defer interval.Stop()
 			for {
 				select {
@@ -963,7 +980,7 @@ func runRecoverable(r *recoveryRunner, ipc domain.IpcServiceIface, fss *fuse.Fus
 	if r.workers != nil {
 		ticker = r.workers.TickerEnabled
 	}
-	if err := state.SaveRestart(r.css, fss.StateContainer, fsRestartFile, r.root, true, ticker); err != nil {
+	if err := state.SaveRestartWithMode(r.css, fss.StateContainer, fsRestartFile, r.root, true, r.viewOnly, ticker); err != nil {
 		return err
 	}
 	if err := fss.DetachForRestart(); err != nil {

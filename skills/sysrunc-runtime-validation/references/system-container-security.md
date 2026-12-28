@@ -72,4 +72,4 @@ Deployment → ReplicaSet → Pod、CronJob → Job → Pod 的每次创建/更�
 - 保持 RBAC 默认关闭/开启两种准入测试；授权关闭不能绕过隔离校验。
 - 保留 PVC 重建验证 rootfs；systemd running、Docker pull/run、网络/80 端口、内层 K3s 分项验收，不能以源码测试替代现场结果。
 
-`sysrunc-k3s` 的 `systemContainer.enabled` 控制统一 FS 注解，默认 false；开启后必须遵守上述隔离。旧分离开关的现场记录仅作历史参考，不代表合并策略已通过现场验收。
+`w7panel-k3s` 的 `systemContainer.enabled` 控制统一 FS 注解，默认 false；开启后必须遵守上述隔离。旧分离开关的现场记录仅作历史参考，不代表合并策略已通过现场验收。

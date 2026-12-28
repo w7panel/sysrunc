@@ -125,14 +125,12 @@ status() {
   [ -r "$agent_dir/current" ] || return 1
   release=$(cat "$agent_dir/current")
   node_bin_dir=$node_agent_dir/releases/$release/bin/generic
-  [ -f "$agent_dir/releases/$release/bin/generic/sysrunc-oci-prep.rootfs-only" ] || return 1
+  [ -f "$agent_dir/releases/$release/bin/generic/sysrunc-oci-prep.view-only" ] || return 1
   active_has_adapter || return 1
   find_target || return 1
   in_node /bin/sh -ec '
 		test -S /run/sysrunc/sysfs.sock
 		awk '\''$4 == "00010000" && $8 == "/run/sysrunc/sysfs.sock" { found=1 } END { exit !found }'\'' /proc/net/unix
-		test -S /run/sysrunc/fd-broker.sock
-		awk '\''$4 == "00010000" && $8 == "/run/sysrunc/fd-broker.sock" { found=1 } END { exit !found }'\'' /proc/net/unix
     if [ "$2" = true ]; then
       test -S /run/sysrunc/sysrunc-snapshotter.sock
       awk '\''$4 == "00010000" && $8 == "/run/sysrunc/sysrunc-snapshotter.sock" { found=1 } END { exit !found }'\'' /proc/net/unix
@@ -140,6 +138,8 @@ status() {
       reply=$(/bin/ctr --address /run/sysrunc/sysrunc-snapshotter.sock --timeout 3s snapshots ls 2>&1) ||
         printf "%s\n" "$reply" | grep -Fxq "ctr: bucket does not exist: not found"
     fi
+    pid=$(cat /run/sysrunc/sysfs.pid)
+    grep -aq -- --view-only "/proc/$pid/cmdline"
     "$1" --check-fs
     /bin/crictl --runtime-endpoint unix:///run/k3s/containerd/containerd.sock info | grep -Fq "sysrunc"
   ' sh "$node_bin_dir/sysrunc-oci-prep" "$snapshotter_enabled" >/dev/null 2>&1
@@ -163,18 +163,18 @@ stage_payload() {
   # while a new image is installed. The config names the exact release.
   release=$({ sha256sum "$image_bins/sysrunc" "$image_bins/sysrunc-fs" "$image_bins/sysrunc-fd-broker" "$image_bins/sysrunc-snapshotter" "$image_bins/fusermount3" "$image_bins/fuse-overlayfs" \
     "$image_bins/sysrunc-runtime-config" "$image_bins/sysrunc-oci-runtime" "$image_bins/sysrunc-oci-prep" "$image_bins/sysrunc-oci-hook" "$image_bins/rsync" "$image_script"; \
-    printf 'upstream=%s\n' "$upstream_runtime"; } | sha256sum | cut -d ' ' -f 1)
+    printf 'fs-mode=view-only\nupstream=%s\n' "$upstream_runtime"; } | sha256sum | cut -d ' ' -f 1)
   node_bin_dir=$node_agent_dir/releases/$release/bin/generic
   release_dir=$agent_dir/releases/$release
   if [ ! -x "$release_dir/bin/generic/sysrunc" ] || [ ! -r "$release_dir/scripts/sysrunc-inner-k3s.sh" ] ||
-    [ ! -f "$release_dir/bin/generic/sysrunc-oci-prep.rootfs-only" ] ||
+    [ ! -f "$release_dir/bin/generic/sysrunc-oci-prep.view-only" ] ||
     { [ -n "$upstream_runtime" ] && { [ ! -x "$release_dir/bin/generic/sysrunc-oci-runtime" ] ||
       [ "$(cat "$release_dir/bin/generic/sysrunc-oci-runtime.runtime" 2>/dev/null)" != "$upstream_runtime" ]; }; }; then
     mkdir -p "$agent_dir/releases"
     stage=$agent_dir/releases/.stage-$$
     mkdir -p "$stage/bin/generic" "$stage/scripts"
     cp -a "$image_bins/." "$stage/bin/generic/"
-    printf 'rootfs-only\n' >"$stage/bin/generic/sysrunc-oci-prep.rootfs-only"
+    printf 'view-only\n' >"$stage/bin/generic/sysrunc-oci-prep.view-only"
     if [ -n "$upstream_runtime" ]; then
       printf '%s\n' "$upstream_runtime" >"$stage/bin/generic/sysrunc-oci-runtime.runtime"
     fi

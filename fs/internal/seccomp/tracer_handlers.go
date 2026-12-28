@@ -181,6 +181,14 @@ func (t *syscallTracer) processMount(
 	fstype := parsedArgs[2]
 	data := parsedArgs[3]
 
+	// 下级 PID namespace 由其 OCI runtime 管理 proc/sys 挂载。
+	// 父层不得再次注入自己的 FUSE 子挂载，否则独立内层视图无法安装。
+	if (fstype == "proc" || fstype == "sysfs") &&
+		req.Data.Args[3]&(unix.MS_BIND|unix.MS_REMOUNT|unix.MS_MOVE) == 0 &&
+		!procSnapshotNamespace(req.Pid, cntr) {
+		return t.createContinueResponse(req.ID), nil
+	}
+
 	mount := &mountSyscallInfo{
 		syscallCtx: syscallCtx{
 			syscallNum: int32(req.Data.Syscall),
@@ -887,6 +895,9 @@ func (t *syscallTracer) processOpenat2(
 	// open_how size. Leave invalid or extended requests to the kernel.
 	if mode == 0 {
 		resolved := t.procFastPath(req, path)
+		if procSnapshotPath(resolved) && !procSnapshotNamespace(req.Pid, cntr) {
+			return t.createContinueResponse(req.ID), nil
+		}
 		if response, handled := t.tryProcUUIDOpen(req.ID, fd, cntr, resolved, req.Data.Args[0], flags, resolve); handled {
 			return response, nil
 		}

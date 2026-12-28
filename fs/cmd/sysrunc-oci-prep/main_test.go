@@ -418,3 +418,97 @@ func TestPrepareDiscardsForgedSpecialMountHandoff(t *testing.T) {
 func isolatedLinux() *specs.Linux {
 	return &specs.Linux{Namespaces: []specs.LinuxNamespace{{Type: specs.UserNamespace}, {Type: specs.CgroupNamespace}}, UIDMappings: []specs.LinuxIDMapping{{ContainerID: 0, HostID: 100000, Size: 65536}}, GIDMappings: []specs.LinuxIDMapping{{ContainerID: 0, HostID: 100000, Size: 65536}}}
 }
+
+func TestViewOnlyPreservesSecurityAndDoesNotInstallListener(t *testing.T) {
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(filepath.Dir(executable), "sysrunc-oci-prep.view-only")
+	if err := os.WriteFile(marker, []byte("view-only\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Remove(marker) })
+	bundle := t.TempDir()
+	spec := specs.Spec{
+		Annotations: map[string]string{oci.FSAnnotation: "true"},
+		Process:     &specs.Process{Args: []string{"sleep", "60"}, NoNewPrivileges: true, ApparmorProfile: "user-profile", Capabilities: &specs.LinuxCapabilities{Bounding: []string{"CAP_CHOWN"}}},
+		Linux:       isolatedLinux(),
+	}
+	spec.Linux.Seccomp = &specs.LinuxSeccomp{DefaultAction: specs.ActErrno, Syscalls: []specs.LinuxSyscall{{Names: []string{"read", "write"}, Action: specs.ActAllow}}}
+	spec.Linux.MaskedPaths = []string{"/proc/kcore"}
+	spec.Linux.ReadonlyPaths = []string{"/proc/sys"}
+	beforeProcess, _ := json.Marshal(spec.Process)
+	beforeSeccomp, _ := json.Marshal(spec.Linux.Seccomp)
+	data, _ := json.Marshal(spec)
+	path := filepath.Join(bundle, "config.json")
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := prepare(bundle, "/opt/bin/sysrunc-oci-hook"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	data, err = os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &spec); err != nil {
+		t.Fatal(err)
+	}
+	afterProcess, _ := json.Marshal(spec.Process)
+	afterSeccomp, _ := json.Marshal(spec.Linux.Seccomp)
+	if string(beforeProcess) != string(afterProcess) || string(beforeSeccomp) != string(afterSeccomp) {
+		t.Fatalf("视图模式改变用户权限或 seccomp: %s", data)
+	}
+	if oci.SystemContainerEnabled(&spec) || spec.Annotations[oci.ViewOnlyAnnotation] != "true" || len(spec.Hooks.Prestart) != 1 || len(spec.Hooks.Poststart) != 1 {
+		t.Fatalf("视图模式/挂载 hook 无效: %s", data)
+	}
+	if len(spec.Linux.MaskedPaths) != 1 || len(spec.Linux.ReadonlyPaths) != 1 {
+		t.Fatal("视图模式改变 proc 保护")
+	}
+}
+
+func TestViewOnlyRejectsNotificationProfile(t *testing.T) {
+	for _, profile := range []*specs.LinuxSeccomp{
+		{ListenerPath: "/user/listener"}, {DefaultAction: specs.ActNotify},
+		{Syscalls: []specs.LinuxSyscall{{Names: []string{"read"}, Action: specs.ActNotify}}},
+	} {
+		if err := validateViewOnlyProfile(&specs.Spec{Linux: &specs.Linux{Seccomp: profile}}); err == nil {
+			t.Fatal("视图模式接受 notification profile")
+		}
+	}
+}
+
+func TestViewOnlySandboxDoesNotCreateFuseSession(t *testing.T) {
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(filepath.Dir(executable), "sysrunc-oci-prep.view-only")
+	if err := os.WriteFile(marker, []byte("view-only\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Remove(marker) })
+	bundle := t.TempDir()
+	spec := specs.Spec{Annotations: map[string]string{oci.FSAnnotation: "true", "io.kubernetes.cri.container-type": "sandbox"}, Process: &specs.Process{}, Linux: &specs.Linux{}}
+	data, _ := json.Marshal(spec)
+	path := filepath.Join(bundle, "config.json")
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := prepare(bundle, "/opt/bin/sysrunc-oci-hook"); err != nil {
+		t.Fatal(err)
+	}
+	data, err = os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &spec); err != nil {
+		t.Fatal(err)
+	}
+	if oci.Enabled(&spec) || spec.Hooks != nil || spec.Linux.Seccomp != nil || spec.Annotations[oci.ViewOnlyAnnotation] != "true" {
+		t.Fatalf("pause 不应创建 FUSE 或 listener: %s", data)
+	}
+}

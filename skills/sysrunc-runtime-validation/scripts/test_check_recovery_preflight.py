@@ -25,11 +25,11 @@ class RecoveryPreflightTest(unittest.TestCase):
         self.proc = Path(self.temp.name) / "proc"
         self.proc.mkdir()
 
-    def run_check(self):
+    def run_check(self, *extra):
         result = subprocess.run(
             [sys.executable, str(SCRIPT), "--checkpoint", str(self.checkpoint),
              "--root", str(self.root), "--mountinfo", str(self.mountinfo),
-             "--proc-root", str(self.proc)],
+             "--proc-root", str(self.proc), *extra],
             text=True, capture_output=True,
         )
         return result.returncode, json.loads(result.stdout or result.stderr)
@@ -83,6 +83,19 @@ class RecoveryPreflightTest(unittest.TestCase):
         code, result = self.run_check()
         self.assertEqual(code, 0)
         self.assertEqual(result["mount_namespaces"], 1)
+
+    def test_independent_fs_checkpoint_preserves_unknown_mount_checks(self):
+        self.add_process(101, 2)
+        extra = Path(self.temp.name) / "inner.json"
+        extra.write_text(json.dumps({"Version": 1, "ViewOnly": True,
+                                     "Containers": [{"ID": "inner", "Devices": [2]}]}))
+        code, result = self.run_check("--additional-checkpoint", str(extra))
+        self.assertEqual(code, 0)
+        self.add_process(102, 3)
+        code, result = self.run_check("--additional-checkpoint", str(extra))
+        self.assertEqual(code, 1)
+        self.assertEqual(len(result["problems"]), 1)
+        self.assertIn("设备: 3", result["problems"][0])
 
     def test_unreadable_live_mountinfo_blocks_test(self):
         process = self.add_process(101, 1)

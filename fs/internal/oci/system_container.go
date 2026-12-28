@@ -8,8 +8,11 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// ViewOnlyAnnotation 是 OCI prep 从可信安装标记生成的内部模式。
+const ViewOnlyAnnotation = "sysrunc.io/fs-view-only"
+
 func SystemContainerEnabled(spec *specs.Spec) bool {
-	return spec.Annotations[FSAnnotation] == "true" && !systemContainerSandbox(spec)
+	return spec.Annotations[FSAnnotation] == "true" && spec.Annotations[ViewOnlyAnnotation] != "true" && !systemContainerSandbox(spec)
 }
 
 // ValidateSystemContainer fails closed before any bundle or host-side changes.
@@ -67,7 +70,7 @@ func ValidateSystemContainer(spec *specs.Spec) error {
 			cgroupns = true
 		}
 	}
-	if (!cgroupns && !systemContainerSandbox(spec)) || (userns && (!isolatedMappings(spec.Linux.UIDMappings) || !isolatedMappings(spec.Linux.GIDMappings))) {
+	if (!cgroupns && spec.Annotations[ViewOnlyAnnotation] != "true" && !systemContainerSandbox(spec)) || (userns && (!isolatedMappings(spec.Linux.UIDMappings) || !isolatedMappings(spec.Linux.GIDMappings))) {
 		return fmt.Errorf("system-container requires a private cgroup namespace and valid isolated mappings when a user namespace is configured")
 	}
 	return nil

@@ -51,7 +51,7 @@ spec:
             - "/usr/local/bin/sysrunc-admission"
           args:
             - -system-container-require-rbac={{ .Values.admission.systemContainer.requireRBAC }}
-            - -rootfs-only={{ eq (include "sysrunc.installMode" .) "nested" }}
+            - -rootfs-only=false
             - -addr=:9443
             - -bootstrap-webhook=true
             - -namespace={{ include "sysrunc.namespace" . }}

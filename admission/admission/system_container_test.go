@@ -148,7 +148,7 @@ func TestSystemContainerPreservesExplicitSecurity(t *testing.T) {
 }
 
 func TestSystemContainerRBACDefaultsOffWithoutWeakeningIsolation(t *testing.T) {
-	for _, mode := range []string{"valid", "host-users", "privileged", "host-network", "forged"} {
+	for _, mode := range []string{"valid", "host-users", "privileged", "host-network", "forged", "forged-view"} {
 		t.Run(mode, func(t *testing.T) {
 			pod := systemPod()
 			yes := true
@@ -159,6 +159,8 @@ func TestSystemContainerRBACDefaultsOffWithoutWeakeningIsolation(t *testing.T) {
 				pod.Spec.Containers[0].SecurityContext = &corev1.SecurityContext{Privileged: &yes}
 			case "host-network":
 				pod.Spec.HostNetwork = true
+			case "forged-view":
+				pod.Annotations["sysrunc.io/fs-view-only"] = "true"
 			case "forged":
 				pod.Annotations["sysrunc.io/nested-system-container"] = "true"
 			}

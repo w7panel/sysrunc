@@ -55,8 +55,9 @@ def check(checkpoint, root, mounts):
     return len(containers), sum(path in known for path in mounts), problems
 
 
-def check_process_mounts(checkpoint, proc_root):
-    known = {device for item in checkpoint.get("Containers") or []
+def check_process_mounts(checkpoint, proc_root, additional=()):
+    known = {device for saved in (checkpoint, *additional)
+             for item in saved.get("Containers") or []
              for device in item.get("Devices", [])}
     seen, unknown, problems = set(), set(), []
     for process in proc_root.iterdir():
@@ -92,13 +93,18 @@ def main():
     parser.add_argument("--root", type=Path, default=Path("/var/lib/sysruncfs"))
     parser.add_argument("--mountinfo", type=Path, default=Path("/proc/self/mountinfo"))
     parser.add_argument("--proc-root", type=Path, default=Path("/proc"))
+    parser.add_argument("--additional-checkpoint", type=Path, action="append", default=[],
+                        help="其他层独立 FS 的实际 checkpoint；用于识别其挂载，不替代目标层检查")
     args = parser.parse_args()
     try:
         checkpoint = json.loads(args.checkpoint.read_text())
         if checkpoint.get("Version") != 1:
             raise ValueError("checkpoint 版本不是 1")
         containers, mounted, problems = check(checkpoint, args.root, read_mounts(args.mountinfo))
-        namespaces, process_problems = check_process_mounts(checkpoint, args.proc_root)
+        additional = [json.loads(path.read_text()) for path in args.additional_checkpoint]
+        if any(saved.get("Version") != 1 for saved in additional):
+            raise ValueError("附加 checkpoint 版本不是 1")
+        namespaces, process_problems = check_process_mounts(checkpoint, args.proc_root, additional)
         problems.extend(process_problems)
         result = {"checkpoint_containers": containers, "known_mount_paths": mounted,
                   "mount_namespaces": namespaces, "problems": problems}

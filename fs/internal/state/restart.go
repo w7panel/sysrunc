@@ -16,6 +16,7 @@ import (
 // RestartState is a same-boot, graceful-restart checkpoint. It deliberately
 // does not claim crash consistency with mgr or the kernel mount tree.
 type RestartState struct {
+	ViewOnly   bool `json:",omitempty"`
 	Version    int
 	BootID     string
 	Clean      bool
@@ -110,12 +111,17 @@ func readRestart(path string, crashRecovery, allowStaleBoot bool) (*RestartState
 // SaveRestart runs after registration RPCs have drained. shared returns the
 // actual emulation state, including an original pod member that already exited.
 func SaveRestart(service domain.ContainerStateServiceIface, shared func(string) domain.ContainerIface, path, mountpoint string, clean bool, ticker ...func(string) bool) error {
+	return SaveRestartWithMode(service, shared, path, mountpoint, clean, false, ticker...)
+}
+
+// SaveRestartWithMode 记录恢复模式，禁止无 listener 的检查点被完整 FS 接管。
+func SaveRestartWithMode(service domain.ContainerStateServiceIface, shared func(string) domain.ContainerIface, path, mountpoint string, clean, viewOnly bool, ticker ...func(string) bool) error {
 	css := service.(*containerStateService)
 	boot, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
 	if err != nil {
 		return err
 	}
-	s := RestartState{Version: 1, BootID: strings.TrimSpace(string(boot)), Clean: clean}
+	s := RestartState{ViewOnly: viewOnly, Version: 1, BootID: strings.TrimSpace(string(boot)), Clean: clean}
 	css.RLock()
 	defer css.RUnlock()
 	sharedSnapshots := make(map[*container]RestartContainer)

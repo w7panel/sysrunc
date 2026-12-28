@@ -16,7 +16,7 @@ func validateSystemContainer(annotations map[string]string, spec *corev1.PodSpec
 }
 
 func validateSystemContainerWithRootfsOnly(annotations map[string]string, spec *corev1.PodSpec, rootfsOnly bool) error {
-	for _, key := range []string{"sysrunc.io/system-container", "sysrunc.io/nested-system-container", "sysrunc.io/systemd-cgroup-prepared", "sysrunc.io/persistent-special"} {
+	for _, key := range []string{"sysrunc.io/system-container", "sysrunc.io/nested-system-container", "sysrunc.io/systemd-cgroup-prepared", "sysrunc.io/persistent-special", "sysrunc.io/fs-view-only"} {
 		if _, ok := annotations[key]; ok {
 			return fmt.Errorf("internal annotation %s is forbidden", key)
 		}
@@ -87,7 +87,7 @@ func (s *Server) authorizeSystemContainer(ctx context.Context, request *admissio
 		if _, ok := workload.Metadata.Annotations[AnnotationFS]; ok {
 			return fmt.Errorf("put %s on the Pod template", AnnotationFS)
 		}
-		for _, key := range []string{"sysrunc.io/system-container", "sysrunc.io/nested-system-container", "sysrunc.io/systemd-cgroup-prepared", "sysrunc.io/persistent-special"} {
+		for _, key := range []string{"sysrunc.io/system-container", "sysrunc.io/nested-system-container", "sysrunc.io/systemd-cgroup-prepared", "sysrunc.io/persistent-special", "sysrunc.io/fs-view-only"} {
 			if _, ok := workload.Metadata.Annotations[key]; ok {
 				return fmt.Errorf("internal annotation %s is forbidden", key)
 			}

@@ -75,8 +75,6 @@ spec:
                 --disable=traefik \
                 --disable-network-policy
           env:
-            - name: SYSRUNC_ROOTFS_ONLY
-              value: "true"
             - name: SYSRUNC_OCI_ROUTE_DIR
               value: /var/lib/rancher/k3s/sysrunc-inner/oci-routes
             - name: POD_IP

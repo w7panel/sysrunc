@@ -20,6 +20,8 @@ setup() {
 
 @test "nested release selects an upstream runtime without modifying runc" {
   stage_payload
+  [ -f "$node_bin_dir/sysrunc-oci-prep.view-only" ]
+  [ ! -e "$node_bin_dir/sysrunc-oci-prep.rootfs-only" ]
   original_release=$release
   [ ! -e "$node_bin_dir/sysrunc-oci-runtime.runtime" ]
 

@@ -10,9 +10,9 @@ import (
 	"time"
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
+	fsPolicy "github.com/w7panel/sysrunc/pkg/fsPolicy"
 	pb "github.com/w7panel/sysrunc/pkg/ipc/api/fs/v1"
 	grpc "github.com/w7panel/sysrunc/pkg/ipc/sysruncFsGrpc"
-	fsPolicy "github.com/w7panel/sysrunc/pkg/fsPolicy"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -24,7 +24,11 @@ const (
 
 func FSNotifyProfile() *specs.LinuxSeccomp { return fsPolicy.NotifyProfile() }
 
-func Enabled(spec *specs.Spec) bool { return spec.Annotations[FSAnnotation] == "true" }
+func Enabled(spec *specs.Spec) bool {
+	// pause 不运行应用；视图模式不为 sandbox 创建额外 FUSE 会话。
+	return spec.Annotations[FSAnnotation] == "true" &&
+		!(spec.Annotations[ViewOnlyAnnotation] == "true" && systemContainerSandbox(spec))
+}
 
 // AllowFuseDevice permits the device FS attaches after the OCI runtime has
 // already configured the container's device cgroup.

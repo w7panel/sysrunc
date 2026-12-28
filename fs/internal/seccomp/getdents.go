@@ -194,6 +194,9 @@ func (t *syscallTracer) processGetdents64(req *sysRequest, notifyFD int32, cntr 
 	if procDirMasked(path, cntr.ProcMaskPaths()) {
 		return t.createContinueResponse(req.ID), nil
 	}
+	if !procSnapshotNamespace(req.Pid, cntr) {
+		return t.createContinueResponse(req.ID), nil
+	}
 	pidfd, err := unix.PidfdOpen(int(req.Pid), 0)
 	if err != nil {
 		return t.createContinueResponse(req.ID), nil

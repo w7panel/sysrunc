@@ -1,0 +1,41 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: view-small
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: view-small}
+  template:
+    metadata:
+      labels: {app: view-small}
+      annotations: {sysrunc.io/fs: "true"}
+    spec:
+      containers:
+        - name: app
+          image: busybox:1.36
+          command: ["/bin/sh", "-c", "sleep 86400"]
+          resources:
+            requests: {cpu: 50m, memory: 32Mi}
+            limits: {cpu: "1", memory: 512Mi}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: view-large
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: view-large}
+  template:
+    metadata:
+      labels: {app: view-large}
+      annotations: {sysrunc.io/fs: "true"}
+    spec:
+      containers:
+        - name: app
+          image: busybox:1.36
+          command: ["/bin/sh", "-c", "sleep 86400"]
+          resources:
+            requests: {cpu: 50m, memory: 32Mi}
+            limits: {cpu: "2", memory: 1Gi}

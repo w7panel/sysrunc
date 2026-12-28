@@ -777,6 +777,9 @@ func (t *syscallTracer) processOpenat(req *sysRequest, fd int32, cntr domain.Con
 		return t.createErrorResponse(req.ID, syscall.EFAULT), nil
 	}
 	resolved := t.procFastPath(req, path[0])
+	if procSnapshotPath(resolved) && !procSnapshotNamespace(req.Pid, cntr) {
+		return t.createContinueResponse(req.ID), nil
+	}
 	if response, handled := t.tryProcUUIDOpen(req.ID, fd, cntr, resolved, req.Data.Args[0], req.Data.Args[2], 0); handled {
 		return response, nil
 	}
@@ -790,4 +793,29 @@ func (t *syscallTracer) processOpenat(req *sysRequest, fd int32, cntr domain.Con
 		return response, nil
 	}
 	return t.createContinueResponse(req.ID), nil
+}
+
+// Descendants can mount their own Sysrunc FS while inheriting this listener.
+// Their reads must reach that FUSE view instead of receiving a parent snapshot.
+// Check only virtual paths; ordinary opens retain their existing fast path.
+func procSnapshotPath(path string) bool {
+	_, ownerOnly := virtualOwnerFiles[path]
+	return path == procUUIDPath || procVirtualFiles[path] || procKernelReadOnlyFiles[path] ||
+		procHostUTSFiles[path] || virtualSnapshotFiles[path] != "" || ownerOnly || procPassthroughPath(path)
+}
+
+func procSnapshotNamespace(pid uint32, cntr domain.ContainerIface) bool {
+	if cntr == nil || cntr.InitPid() == 0 {
+		return false
+	}
+	return samePIDNamespace(pid, cntr.InitPid())
+}
+
+func samePIDNamespace(pid, initPID uint32) bool {
+	var tracee, init unix.Stat_t
+	if unix.Stat(fmt.Sprintf("/proc/%d/ns/pid", pid), &tracee) != nil ||
+		unix.Stat(fmt.Sprintf("/proc/%d/ns/pid", initPID), &init) != nil {
+		return false
+	}
+	return tracee.Dev == init.Dev && tracee.Ino == init.Ino
 }

@@ -37,7 +37,7 @@ list DaemonSets in `default`. Offline `helm template`/`helm lint` must use
 
 ### RuntimeClass
 
-Chart 不创建 RuntimeClass。只修改默认 handler；第三方配置保留。用户可省略 RuntimeClass 或指定已有 runc/crun 等类。FS 或 rootfs 启用时，实际 Pod 将原类名及 handler 存入注解并清空 runtimeClassName；adapter 通过节点本地表选择上游。普通 Pod 不改写。FS 同时开启系统容器权限，hostUsers 可省略或显式选择；rootfs-only 不放权。admission 限制到默认入口与目标上游均就绪的节点。内层安装器更新模板后会重启 K3s，保留已有 Pod。
+Chart 不创建 RuntimeClass。只修改默认 handler；第三方配置保留。用户可省略 RuntimeClass 或指定已有 runc/crun 等类。FS 或 rootfs 启用时，实际 Pod 将原类名及 handler 存入注解并清空 runtimeClassName；adapter 通过节点本地表选择上游。普通 Pod 不改写。宿主完整 FS 同时开启系统容器权限，hostUsers 可省略或显式选择；内层 FS 自动采用仅 FUSE 视图模式，不安装 seccomp listener、不启动 FD broker、不自动增加系统容器权限；rootfs-only 不放权。admission 限制到默认入口与目标上游均就绪的节点。内层安装器更新模板后会重启 K3s，保留已有 Pod。
 
 启用 `snapshotter.enabled` 时，普通 `overlayfs/native` handler 接入 Sysrunc snapshotter，已有 Sysbox 等专用 snapshotter 保留。升级期间不会清空仍有效的 adapter 能力标签；仅配置工具更新不批量删除已有 Pod。
 

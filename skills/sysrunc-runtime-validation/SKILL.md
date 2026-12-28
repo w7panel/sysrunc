@@ -26,7 +26,7 @@ description: 验证 OCI adapter 的运行时选择、宿主与内层 K3s 安装�
 
 ## 升级、恢复与卸载
 
-独立 K3s 的外层 Pod 保留 `sysrunc.io/fs: "true"`、rootfs 注解和 FS listener，并使用 `hostUsers:false` 隔离物理宿主。验收须检查外层 OCI `ListenerPath`、`Seccomp: 2`、FS 与 rootfs 实际读写及 FS 崩溃恢复。外层 `sysrunc.io/seccomp-scenario` 省略或显式设为 `normal` 均采用普通 FS listener，`nested` 不支持。内层 Sysrunc 仅支持 rootfs：Admission 与 OCI prep 都应拒绝内层 `sysrunc.io/fs=true`。内层 rootfs 验收见下文及[独立 K3s](references/standalone-k3s.md)。
+独立 K3s 的外层 Pod 保留 `sysrunc.io/fs: "true"`、rootfs 注解和 FS listener，并使用 `hostUsers:false` 隔离物理宿主。验收须检查外层 OCI `ListenerPath`、`Seccomp: 2`、FS 与 rootfs 实际读写及 FS 崩溃恢复。外层 `sysrunc.io/seccomp-scenario` 省略或显式设为 `normal` 均采用普通 FS listener，`nested` 不支持。内层 Sysrunc 自动使用 FUSE 视图模式：允许 `sysrunc.io/fs=true`，只提供独立 proc/sys 文件视图，不创建内层 seccomp listener，不启动 FD broker，也不自动授予系统容器权限。用户已有 seccomp/AppArmor/capabilities 保持原样；内核继承的外层过滤器无法在内层撤销。验收见[内层视图模式](references/inner-view-only.md)与[独立 K3s](references/standalone-k3s.md)。
 
 安装前记录现有工作负载的 UID、Ready、重启数、各 handler、snapshotter 和 broker FD Store。升级时有效 adapter 标签须持续存在；完成后一次更新标签。升级不自动刷新存活 Pod；保留旧 wrapper 和 adapter 标签，新路由使用 dispatch 标签。FS 更新应恢复既有挂载。
 
@@ -38,7 +38,7 @@ description: 验证 OCI adapter 的运行时选择、宿主与内层 K3s 安装�
 
 ## 系统容器安全验收
 
-统一注解 `sysrunc.io/fs=true` 同时开启 FS 和系统容器默认权限；`hostUsers` 可省略或显式设为 true/false，不自动注入或改写。禁止 privileged 和宿主 PID/IPC/network；显式配置用户命名空间时仍校验映射，应用容器要求私有 cgroup namespace。旧 system-container 注解直接拒绝。
+宿主完整模式的统一注解 `sysrunc.io/fs=true` 同时开启 FS 和系统容器默认权限；内层视图模式不放权。`hostUsers` 可省略或显式设为 true/false，不自动注入或改写。禁止 privileged 和宿主 PID/IPC/network；显式配置用户命名空间时仍校验映射，应用容器要求私有 cgroup namespace。旧 system-container 注解直接拒绝。
 
 | 场景 | 是否强制 `hostUsers:false` |
 | --- | --- |
@@ -62,7 +62,7 @@ FS 可选 `hostUsers` 的宿主与内层验收见[可选用户命名空间验收
 4. rootfs 使用 `Always` 策略，在应用 `/root` 写唯一标记；仅重建应用 Pod，保留原 PVC，确认新 UID 读回标记。Deployment 先缩容到 0，等待旧 Pod 完全退出，再恢复原副本数，避免两个 Docker daemon 同时打开持久化数据库；仅设置 `strategy: Recreate` 不能保证手动删除 Pod 时没有重叠。初始 `sysrunc sidecar oci spec unavailable` 仅在随后重试且最终 Ready 时可忽略。
 5. Docker 覆盖镜像拉取、无网络子容器、bridge DNS、外部 HTTP/HTTPS 和发布端口。持久化需重建上层 Pod 后 `--pull=never` 启动原镜像并读回 Docker 数据标记。
 6. 观察现有 Pod 与系统组件的稳定窗口，分别说明主动重建、服务重启、异常重启和未覆盖情形。原始结果保存在仓库外，只交付脱敏摘要。
-7. 内层 K3s 必验“外层 FS + 内层仅 rootfs”：使用[内层 rootfs 模板](fixtures/standalone-inner-rootfs.yaml)，内层不设置 FS 注解，默认省略 `hostUsers`。核对生效的 `restrict_oom_score_adj = true`，验证内层普通 Pod、rootfs Pod 启动；在应用 `/root` 写唯一标记，保留 PVC、先停旧 Pod 再重建，要求新 Pod UID、原 PVC UID、原文件内容一致且最终全部容器 Ready，观察至少 30 秒无异常重启。rootfs 不得自动增加系统容器权限；继承外层 `/proc` 视图不能算内层 FS 通过。详细要求及现场结果见[内层仅 rootfs 验收](references/inner-rootfs-validation.md)。
+7. 内层 K3s 必验“外层完整 FS + 内层 FUSE 视图”，并保留独立 rootfs 持久化验收。仅 rootfs 用例：使用[内层 rootfs 模板](fixtures/standalone-inner-rootfs.yaml)，内层不设置 FS 注解，默认省略 `hostUsers`。核对生效的 `restrict_oom_score_adj = true`，验证内层普通 Pod、rootfs Pod 启动；在应用 `/root` 写唯一标记，保留 PVC、先停旧 Pod 再重建，要求新 Pod UID、原 PVC UID、原文件内容一致且最终全部容器 Ready，观察至少 30 秒无异常重启。rootfs 不得自动增加系统容器权限；继承外层 `/proc` 视图不能算内层 FS 通过。详细要求及现场结果见[内层仅 rootfs 验收](references/inner-rootfs-validation.md)。
 
 RPC、seccomp 或进程边界有实质改动时执行[性能门槛](references/refactor-performance.md)。空闲负载比较见[同条件对照](references/idle-runtime-matched.md)，其他运行时边界见[gVisor](references/gvisor.md)。
 

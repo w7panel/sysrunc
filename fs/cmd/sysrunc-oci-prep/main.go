@@ -92,6 +92,7 @@ func prepareWithFuseAndMountMode(bundle, hook, fuseSource string, poststartMount
 			return fmt.Errorf("sysrunc.io/seccomp-scenario requires %s=true", oci.FSAnnotation)
 		}
 	}
+	viewOnly := false
 	if spec.Annotations[oci.FSAnnotation] == "true" {
 		rootfsOnly, err := rootfsOnlyRuntime()
 		if err != nil {
@@ -99,6 +100,22 @@ func prepareWithFuseAndMountMode(bundle, hook, fuseSource string, poststartMount
 		}
 		if rootfsOnly {
 			return fmt.Errorf("inner Sysrunc supports rootfs only; %s=true is unsupported", oci.FSAnnotation)
+		}
+		executable, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		viewOnly, err = viewOnlyRelease(executable)
+		if err != nil {
+			return err
+		}
+	}
+	// 内部模式只由安装目录决定，不信任 Pod 输入。
+	delete(spec.Annotations, oci.ViewOnlyAnnotation)
+	if viewOnly {
+		spec.Annotations[oci.ViewOnlyAnnotation] = "true"
+		if err := validateViewOnlyProfile(&spec); err != nil {
+			return err
 		}
 	}
 	if err := oci.ValidateSystemContainer(&spec); err != nil {
@@ -116,7 +133,7 @@ func prepareWithFuseAndMountMode(bundle, hook, fuseSource string, poststartMount
 	}
 	systemdCgroup := oci.PrepareSystemdCgroup(&spec)
 	if !fsEnabled && !rootfsEnabled && !oci.SystemContainerEnabled(&spec) && !nestedSysfs && !systemdCgroup {
-		if varRunRewritten {
+		if varRunRewritten || viewOnly {
 			return writeSpec(bundle, path, &spec)
 		}
 		return nil
@@ -147,7 +164,7 @@ func prepareWithFuseAndMountMode(bundle, hook, fuseSource string, poststartMount
 	installed := false
 	for _, existing := range spec.Hooks.Prestart {
 		if existing.Path == hook {
-			if fsEnabled {
+			if fsEnabled && !viewOnly {
 				if spec.Linux == nil || spec.Linux.Seccomp == nil || spec.Linux.Seccomp.ListenerPath != oci.ListenerPath {
 					return fmt.Errorf("OCI hook already installed without FS listener")
 				}
@@ -159,7 +176,7 @@ func prepareWithFuseAndMountMode(bundle, hook, fuseSource string, poststartMount
 		}
 	}
 	if !installed {
-		if fsEnabled {
+		if fsEnabled && !viewOnly {
 			if err := oci.AddSeccompTraps(&spec); err != nil {
 				return err
 			}
@@ -183,6 +200,37 @@ func prepareWithFuseAndMountMode(bundle, hook, fuseSource string, poststartMount
 		oci.AllowFuseDevice(&spec)
 	}
 	return writeSpec(bundle, path, &spec)
+}
+
+func viewOnlyRelease(executable string) (bool, error) {
+	marker := filepath.Join(filepath.Dir(executable), "sysrunc-oci-prep.view-only")
+	info, err := os.Lstat(marker)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !info.Mode().IsRegular() {
+		return false, fmt.Errorf("invalid view-only marker %s", marker)
+	}
+	return true, nil
+}
+
+func validateViewOnlyProfile(spec *specs.Spec) error {
+	if spec.Linux == nil || spec.Linux.Seccomp == nil {
+		return nil
+	}
+	profile := spec.Linux.Seccomp
+	if profile.ListenerPath != "" || profile.DefaultAction == specs.ActNotify {
+		return fmt.Errorf("view-only FS cannot install a seccomp notification listener")
+	}
+	for _, rule := range profile.Syscalls {
+		if rule.Action == specs.ActNotify {
+			return fmt.Errorf("view-only FS cannot install seccomp notifications")
+		}
+	}
+	return nil
 }
 
 func rootfsOnlyRuntime() (bool, error) {
