@@ -35,6 +35,12 @@ const ociFuseProbe = `#define _GNU_SOURCE
 #include <sys/prctl.h>
 #include <sys/statfs.h>
 #include <sys/ioctl.h>
+#include <sys/mount.h>
+#include <sys/stat.h>
+#include <errno.h>
+#include <sched.h>
+#include <sys/socket.h>
+#include <net/if.h>
 #include <unistd.h>
 #define FUSE_MAGIC 0x65735546
 static void on_term(int signal_number) { _exit(128 + signal_number); }
@@ -53,6 +59,52 @@ int main(int argc, char **argv) {
         check("/proc/sys/kernel/threads-max") ||
         check("/sys/devices/system/cpu/online") ||
         check("/proc/uptime")) return 10;
+    if (argc > 1 && (strcmp(argv[1], "foreground-sysfs") == 0 || strcmp(argv[1], "foreground-sysfs-passthrough") == 0)) {
+        if (unshare(CLONE_NEWNET)) { perror("nested network namespace"); return 39; }
+        int network = socket(AF_INET, SOCK_DGRAM, 0);
+        struct ifreq interface = {0};
+        strcpy(interface.ifr_name, "lo");
+        interface.ifr_mtu = 12345;
+        if (network < 0 || ioctl(network, SIOCSIFMTU, &interface)) { perror("set isolated MTU"); return 40; }
+        strcpy(interface.ifr_newname, "nested-lo");
+        if (ioctl(network, SIOCSIFNAME, &interface)) { perror("rename isolated interface"); return 41; }
+        close(network);
+        int failures = 0;
+        for (int i=0; i<10; i++) {
+            int fd = open("/sys/devices/virtual/net/nested-lo/mtu", O_RDONLY);
+            if (fd < 0) {
+                failures++; continue;
+            }
+            char mtu[32] = {0};
+            if (read(fd, mtu, sizeof(mtu)-1) <= 0 || strcmp(mtu, "12345\n")) { close(fd); return 38; }
+            close(fd);
+        }
+        if (failures) { fprintf(stderr, "sysfs passthrough failed: %d/10\n", failures); return 37; }
+    }
+    if (argc > 1 && strcmp(argv[1], "foreground-sysfs") == 0) {
+        if (umount2("/sys", MNT_DETACH) != -1 || errno != EBUSY) return 36;
+        struct statfs before, after, clone;
+        if (statfs("/sys/fs/cgroup", &before)) return 30;
+        const char *target = "/dev/sysrunc-readonly-sysfs";
+        if (mkdir(target, 0755) || mount("sysfs", target, "sysfs", MS_RDONLY|MS_NOSUID|MS_NODEV|MS_NOEXEC, "")) {
+            perror("readonly sysfs mount"); return 31;
+        }
+        const char *paths[] = {"/dev/sysrunc-readonly-sysfs", "/dev/sysrunc-readonly-sysfs/fs/cgroup",
+            "/dev/sysrunc-readonly-sysfs/devices/virtual", "/dev/sysrunc-readonly-sysfs/devices/system/cpu/online"};
+        unsigned long flags = MS_RDONLY|MS_NOSUID|MS_NODEV|MS_NOEXEC;
+        for (int i=0; i<4; i++) {
+            if (statfs(paths[i], &clone) || (clone.f_flags & flags) != flags) {
+                fprintf(stderr, "incomplete readonly subtree: %s\n", paths[i]); return 32;
+            }
+        }
+        if (statfs("/sys/fs/cgroup", &after) || before.f_flags != after.f_flags) return 33;
+        if (access("/dev/sysrunc-readonly-sysfs/class/net/nested-lo", F_OK) ||
+            access("/dev/sysrunc-readonly-sysfs/class/net/lo", F_OK) == 0) return 42;
+        if (check("/dev/sysrunc-readonly-sysfs/devices/system/cpu/online")) return 34;
+        if (umount2(target, MNT_DETACH) || rmdir(target)) {
+            perror("remove readonly sysfs mount"); return 35;
+        }
+    }
     FILE *uptime = fopen("/proc/uptime", "r");
     if (!uptime) return 14;
     double seconds = -1;
@@ -143,6 +195,8 @@ int main(int argc, char **argv) {
                      strcmp(argv[1], "foreground-tty") == 0 ||
                      strcmp(argv[1], "foreground-nonblock") == 0 ||
                      strcmp(argv[1], "foreground-journald") == 0 ||
+                     strcmp(argv[1], "foreground-sysfs") == 0 ||
+                     strcmp(argv[1], "foreground-sysfs-passthrough") == 0 ||
                      strcmp(argv[1], "foreground-sysctl") == 0 ||
                      strcmp(argv[1], "foreground-offset") == 0)) return 0;
     if (argc > 1 && strcmp(argv[1], "foreground-exit") == 0) return 42;
@@ -217,6 +271,9 @@ int main(void) {
 func TestOCIRealFuseIntegration(t *testing.T) {
 	if os.Getenv("SYSRUNC_OCI_FUSE_INTEGRATION") != "1" {
 		t.Skip("set SYSRUNC_OCI_FUSE_INTEGRATION=1 in a private mount namespace")
+	}
+	if namespace, err := os.Readlink("/proc/self/ns/pid"); err == nil {
+		t.Logf("integration PID namespace: %s", namespace)
 	}
 	if len(strings.Fields(os.Getenv("SYSRUNC_OCI_RUNTIMES"))) < 2 {
 		t.Fatal("set SYSRUNC_OCI_RUNTIMES to at least two unmodified OCI runtime paths")
@@ -349,7 +406,10 @@ func TestOCIRealFuseIntegration(t *testing.T) {
 			}
 			for _, security := range []string{"standard", "nested-system"} {
 				t.Run(security, func(t *testing.T) {
-					for _, mode := range []string{"create", "run-detached", "run-foreground", "run-foreground-exit", "run-foreground-cleanup", "run-foreground-signal", "run-foreground-fd", "run-foreground-tty", "run-foreground-sysctl", "run-foreground-offset", "run-foreground-nonblock", "run-foreground-journald"} {
+					for _, mode := range []string{"create", "run-detached", "run-foreground", "run-foreground-exit", "run-foreground-cleanup", "run-foreground-signal", "run-foreground-fd", "run-foreground-tty", "run-foreground-sysctl", "run-foreground-offset", "run-foreground-nonblock", "run-foreground-journald", "run-foreground-sysfs", "run-foreground-sysfs-passthrough"} {
+						if strings.HasPrefix(mode, "run-foreground-sysfs") && security != "nested-system" {
+							continue
+						}
 						t.Run(mode, func(t *testing.T) {
 							testOCIRealFuseRuntime(t, binDir, probe, runtimeEnv, security, mode)
 						})
@@ -362,7 +422,7 @@ func TestOCIRealFuseIntegration(t *testing.T) {
 					name = "fs-and-rootfs"
 				}
 				t.Run(name, func(t *testing.T) {
-					testOCIRealSpecialRuntime(t, binDir, specialProbe, runtimeEnv, fuseEnabled)
+					testOCIRealSpecialRuntime(t, binDir, specialProbe, runtimeEnv, fuseEnabled, fsLogPath)
 				})
 			}
 		})
@@ -583,7 +643,7 @@ func testOCIRealFuseContainerd(t *testing.T, binDir string) {
 	}
 }
 
-func testOCIRealSpecialRuntime(t *testing.T, binDir, probe, runtimeEnv string, fuseEnabled bool) {
+func testOCIRealSpecialRuntime(t *testing.T, binDir, probe, runtimeEnv string, fuseEnabled bool, fsLogPath string) {
 	bundle := t.TempDir()
 	if out, err := exec.Command("runc", "spec", "-b", bundle).CombinedOutput(); err != nil {
 		t.Fatalf("generate OCI spec: %v: %s", err, out)
@@ -710,7 +770,8 @@ func testOCIRealSpecialRuntime(t *testing.T, binDir, probe, runtimeEnv string, f
 		return err == nil && string(data) == "real-special-start-ok\n"
 	}, func() string {
 		data, _ := os.ReadFile(filepath.Join(outputDir, "result"))
-		return fmt.Sprintf("special init result: %q", data)
+		fsLog, _ := os.ReadFile(fsLogPath)
+		return fmt.Sprintf("special init result: %q; FS log: %s", data, fsLog)
 	})
 	data, err := os.ReadFile(filepath.Join(pvcDir, "containers/app/special/var/lib/docker/created.txt"))
 	if err != nil || string(data) != "persistent-data\n" {
@@ -842,6 +903,10 @@ func testOCIRealFuseRuntimeWithIdle(t *testing.T, binDir, probe, runtimeEnv, sec
 			spec.Process.Args[1] = "foreground-tty"
 		} else if mode == "run-foreground-sysctl" {
 			spec.Process.Args[1] = "foreground-sysctl"
+		} else if mode == "run-foreground-sysfs" {
+			spec.Process.Args[1] = "foreground-sysfs"
+		} else if mode == "run-foreground-sysfs-passthrough" {
+			spec.Process.Args[1] = "foreground-sysfs-passthrough"
 		} else if mode == "run-foreground-offset" {
 			spec.Process.Args[1] = "foreground-offset"
 		} else if mode == "run-foreground-nonblock" {
@@ -855,6 +920,12 @@ func testOCIRealFuseRuntimeWithIdle(t *testing.T, binDir, probe, runtimeEnv, sec
 	spec.Hooks = nil
 	spec.Annotations = map[string]string{"sysrunc.io/fs": "true"}
 	if security == "nested-system" {
+		// 映射后的 root 需要穿过 Go 测试创建的宿主临时目录。
+		for _, path := range []string{bundle, filepath.Dir(bundle), filepath.Dir(outputDir)} {
+			if err := os.Chmod(path, 0711); err != nil {
+				t.Fatal(err)
+			}
+		}
 		spec.Annotations["sysrunc.io/fs"] = "true"
 		spec.Linux.Namespaces = append(spec.Linux.Namespaces, specs.LinuxNamespace{Type: specs.UserNamespace})
 		spec.Linux.UIDMappings = []specs.LinuxIDMapping{{ContainerID: 0, HostID: 100000, Size: 65536}}

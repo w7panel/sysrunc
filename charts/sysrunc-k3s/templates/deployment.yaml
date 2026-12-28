@@ -144,6 +144,12 @@ spec:
             - {{ . | quote }}
             {{- end }}
           env:
+            {{- if .Values.innerSysrunc.enabled }}
+            - name: SYSRUNC_OCI_ROUTE_DIR
+              value: /var/lib/rancher/k3s/sysrunc-inner/oci-routes
+            - name: SYSRUNC_ROOTFS_ONLY
+              value: "true"
+            {{- end }}
             - name: POD_IP
               valueFrom:
                 fieldRef:

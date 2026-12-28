@@ -85,6 +85,11 @@ func processPayloadMounts(mountSysfs, mountProcfs bool) (*payloadMountsInfo, err
 	// therefore the /.sysrunc-sysfs-<random-id> dir will always look empty to
 	// container processes.
 	if mountSysfs {
+		mountinfo, err := os.ReadFile("/proc/self/mountinfo")
+		if err != nil {
+			return nil, err
+		}
+		sysfsFlags := inheritedSysfsFlags(mountinfo, flags)
 
 		sysfsMountpoint, err = createPayloadMountpoint(".sysrunc-sysfs-")
 		if errors.Is(err, unix.EROFS) {
@@ -100,8 +105,10 @@ func processPayloadMounts(mountSysfs, mountProcfs bool) (*payloadMountsInfo, err
 		} else if err != nil {
 			return nil, err
 		}
-		if err = unix.Mount("sysfs", sysfsMountpoint, "sysfs", flags, ""); err != nil {
-			os.RemoveAll(sysfsMountpoint)
+		if err = unix.Mount("sysfs", sysfsMountpoint, "sysfs", sysfsFlags, ""); err != nil {
+			if isPayloadMountpoint(sysfsMountpoint, ".sysrunc-sysfs-") {
+				os.RemoveAll(sysfsMountpoint)
+			}
 			return nil, err
 		}
 	}
@@ -155,6 +162,30 @@ func processPayloadMounts(mountSysfs, mountProcfs bool) (*payloadMountsInfo, err
 	}
 
 	return pmi, nil
+}
+
+// runc 可能将 sysfs 超级块设为只读，crun 则可能只把挂载点设为只读。
+// 新建同一 sysfs 的临时挂载必须继承超级块只读属性，否则内核会拒绝
+// 请求并打印 Mount too revealing。不能仅凭 user namespace 或 FUSE 子挂载
+// 存在就拒绝：这会破坏 crun 下原本可用的 passthrough。
+func inheritedSysfsFlags(mountinfo []byte, flags uintptr) uintptr {
+	for _, line := range strings.Split(string(mountinfo), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 10 || fields[4] != "/sys" {
+			continue
+		}
+		for i := 6; i+3 < len(fields); i++ {
+			if fields[i] != "-" || fields[i+1] != "sysfs" {
+				continue
+			}
+			for _, option := range strings.Split(fields[i+3], ",") {
+				if option == "ro" {
+					return flags | unix.MS_RDONLY
+				}
+			}
+		}
+	}
+	return flags
 }
 
 func replaceProcfsAndSysfsPaths(path string, pmi *payloadMountsInfo) string {

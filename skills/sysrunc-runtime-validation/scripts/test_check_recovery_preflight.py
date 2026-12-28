@@ -22,11 +22,14 @@ class RecoveryPreflightTest(unittest.TestCase):
         )
         self.mountinfo = Path(self.temp.name) / "mountinfo"
         self.mountinfo.write_text(f"1 0 0:1 / {self.root}/known rw - fuse sysruncfs rw\n")
+        self.proc = Path(self.temp.name) / "proc"
+        self.proc.mkdir()
 
     def run_check(self):
         result = subprocess.run(
             [sys.executable, str(SCRIPT), "--checkpoint", str(self.checkpoint),
-             "--root", str(self.root), "--mountinfo", str(self.mountinfo)],
+             "--root", str(self.root), "--mountinfo", str(self.mountinfo),
+             "--proc-root", str(self.proc)],
             text=True, capture_output=True,
         )
         return result.returncode, json.loads(result.stdout or result.stderr)
@@ -59,6 +62,35 @@ class RecoveryPreflightTest(unittest.TestCase):
         code, result = self.run_check()
         self.assertEqual(code, 1)
         self.assertIn("checkpoint 挂载身份不匹配", result["problems"][0])
+
+    def add_process(self, pid, device):
+        process = self.proc / str(pid)
+        (process / "ns").mkdir(parents=True)
+        (process / "ns/mnt").symlink_to(f"mnt:[{pid}]")
+        (process / "mountinfo").write_text(
+            f"1 0 0:{device} /proc/cpuinfo /proc/cpuinfo ro - fuse sysruncfs rw\n")
+        return process
+
+    def test_only_container_namespace_has_unknown_mount(self):
+        self.add_process(101, 2)
+        code, result = self.run_check()
+        self.assertEqual(code, 1)
+        self.assertEqual(result["known_mount_paths"], 1)
+        self.assertIn("未入 checkpoint 的 FUSE 设备", result["problems"][0])
+
+    def test_known_container_namespace(self):
+        self.add_process(101, 1)
+        code, result = self.run_check()
+        self.assertEqual(code, 0)
+        self.assertEqual(result["mount_namespaces"], 1)
+
+    def test_unreadable_live_mountinfo_blocks_test(self):
+        process = self.add_process(101, 1)
+        (process / "mountinfo").unlink()
+        (process / "mountinfo").mkdir()
+        code, result = self.run_check()
+        self.assertEqual(code, 1)
+        self.assertIn("无法读取活进程", result["problems"][0])
 
 
 if __name__ == "__main__":

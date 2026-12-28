@@ -28,6 +28,7 @@ const (
 
 type Config struct {
 	SystemContainerRequireRBAC bool
+	RootfsOnly                 bool
 	Authorization              authclient.SubjectAccessReviewsGetter
 	SandboxImage               string
 	PVCs                       coreclient.PersistentVolumeClaimsGetter
@@ -36,6 +37,7 @@ type Config struct {
 
 type Mutator struct {
 	systemContainerRequireRBAC bool
+	rootfsOnly                 bool
 	authorization              authclient.SubjectAccessReviewsGetter
 	sandboxImage               string
 	pvcs                       coreclient.PersistentVolumeClaimsGetter
@@ -51,7 +53,7 @@ type RootfsRwLayerEntry struct {
 }
 
 func NewMutator(config Config) *Mutator {
-	return &Mutator{systemContainerRequireRBAC: config.SystemContainerRequireRBAC, authorization: config.Authorization, sandboxImage: config.SandboxImage, pvcs: config.PVCs, routes: config.Routes}
+	return &Mutator{systemContainerRequireRBAC: config.SystemContainerRequireRBAC, rootfsOnly: config.RootfsOnly, authorization: config.Authorization, sandboxImage: config.SandboxImage, pvcs: config.PVCs, routes: config.Routes}
 }
 
 func (m *Mutator) Mutate(ctx context.Context, pod *corev1.Pod) (*corev1.Pod, error) {
@@ -64,7 +66,7 @@ func (m *Mutator) Mutate(ctx context.Context, pod *corev1.Pod) (*corev1.Pod, err
 }
 
 func (m *Mutator) mutatePod(ctx context.Context, pod *corev1.Pod) ([]RootfsRwLayerEntry, bool, error) {
-	if err := validateSystemContainer(pod.Annotations, &pod.Spec); err != nil {
+	if err := validateSystemContainerWithRootfsOnly(pod.Annotations, &pod.Spec, m.rootfsOnly); err != nil {
 		return nil, false, err
 	}
 	spec := &pod.Spec

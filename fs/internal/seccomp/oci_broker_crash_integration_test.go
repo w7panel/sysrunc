@@ -16,6 +16,7 @@ import (
 	"time"
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
+	"github.com/w7panel/sysrunc/fs/internal/oci"
 	"golang.org/x/sys/unix"
 )
 
@@ -225,6 +226,20 @@ func TestOCIRealFuseBrokerCrash(t *testing.T) {
 		data, err := os.ReadFile(checkpoint)
 		return err == nil && bytes.Contains(data, []byte(id))
 	}, logs)
+	// 活 init 的提前注销必须被拒绝，且不能破坏后续同进程崩溃恢复。
+	startTime, err := oci.ProcessStartTime(state.Pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := oci.Unregister(id, state.Pid, startTime); err == nil || !strings.Contains(err.Error(), "code = FailedPrecondition") {
+		t.Fatalf("live init unregister: %v\nFS log: %s", err, logs())
+	}
+	if data, err := os.ReadFile(checkpoint); err != nil || !bytes.Contains(data, []byte(id)) {
+		t.Fatalf("live unregister lost checkpoint: %v", err)
+	}
+	if output, err := runRuntime("exec", id, "/probe", "exec"); err != nil || !bytes.Contains(output, []byte("real-fuse-exec-ok")) {
+		t.Fatalf("live unregister broke FS: %v: %s\nFS log: %s", err, output, logs())
+	}
 	if err := fs.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}

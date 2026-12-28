@@ -21,6 +21,53 @@ type checkFSStateServer struct {
 	pb.UnimplementedSysruncLifecycleV1Server
 }
 
+func TestRootfsOnlyEnvironmentRejectsFSBeforeBundleChanges(t *testing.T) {
+	t.Setenv("SYSRUNC_ROOTFS_ONLY", "true")
+	bundle := t.TempDir()
+	spec := specs.Spec{Annotations: map[string]string{oci.FSAnnotation: "true"}}
+	data, err := json.Marshal(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(bundle, "config.json")
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := prepare(bundle, "/opt/bin/sysrunc-oci-hook"); err == nil || !strings.Contains(err.Error(), "rootfs only") {
+		t.Fatalf("inner FS result: %v", err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil || string(after) != string(data) {
+		t.Fatalf("bundle changed on rejection: %v", err)
+	}
+}
+
+func TestRootfsOnlyReleaseMarker(t *testing.T) {
+	dir := t.TempDir()
+	executable := filepath.Join(dir, "sysrunc-oci-prep")
+	only, err := rootfsOnlyRelease(executable)
+	if err != nil || only {
+		t.Fatalf("unmarked release: only=%v err=%v", only, err)
+	}
+	marker := filepath.Join(dir, "sysrunc-oci-prep.rootfs-only")
+	if err := os.WriteFile(marker, []byte("rootfs-only\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	only, err = rootfsOnlyRelease(executable)
+	if err != nil || !only {
+		t.Fatalf("marked release: only=%v err=%v", only, err)
+	}
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(executable, marker); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rootfsOnlyRelease(executable); err == nil {
+		t.Fatal("symlink marker accepted")
+	}
+}
+
 func TestPrepareCanonicalizesVarRunMountOnPlainBundle(t *testing.T) {
 	for _, tc := range []struct {
 		name, link, want string

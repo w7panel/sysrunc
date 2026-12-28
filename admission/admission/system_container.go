@@ -12,12 +12,27 @@ import (
 )
 
 func validateSystemContainer(annotations map[string]string, spec *corev1.PodSpec) error {
+	return validateSystemContainerWithRootfsOnly(annotations, spec, false)
+}
+
+func validateSystemContainerWithRootfsOnly(annotations map[string]string, spec *corev1.PodSpec, rootfsOnly bool) error {
 	for _, key := range []string{"sysrunc.io/system-container", "sysrunc.io/nested-system-container", "sysrunc.io/systemd-cgroup-prepared", "sysrunc.io/persistent-special"} {
 		if _, ok := annotations[key]; ok {
 			return fmt.Errorf("internal annotation %s is forbidden", key)
 		}
 	}
 	raw, exists := annotations[AnnotationFS]
+	if rootfsOnly && raw == "true" {
+		return fmt.Errorf("inner Sysrunc supports rootfs only; %s=true is unsupported", AnnotationFS)
+	}
+	if scenario, exists := annotations["sysrunc.io/seccomp-scenario"]; exists {
+		if scenario != "normal" {
+			return fmt.Errorf("sysrunc.io/seccomp-scenario=%q is unsupported", scenario)
+		}
+		if raw != "true" {
+			return fmt.Errorf("sysrunc.io/seccomp-scenario requires %s=true", AnnotationFS)
+		}
+	}
 	if exists && raw != "true" && raw != "false" {
 		return fmt.Errorf("%s must be true or false", AnnotationFS)
 	}
@@ -78,7 +93,7 @@ func (s *Server) authorizeSystemContainer(ctx context.Context, request *admissio
 			}
 		}
 	}
-	if err := validateSystemContainer(annotations, &spec); err != nil {
+	if err := validateSystemContainerWithRootfsOnly(annotations, &spec, s.mutator.rootfsOnly); err != nil {
 		return err
 	}
 	if annotations[AnnotationFS] != "true" || !s.mutator.systemContainerRequireRBAC {

@@ -32,8 +32,7 @@ import (
 )
 
 type FuseServerService struct {
-	stateIO      sync.RWMutex
-	quiesced     bool
+	stateIO      stateIOGate
 	sync.RWMutex                                   // servers map protection
 	path         string                            // fs path to emulate -- "/" by default
 	mountPoint   string                            // base mountpoint -- "/var/lib/sysruncfs" by default
@@ -272,9 +271,7 @@ func (fss *FuseServerService) StateContainer(id string) domain.ContainerIface {
 // Quiesce drains handlers which read or change the emulated data store.
 // Attribute lookups remain available while the restart checkpoint records devices.
 func (fss *FuseServerService) Quiesce() {
-	fss.stateIO.Lock()
-	fss.quiesced = true
-	fss.stateIO.Unlock()
+	fss.stateIO.quiesce()
 }
 
 // DetachForRestart removes host mountpoints without clearing objects that

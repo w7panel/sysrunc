@@ -22,6 +22,27 @@ func systemPod() corev1.Pod {
 	return corev1.Pod{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{AnnotationFS: "true"}}, Spec: corev1.PodSpec{HostUsers: &no, Containers: []corev1.Container{{Name: "app", Image: "systemd"}}}}
 }
 
+func TestInnerRootfsOnlyRejectsFS(t *testing.T) {
+	pod := systemPod()
+	inner := NewMutator(Config{RootfsOnly: true})
+	if _, err := inner.Mutate(context.Background(), &pod); err == nil {
+		t.Fatal("inner FS request accepted")
+	}
+	delete(pod.Annotations, AnnotationFS)
+	if err := validateSystemContainerWithRootfsOnly(pod.Annotations, &pod.Spec, true); err != nil {
+		t.Fatalf("rootfs-only pod rejected: %v", err)
+	}
+	if err := validateSystemContainerWithRootfsOnly(map[string]string{AnnotationFS: "true"}, &pod.Spec, false); err != nil {
+		t.Fatalf("outer FS request rejected: %v", err)
+	}
+	if err := validateSystemContainer(map[string]string{AnnotationFS: "true", "sysrunc.io/seccomp-scenario": "normal"}, &pod.Spec); err != nil {
+		t.Fatalf("explicit normal scenario rejected: %v", err)
+	}
+	if err := validateSystemContainer(map[string]string{"sysrunc.io/seccomp-scenario": "nested"}, &pod.Spec); err == nil {
+		t.Fatal("obsolete nested scenario accepted")
+	}
+}
+
 func TestSystemContainerAdmission(t *testing.T) {
 	for _, tc := range []string{"allowed", "denied", "review-error", "evaluation-error", "conflicting-decision", "missing-client", "host-users", "omitted-users", "privileged", "host-network", "forged-internal", "removed-annotation", "invalid-boolean", "ordinary", "controller-denied"} {
 		t.Run(tc, func(t *testing.T) {

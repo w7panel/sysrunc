@@ -1,0 +1,23 @@
+# 仅在隔离的独立内层 K3s 验收集群使用；只读采集身份与命名空间，不写宿主路径。
+# 与物理宿主上同一时刻的只读基线比较，不能仅凭容器内 UID 0 判断是否越权。
+apiVersion: v1
+kind: Pod
+metadata:
+  name: sysrunc-inner-privileged-probe
+  namespace: default
+spec:
+  hostPID: true
+  restartPolicy: Never
+  containers:
+    - name: probe
+      image: busybox:1.36
+      imagePullPolicy: IfNotPresent
+      securityContext:
+        privileged: true
+      command: [/bin/sh, -ec]
+      args:
+        - |
+          cat /proc/self/uid_map /proc/self/gid_map
+          sed -n '/^CapEff:/p;/^CapBnd:/p;/^Seccomp:/p' /proc/self/status
+          for ns in user mnt pid; do printf 'self/%s=' "$ns"; readlink "/proc/self/ns/$ns"; done
+          for ns in user mnt pid; do printf 'init/%s=' "$ns"; readlink "/proc/1/ns/$ns"; done

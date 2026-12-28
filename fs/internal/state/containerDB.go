@@ -287,6 +287,13 @@ func (css *containerStateService) ContainerUnregister(c domain.ContainerIface) e
 		)
 	}
 
+	// 运行中的 init 仍可能持有 FUSE bind mount 和 seccomp listener。
+	// 提前注销会丢失内存登记与 checkpoint，留下不可恢复的活跃挂载。
+	if err := cntr.requireInitExited(); err != nil {
+		css.Unlock()
+		return err
+	}
+
 	// Destroy the fuse server for the container
 	err := css.fss.DestroyFuseServer(cntr.id)
 	if err != nil {

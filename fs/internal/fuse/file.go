@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -45,7 +46,44 @@ type File struct {
 	skipIdRemap bool
 
 	// Pointer to parent fuseService hosting this file/dir.
-	server *fuseServer
+	server  *fuseServer
+	handler atomic.Pointer[fileHandler]
+}
+
+type fileHandler struct {
+	version uint64
+	handler domain.HandlerIface
+}
+
+type handlerVersioner interface{ Version() uint64 }
+
+func (f *File) routingVersion() uint64 {
+	if versioner, ok := f.server.service.hds.(handlerVersioner); ok {
+		return versioner.Version()
+	}
+	return 0
+}
+
+func (f *File) cacheHandler(handler domain.HandlerIface, version uint64) {
+	if _, ok := f.server.service.hds.(handlerVersioner); ok {
+		f.handler.Store(&fileHandler{version: version, handler: handler})
+	}
+}
+
+func (f *File) lookupHandler(node domain.IOnodeIface) (domain.HandlerIface, bool) {
+	versioner, versioned := f.server.service.hds.(handlerVersioner)
+	var version uint64
+	if versioned {
+		version = versioner.Version()
+		if cached := f.handler.Load(); cached != nil && cached.version == version {
+			return cached.handler, true
+		}
+	}
+	handler, ok := f.server.service.hds.LookupHandler(node)
+	if ok && versioned {
+		f.cacheHandler(handler, version)
+	}
+	return handler, ok
 }
 
 // Poll disables FUSE_POLL for Sysrunc's procfs and sysfs files. Their
@@ -96,16 +134,7 @@ func (f *File) Attr(ctx context.Context, a *fuse.Attr) error {
 		a.Gid = f.server.ContainerGID()
 	}
 
-	// As per man fuse(4), here we set the attribute's cache-duration to the
-	// largest possible value to ensure getattr()s are only received once per
-	// node. Notice that this behavior can be only enforced once the container
-	// is fully initialized as we don't want interim node attrs (i.e., during
-	// registration the container's uid/gid attrs are temporarily absent) to
-	// be permanently recorded in the FUSE nodes DB. By setting this value to
-	// zero during container initialization, we are slowing this process down
-	// (around 1/3rd extra file-ops), but that's the price to pay to be able
-	// to offer a consistent experience: users will always see the proper
-	// node attrs, regardless of the timing of the incoming file-ops.
+	// 注册完成前不缓存临时 uid/gid；之后使用有限的内核属性缓存期限。
 	if !f.server.IsCntrRegCompleted() {
 		a.Valid = time.Duration(0)
 	} else {
@@ -143,7 +172,7 @@ func (f *File) Open(
 	ionode.SetOpenFlags(int(req.Flags))
 
 	// Lookup the associated handler within handler-DB.
-	handler, ok := f.server.service.hds.LookupHandler(ionode)
+	handler, ok := f.lookupHandler(ionode)
 	if !ok {
 		logrus.Errorf("No supported handler for %v resource", f.path)
 		return nil, fmt.Errorf("No supported handler for %v resource", f.path)
@@ -224,11 +253,11 @@ func (f *File) Read(
 	ctx context.Context,
 	req *fuse.ReadRequest,
 	resp *fuse.ReadResponse) error {
-	f.server.service.stateIO.RLock()
-	defer f.server.service.stateIO.RUnlock()
-	if f.server.service.quiesced {
+	guard := f.server.service.stateIO.enter(uint64(req.ID))
+	if guard == nil {
 		return syscall.ENOTCONN
 	}
+	defer guard.RUnlock()
 
 	logrus.Debugf("Requested Read() operation for entry %v (Req ID=%#v)",
 		f.path, uint64(req.ID))
@@ -244,7 +273,7 @@ func (f *File) Read(
 	ionode := f.server.service.ios.NewIOnode(f.name, f.path, f.attr.Mode)
 
 	// Identify the associated handler and execute it accordingly.
-	handler, ok := f.server.service.hds.LookupHandler(ionode)
+	handler, ok := f.lookupHandler(ionode)
 	if !ok {
 		logrus.Errorf("Read() error: No supported handler for %v resource", f.path)
 		return fmt.Errorf("No supported handler for %v resource", f.path)
@@ -277,11 +306,11 @@ func (f *File) Write(
 	ctx context.Context,
 	req *fuse.WriteRequest,
 	resp *fuse.WriteResponse) error {
-	f.server.service.stateIO.RLock()
-	defer f.server.service.stateIO.RUnlock()
-	if f.server.service.quiesced {
+	guard := f.server.service.stateIO.enter(uint64(req.ID))
+	if guard == nil {
 		return syscall.ENOTCONN
 	}
+	defer guard.RUnlock()
 
 	logrus.Debugf("Requested Write() operation for entry %v (Req ID=%#v)",
 		f.path, uint64(req.ID))
@@ -297,7 +326,7 @@ func (f *File) Write(
 	ionode := f.server.service.ios.NewIOnode(f.name, f.path, f.attr.Mode)
 
 	// Lookup the associated handler within handler-DB.
-	handler, ok := f.server.service.hds.LookupHandler(ionode)
+	handler, ok := f.lookupHandler(ionode)
 	if !ok {
 		logrus.Errorf("Write() error: No supported handler for %v resource", f.path)
 		return fmt.Errorf("No supported handler for %v resource", f.path)
@@ -340,7 +369,7 @@ func (f *File) Readlink(
 	ionode := f.server.service.ios.NewIOnode(f.name, f.path, f.attr.Mode)
 
 	// Lookup the associated handler within handler-DB.
-	handler, ok := f.server.service.hds.LookupHandler(ionode)
+	handler, ok := f.lookupHandler(ionode)
 	if !ok {
 		logrus.Errorf("Readlink() error: No supported handler for %v resource", f.path)
 		return "", fmt.Errorf("No supported handler for %v resource", f.path)
@@ -397,14 +426,8 @@ func (f *File) Forget() {
 
 	logrus.Debugf("Requested Forget() operation for entry %v", f.path)
 
-	f.server.Lock()
-	defer f.server.Unlock()
-
-	if _, ok := f.server.nodeDB[f.path]; !ok {
-		return
-	}
-
-	delete(f.server.nodeDB, f.path)
+	// 同一路径可能已被替换；旧 Node 的 Forget 不能删除新条目。
+	f.server.nodeDB.forget(f.path, f)
 }
 
 // Size method returns the 'size' of a File element.

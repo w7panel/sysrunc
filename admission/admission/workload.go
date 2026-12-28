@@ -40,7 +40,7 @@ func (m *Mutator) MutateWorkload(ctx context.Context, raw []byte, resourceName, 
 	} else {
 		template = &workload.Spec.Template
 	}
-	if err := validateSystemContainer(template.Annotations, &template.Spec); err != nil {
+	if err := validateSystemContainerWithRootfsOnly(template.Annotations, &template.Spec, m.rootfsOnly); err != nil {
 		return nil, err
 	}
 	for _, key := range []string{AnnotationOriginalRuntimeClass, AnnotationUpstreamHandler} {

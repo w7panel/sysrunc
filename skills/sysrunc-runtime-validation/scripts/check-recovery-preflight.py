@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""在宿主 FS 故障测试前检查 checkpoint 与宿主 FUSE 挂载是否可恢复。"""
+"""检查 checkpoint、宿主挂载及活进程命名空间，禁止遗漏存活 FUSE 会话后重启。"""
 
 import argparse
 import json
@@ -55,18 +55,53 @@ def check(checkpoint, root, mounts):
     return len(containers), sum(path in known for path in mounts), problems
 
 
+def check_process_mounts(checkpoint, proc_root):
+    known = {device for item in checkpoint.get("Containers") or []
+             for device in item.get("Devices", [])}
+    seen, unknown, problems = set(), set(), []
+    for process in proc_root.iterdir():
+        if not process.name.isdigit():
+            continue
+        try:
+            namespace = os.readlink(process / "ns/mnt")
+            if namespace in seen:
+                continue
+            mounts = read_mounts(process / "mountinfo")
+            if os.readlink(process / "ns/mnt") != namespace:
+                problems.append(f"检查期间进程 {process.name} 的 mount namespace 改变，请重新检查")
+                continue
+            seen.add(namespace)
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+        except (OSError, ValueError) as error:
+            if process.exists():
+                problems.append(f"无法读取活进程 {process.name} mountinfo: {error}")
+            continue
+        for values in mounts.values():
+            for device, fs_type, source in values:
+                if (fs_type in ("fuse", "fuse.sysruncfs") and source == "sysruncfs"
+                        and device not in known and (namespace, device) not in unknown):
+                    unknown.add((namespace, device))
+                    problems.append(f"活进程 {process.name} 的 {namespace} 存在未入 checkpoint 的 FUSE 设备: {device}")
+    return len(seen), problems
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--checkpoint", type=Path, default=Path("/dev/shm/sysrunc/fs-restart.json"))
     parser.add_argument("--root", type=Path, default=Path("/var/lib/sysruncfs"))
     parser.add_argument("--mountinfo", type=Path, default=Path("/proc/self/mountinfo"))
+    parser.add_argument("--proc-root", type=Path, default=Path("/proc"))
     args = parser.parse_args()
     try:
         checkpoint = json.loads(args.checkpoint.read_text())
         if checkpoint.get("Version") != 1:
             raise ValueError("checkpoint 版本不是 1")
         containers, mounted, problems = check(checkpoint, args.root, read_mounts(args.mountinfo))
-        result = {"checkpoint_containers": containers, "known_mount_paths": mounted, "problems": problems}
+        namespaces, process_problems = check_process_mounts(checkpoint, args.proc_root)
+        problems.extend(process_problems)
+        result = {"checkpoint_containers": containers, "known_mount_paths": mounted,
+                  "mount_namespaces": namespaces, "problems": problems}
         print(json.dumps(result, ensure_ascii=False))
         return 1 if problems else 0
     except (OSError, ValueError, KeyError, TypeError) as error:

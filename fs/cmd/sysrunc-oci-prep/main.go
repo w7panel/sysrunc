@@ -84,6 +84,23 @@ func prepareWithFuseAndMountMode(bundle, hook, fuseSource string, poststartMount
 	if err := json.Unmarshal(data, &spec); err != nil {
 		return fmt.Errorf("decode OCI spec: %w", err)
 	}
+	if scenario, requested := spec.Annotations["sysrunc.io/seccomp-scenario"]; requested {
+		if scenario != "normal" {
+			return fmt.Errorf("sysrunc.io/seccomp-scenario=%q is unsupported", scenario)
+		}
+		if spec.Annotations[oci.FSAnnotation] != "true" {
+			return fmt.Errorf("sysrunc.io/seccomp-scenario requires %s=true", oci.FSAnnotation)
+		}
+	}
+	if spec.Annotations[oci.FSAnnotation] == "true" {
+		rootfsOnly, err := rootfsOnlyRuntime()
+		if err != nil {
+			return err
+		}
+		if rootfsOnly {
+			return fmt.Errorf("inner Sysrunc supports rootfs only; %s=true is unsupported", oci.FSAnnotation)
+		}
+	}
 	if err := oci.ValidateSystemContainer(&spec); err != nil {
 		return err
 	}
@@ -166,6 +183,32 @@ func prepareWithFuseAndMountMode(bundle, hook, fuseSource string, poststartMount
 		oci.AllowFuseDevice(&spec)
 	}
 	return writeSpec(bundle, path, &spec)
+}
+
+func rootfsOnlyRuntime() (bool, error) {
+	if os.Getenv("SYSRUNC_ROOTFS_ONLY") == "true" {
+		return true, nil
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		return false, fmt.Errorf("locate OCI prep executable: %w", err)
+	}
+	return rootfsOnlyRelease(executable)
+}
+
+func rootfsOnlyRelease(executable string) (bool, error) {
+	marker := filepath.Join(filepath.Dir(executable), "sysrunc-oci-prep.rootfs-only")
+	info, err := os.Lstat(marker)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("inspect rootfs-only marker: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return false, fmt.Errorf("invalid rootfs-only marker %s", marker)
+	}
+	return true, nil
 }
 
 // Some fuse-overlayfs versions return EAGAIN from openat2(RESOLVE_IN_ROOT)

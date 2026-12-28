@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"os"
 	"sync"
+	"sync/atomic"
 
 	"github.com/sirupsen/logrus"
 
@@ -76,6 +77,7 @@ type handlerService struct {
 	resourceMu     sync.Mutex
 	resourceOwners map[domain.ContainerIface]*resourceOwnerRef
 	sync.RWMutex
+	version atomic.Uint64
 
 	// Radix-tree indexed by node FS path. Tree serves as an ordered DB where to
 	// keep track of the association between the FS nodes being emulated, and
@@ -191,6 +193,7 @@ func (hs *handlerService) RegisterHandler(h domain.HandlerIface) error {
 		return errors.New("Handler already registered")
 	}
 	hs.handlerTree = tree
+	hs.version.Add(1)
 	hs.Unlock()
 
 	return nil
@@ -209,10 +212,15 @@ func (hs *handlerService) UnregisterHandler(h domain.HandlerIface) error {
 	}
 
 	hs.handlerTree, _, _ = hs.handlerTree.Delete([]byte(path))
+	hs.version.Add(1)
 	hs.Unlock()
 
 	return nil
 }
+
+// Version changes whenever path-to-handler routing changes. FUSE nodes use it
+// to invalidate their resolved handler without locking the handler tree on I/O.
+func (hs *handlerService) Version() uint64 { return hs.version.Load() }
 
 func (hs *handlerService) LookupHandler(
 	i domain.IOnodeIface) (domain.HandlerIface, bool) {

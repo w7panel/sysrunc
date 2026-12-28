@@ -48,6 +48,7 @@ type exitTestState struct {
 	container    domain.ContainerIface
 	unregistered chan struct{}
 	failOnce     bool
+	rejectLive   bool
 }
 
 func (s *exitTestState) ContainerLookupById(string) domain.ContainerIface {
@@ -81,6 +82,15 @@ func (s *exitTestState) ContainerUnregister(c domain.ContainerIface) error {
 	if s.failOnce {
 		s.failOnce = false
 		return status.Error(codes.Internal, "temporary teardown failure")
+	}
+	if s.rejectLive {
+		fds := []unix.PollFd{{Fd: int32(c.InitPidFd()), Events: unix.POLLIN}}
+		if _, err := unix.Poll(fds, 0); err != nil {
+			return err
+		}
+		if fds[0].Revents == 0 {
+			return status.Error(codes.FailedPrecondition, "init is alive")
+		}
 	}
 	s.container = nil
 	s.unregistered <- struct{}{}
@@ -131,6 +141,30 @@ func TestContainerExitWatcherCleansUpAfterInitExit(t *testing.T) {
 	waitExitCleanup(t, state.unregistered)
 	if got := state.ContainerLookupById(container.ID()); got != nil {
 		t.Fatal("exited container remains registered")
+	}
+}
+
+func TestRejectedLiveUnregisterStartsExitWatcher(t *testing.T) {
+	container := exitTestProcess(t)
+	state := &exitTestState{container: container, unregistered: make(chan struct{}, 1), rejectLive: true}
+	var checkpoints atomic.Int32
+	service := &ipcService{css: state, checkpoint: func() error { checkpoints.Add(1); return nil }}
+	if code := status.Code(ContainerUnregister(service, &ContainerData{Id: container.ID()})); code != codes.FailedPrecondition {
+		t.Fatalf("live unregister returned %v", code)
+	}
+	if state.ContainerLookupById(container.ID()) != container || checkpoints.Load() != 0 {
+		t.Fatal("live unregister changed state or checkpoint")
+	}
+	if err := unix.PidfdSendSignal(int(container.pidfd), unix.SIGKILL, nil, 0); err != nil {
+		t.Fatal(err)
+	}
+	waitExitCleanup(t, state.unregistered)
+	deadline := time.Now().Add(time.Second)
+	for checkpoints.Load() != 1 {
+		if time.Now().After(deadline) {
+			t.Fatal("exit cleanup did not checkpoint")
+		}
+		time.Sleep(time.Millisecond)
 	}
 }
 

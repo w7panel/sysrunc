@@ -19,7 +19,7 @@ package state
 import (
 	"errors"
 	"io/ioutil"
-	"os"
+	"os/exec"
 	"reflect"
 	"sync"
 	"testing"
@@ -32,6 +32,8 @@ import (
 	"github.com/w7panel/sysrunc/fs/internal/sysio"
 	libpidfd "github.com/w7panel/sysrunc/pkg/pidfd"
 	"golang.org/x/sys/unix"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 func TestPreRegisterRetryKeepsOriginalNetworkNamespace(t *testing.T) {
@@ -739,10 +741,7 @@ func TestContainerUnregisterRejectsStaleIdentity(t *testing.T) {
 }
 
 func TestContainerUnregisterRetainsIdentityForTeardownRetry(t *testing.T) {
-	fd, err := unix.PidfdOpen(os.Getpid(), 0)
-	if err != nil {
-		t.Skipf("pidfd unavailable: %v", err)
-	}
+	fd := exitedTestPidfd(t)
 	cntr := &container{id: "retry", initPidFd: libpidfd.PidFd(fd), netnsInode: 42}
 	fuseService := &mocks.FuseServerServiceIface{}
 	fuseService.On("DestroyFuseServer", "retry").Return(errors.New("temporary failure")).Once()
@@ -770,10 +769,7 @@ func TestContainerUnregisterRetainsIdentityForTeardownRetry(t *testing.T) {
 }
 
 func TestDuplicateInitPidFdPinsIdentityAcrossUnregister(t *testing.T) {
-	fd, err := unix.PidfdOpen(os.Getpid(), 0)
-	if err != nil {
-		t.Skipf("pidfd unavailable: %v", err)
-	}
+	fd := exitedTestPidfd(t)
 	cntr := &container{id: "pinned", initPidFd: libpidfd.PidFd(fd)}
 	fuseService := &mocks.FuseServerServiceIface{}
 	fuseService.On("DestroyFuseServer", "pinned").Return(nil).Once()
@@ -791,6 +787,78 @@ func TestDuplicateInitPidFdPinsIdentityAcrossUnregister(t *testing.T) {
 	}
 	if _, _, err := css.DuplicateInitPidFd("pinned"); err == nil {
 		t.Fatal("duplicated pidfd after unregister")
+	}
+}
+
+func exitedTestPidfd(t *testing.T) int {
+	t.Helper()
+	cmd := exec.Command("sleep", "30")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	fd, err := unix.PidfdOpen(cmd.Process.Pid, 0)
+	_ = cmd.Process.Kill()
+	_ = cmd.Wait()
+	if err != nil {
+		t.Skipf("pidfd unavailable: %v", err)
+	}
+	return fd
+}
+
+func TestContainerUnregisterPreservesLiveInit(t *testing.T) {
+	cmd := exec.Command("sleep", "30")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }()
+	fd, err := unix.PidfdOpen(cmd.Process.Pid, 0)
+	if err != nil {
+		t.Skipf("pidfd unavailable: %v", err)
+	}
+	c := &container{id: "live", initPid: uint32(cmd.Process.Pid), initPidFd: libpidfd.PidFd(fd), netnsInode: 42}
+	fss := &mocks.FuseServerServiceIface{}
+	css := &containerStateService{idTable: map[string]*container{c.id: c}, netnsTable: map[domain.Inode][]*container{42: {c}}, fss: fss}
+	defer func() {
+		if css.idTable[c.id] != nil {
+			unix.Close(fd)
+		}
+	}()
+	if code := status.Code(css.ContainerUnregister(c)); code != codes.FailedPrecondition {
+		t.Fatalf("live unregister returned %v", code)
+	}
+	if css.idTable[c.id] != c || len(css.netnsTable[42]) != 1 {
+		t.Fatal("live unregister lost registration")
+	}
+	fss.AssertNotCalled(t, "DestroyFuseServer", c.id)
+	if err := unix.PidfdSendSignal(fd, 0, nil, 0); err != nil {
+		t.Fatalf("live unregister closed pidfd: %v", err)
+	}
+	_ = cmd.Process.Kill()
+	_ = cmd.Wait()
+	fss.On("DestroyFuseServer", c.id).Return(nil).Once()
+	if err := css.ContainerUnregister(c); err != nil {
+		t.Fatal(err)
+	}
+	fss.AssertExpectations(t)
+}
+
+func TestUnregisterRetainsUnverifiableInit(t *testing.T) {
+	for _, fd := range []int{0, -1} {
+		c := &container{id: "unverifiable", initPid: 123, initPidFd: libpidfd.PidFd(fd), regCompleted: true}
+		css := &containerStateService{idTable: map[string]*container{c.id: c}}
+		if err := css.ContainerUnregister(c); err == nil {
+			t.Fatal("unverifiable init accepted")
+		}
+		if css.idTable[c.id] != c {
+			t.Fatal("unverifiable init registration removed")
+		}
+	}
+}
+
+func TestUnregisterAllowsIncompleteRegistrationWithoutPidfd(t *testing.T) {
+	c := &container{id: "incomplete", initPid: 123}
+	if err := c.requireInitExited(); err != nil {
+		t.Fatalf("failed pidfd setup must allow incomplete registration cleanup: %v", err)
 	}
 }
 

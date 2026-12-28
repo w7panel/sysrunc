@@ -26,11 +26,13 @@ description: 验证 OCI adapter 的运行时选择、宿主与内层 K3s 安装�
 
 ## 升级、恢复与卸载
 
+独立 K3s 的外层 Pod 保留 `sysrunc.io/fs: "true"`、rootfs 注解和 FS listener，并使用 `hostUsers:false` 隔离物理宿主。验收须检查外层 OCI `ListenerPath`、`Seccomp: 2`、FS 与 rootfs 实际读写及 FS 崩溃恢复。外层 `sysrunc.io/seccomp-scenario` 省略或显式设为 `normal` 均采用普通 FS listener，`nested` 不支持。内层 Sysrunc 仅支持 rootfs：Admission 与 OCI prep 都应拒绝内层 `sysrunc.io/fs=true`。内层 rootfs 验收见下文及[独立 K3s](references/standalone-k3s.md)。
+
 安装前记录现有工作负载的 UID、Ready、重启数、各 handler、snapshotter 和 broker FD Store。升级时有效 adapter 标签须持续存在；完成后一次更新标签。升级不自动刷新存活 Pod；保留旧 wrapper 和 adapter 标签，新路由使用 dispatch 标签。FS 更新应恢复既有挂载。
 
 宿主要求 `sysrunc`、FS、broker，以及启用时的 snapshotter 服务 active。等待 installer `Done.` 和 readiness 标记，核对镜像 digest、imageID 和宿主二进制哈希。不能只凭 Helm `--wait` 成功判为安装完成。
 
-重启共享 FS 前执行 [恢复预检](scripts/check-recovery-preflight.py)，显式传入实际 checkpoint 路径；确认 `problems=[]`、checkpoint 与挂载一致、broker 持有 listener。无法读取活进程 mountinfo、存在未知挂载或无法恢复会话时停止；不能自动卸载未知挂载、迁移 Pod 或绕过检查。需要故障注入时，保留原 Pod 与 FD 基线并验证恢复后读写。
+重启共享 FS 前执行 [恢复预检](scripts/check-recovery-preflight.py)，显式传入实际 checkpoint 路径；该脚本默认扫描宿主及活进程 mountinfo，不能只检查宿主挂载路径。确认 `problems=[]`、checkpoint 与挂载一致、broker 持有 listener。无法读取活进程 mountinfo、存在未知挂载或无法恢复会话时停止；不能自动卸载未知挂载、迁移 Pod 或绕过检查。需要故障注入时，保留原 Pod 与 FD 基线并验证恢复后读写。
 
 卸载前移除 Sysrunc 注解工作负载；移除共享 snapshotter 前腾空相关普通 Pod。验证原 handler、platform、proxy 和 K3s 模板恢复，普通存活 shim 所需 wrapper 保留。
 
@@ -63,3 +65,5 @@ FS 可选 `hostUsers` 的宿主与内层验收见[可选用户命名空间验收
 7. 内层 K3s 必验“外层 FS + 内层仅 rootfs”：使用[内层 rootfs 模板](fixtures/standalone-inner-rootfs.yaml)，内层不设置 FS 注解，默认省略 `hostUsers`。核对生效的 `restrict_oom_score_adj = true`，验证内层普通 Pod、rootfs Pod 启动；在应用 `/root` 写唯一标记，保留 PVC、先停旧 Pod 再重建，要求新 Pod UID、原 PVC UID、原文件内容一致且最终全部容器 Ready，观察至少 30 秒无异常重启。rootfs 不得自动增加系统容器权限；继承外层 `/proc` 视图不能算内层 FS 通过。详细要求及现场结果见[内层仅 rootfs 验收](references/inner-rootfs-validation.md)。
 
 RPC、seccomp 或进程边界有实质改动时执行[性能门槛](references/refactor-performance.md)。空闲负载比较见[同条件对照](references/idle-runtime-matched.md)，其他运行时边界见[gVisor](references/gvisor.md)。
+
+嵌套场景再用[内层特权探针](fixtures/standalone-inner-privileged.yaml)核对 `uid_map`、`gid_map`、capabilities 与命名空间 inode，并与外层宿主的只读基线比较。只在隔离测试集群执行，探针不得写宿主路径。内层 `privileged` 能控制内层 K3s 可见的 hostPath 和命名空间；若最终映射包含物理宿主 UID/GID 0，或 user/mount/PID namespace 与物理宿主相同，应判为隔离失败。

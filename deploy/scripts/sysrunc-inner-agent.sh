@@ -125,6 +125,7 @@ status() {
   [ -r "$agent_dir/current" ] || return 1
   release=$(cat "$agent_dir/current")
   node_bin_dir=$node_agent_dir/releases/$release/bin/generic
+  [ -f "$agent_dir/releases/$release/bin/generic/sysrunc-oci-prep.rootfs-only" ] || return 1
   active_has_adapter || return 1
   find_target || return 1
   in_node /bin/sh -ec '
@@ -166,12 +167,14 @@ stage_payload() {
   node_bin_dir=$node_agent_dir/releases/$release/bin/generic
   release_dir=$agent_dir/releases/$release
   if [ ! -x "$release_dir/bin/generic/sysrunc" ] || [ ! -r "$release_dir/scripts/sysrunc-inner-k3s.sh" ] ||
+    [ ! -f "$release_dir/bin/generic/sysrunc-oci-prep.rootfs-only" ] ||
     { [ -n "$upstream_runtime" ] && { [ ! -x "$release_dir/bin/generic/sysrunc-oci-runtime" ] ||
       [ "$(cat "$release_dir/bin/generic/sysrunc-oci-runtime.runtime" 2>/dev/null)" != "$upstream_runtime" ]; }; }; then
     mkdir -p "$agent_dir/releases"
     stage=$agent_dir/releases/.stage-$$
     mkdir -p "$stage/bin/generic" "$stage/scripts"
     cp -a "$image_bins/." "$stage/bin/generic/"
+    printf 'rootfs-only\n' >"$stage/bin/generic/sysrunc-oci-prep.rootfs-only"
     if [ -n "$upstream_runtime" ]; then
       printf '%s\n' "$upstream_runtime" >"$stage/bin/generic/sysrunc-oci-runtime.runtime"
     fi

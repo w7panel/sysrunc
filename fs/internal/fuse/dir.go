@@ -32,16 +32,9 @@ import (
 	"github.com/sirupsen/logrus"
 )
 
-// Default dentry-cache-timeout interval: This is the maximum
-// amount of time that VFS will hold on to dentry elements before starting
-// to forward lookup() operations to FUSE server. We want to set this to
-// infinite ideally; we set it to the max allowed value.
-var DentryCacheTimeout int64 = 0x7fffffffffffffff
-
-// Attribute's cache-timeout: This is the maximum amount of time that
-// kernel will hold attributes associated to any given file/dir. Refer
-// to man fuse(4) for details.
-var AttribCacheTimeout int64 = 0x7fffffffffffffff
+// 有限的内核缓存期限允许冷路径重新校验；到期本身不保证内核立即发送 Forget。
+const DentryCacheTimeout = time.Second
+const AttribCacheTimeout = time.Second
 
 // Dir struct serves as a FUSE-friendly abstraction to represent directories
 // present in the host FS.
@@ -81,20 +74,10 @@ func (d *Dir) Lookup(
 
 	path := filepath.Join(d.path, req.Name)
 
-	// nodeDB caches the attributes associated with each file. This way, we perform the
-	// lookup of a given procfs/sysfs dir/file only once, improving performance. This works
-	// because:
-	//   * there's a dedicated nodeDB (fuseServer) per sys-container
-	//   * all attributes of procfs/sysfs dirs/files are static (e.g., permissions never
-	//     change, and uid/gid values match those of the root user in the sys-container's
-	//     user-ns as long as user-ns-nesting continue to be unsupported).
-	d.server.RLock()
-	node, ok := d.server.nodeDB[path]
-	if ok {
-		d.server.RUnlock()
-		return *node, nil
+	resp.EntryValid = DentryCacheTimeout
+	if node, ok := d.server.nodeDB.get(path); ok {
+		return node, nil
 	}
-	d.server.RUnlock()
 
 	// Ensure operation is generated from within a registered sys container.
 	if d.server.container == nil {
@@ -109,6 +92,7 @@ func (d *Dir) Lookup(
 	ionode := d.server.service.ios.NewIOnode(req.Name, path, 0)
 
 	// Lookup the associated handler within handler-DB.
+	handlerVersion := d.File.routingVersion()
 	handler, ok := d.server.service.hds.LookupHandler(ionode)
 	if !ok {
 		logrus.Errorf("No supported handler for %v resource", d.path)
@@ -172,15 +156,15 @@ func (d *Dir) Lookup(
 	} else {
 		newNode = NewFile(handlerReq, &fuseAttrs, d.File.server)
 	}
+	switch node := newNode.(type) {
+	case *File:
+		node.cacheHandler(handler, handlerVersion)
+	case *Dir:
+		node.File.cacheHandler(handler, handlerVersion)
+	}
 
-	// Insert new fs node into nodeDB.
-	d.server.Lock()
-	d.server.nodeDB[path] = &newNode
-	d.server.Unlock()
-
-	// Adjust response to carry the largest dentry-cache-timeout value
-	// possible to reduce lookups() to the minimum.
-	resp.EntryValid = time.Duration(DentryCacheTimeout)
+	// 并发 Lookup 共享同一缓存节点；淘汰只移除路径索引。
+	newNode = d.server.nodeDB.insert(path, newNode, false)
 
 	return newNode, nil
 }
@@ -240,6 +224,7 @@ func (d *Dir) Create(
 	ionode.SetOpenMode(req.Mode)
 
 	// Lookup the associated handler within handler-DB.
+	handlerVersion := d.File.routingVersion()
 	handler, ok := d.server.service.hds.LookupHandler(ionode)
 	if !ok {
 		logrus.Errorf("No supported handler for %v resource", path)
@@ -281,15 +266,14 @@ func (d *Dir) Create(
 	fuseAttrs := convertFileInfoToFuse(info)
 
 	// Adjust response to carry the proper dentry-cache-timeout value.
-	resp.EntryValid = time.Duration(DentryCacheTimeout)
+	resp.EntryValid = DentryCacheTimeout
 
 	var newNode fs.Node
 	newNode = NewFile(handlerReq, &fuseAttrs, d.File.server)
+	newNode.(*File).cacheHandler(handler, handlerVersion)
 
-	// Insert new fs node into nodeDB.
-	d.server.Lock()
-	d.server.nodeDB[path] = &newNode
-	d.server.Unlock()
+	// Create 替换路径映射，旧节点与已打开句柄仍可正常使用。
+	d.server.nodeDB.insert(path, newNode, true)
 
 	return newNode, newNode, nil
 }

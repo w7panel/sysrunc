@@ -1,7 +1,7 @@
 # 先配置经过审核的 securityContext；RBAC 开关开启时还需授权；缺少运行权限时按失败处理，不补全权限。
 # 通用验收模板：应用前设置目标 namespace、可用镜像及 StorageClass；持久化复测保留 PVC。
-# Standalone K3s acceptance target. No Ckm or k3k Cluster CR owns these objects.
-# Keep the PVC when recreating the Deployment to check persistent rootfs data.
+# 独立 K3s 验收目标，不由 CKM 或 k3k Cluster CR 管理。
+# 重建 Deployment 验证 rootfs 持久化时保留 PVC。
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -75,6 +75,10 @@ spec:
                 --disable=traefik \
                 --disable-network-policy
           env:
+            - name: SYSRUNC_ROOTFS_ONLY
+              value: "true"
+            - name: SYSRUNC_OCI_ROUTE_DIR
+              value: /var/lib/rancher/k3s/sysrunc-inner/oci-routes
             - name: POD_IP
               valueFrom:
                 fieldRef:

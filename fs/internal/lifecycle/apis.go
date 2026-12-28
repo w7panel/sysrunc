@@ -328,6 +328,13 @@ func (ipcService *ipcService) unregisterContainer(cntr domain.ContainerIface) er
 func (ipcService *ipcService) unregisterContainerLocked(cntr domain.ContainerIface) error {
 	err := ipcService.css.ContainerUnregister(cntr)
 	if err != nil {
+		// 注册后续步骤失败时，hook 可能在 runtime 杀死 init 之前请求清理。
+		// 保留活进程的状态，并补装退出监听，避免拒绝提前注销后无人回收。
+		if grpcStatus.Code(err) == grpcCodes.FailedPrecondition && cntr.InitPidFd() > 0 {
+			if watchErr := ipcService.WatchContainerExit(cntr.ID()); watchErr != nil {
+				return grpcStatus.Errorf(grpcCodes.Internal, "preserve container after rejected unregister: %v; watch exit: %v", err, watchErr)
+			}
+		}
 		return err
 	}
 	ipcService.rememberUnregister(cntr)

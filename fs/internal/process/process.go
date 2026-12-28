@@ -29,9 +29,9 @@ import (
 	"syscall"
 	"unsafe"
 
+	"github.com/opencontainers/runc/libcontainer/user"
 	"github.com/w7panel/sysrunc/fs/internal/domain"
 	cap "github.com/w7panel/sysrunc/pkg/capability"
-	"github.com/opencontainers/runc/libcontainer/user"
 	"golang.org/x/sys/unix"
 	setxid "gopkg.in/hlandau/service.v1/daemon/setuid"
 
@@ -59,6 +59,7 @@ type processService struct {
 	ios     domain.IOServiceIface
 	cache   map[uint32]*processCacheEntry
 	cacheMu sync.RWMutex
+	rootIDs usernsRootCache
 }
 
 func NewProcessService() domain.ProcessServiceIface {
@@ -491,51 +492,7 @@ func (p *process) CreateNsInodes(inode domain.Inode) error {
 // with the process. If the user-ns has no mapping for the root user, the overflow
 // uid & gid are returned (e.g., uid = gid = 65534).
 func (p *process) UsernsRootUidGid() (uint32, uint32, error) {
-	var (
-		uid, gid uint32
-		found    bool
-		err      error
-	)
-
-	found = false
-	uidMap, err := p.UidMap()
-	if err == nil {
-		for _, m := range uidMap {
-			if m.ID == 0 {
-				uid = uint32(m.ParentID)
-				found = true
-				break
-			}
-		}
-	}
-
-	if !found {
-		uid, err = overflowUid()
-		if err != nil {
-			uid = 65534
-		}
-	}
-
-	found = false
-	gidMap, err := p.GidMap()
-	if err == nil {
-		for _, m := range gidMap {
-			if m.ID == 0 {
-				gid = uint32(m.ParentID)
-				found = true
-				break
-			}
-		}
-	}
-
-	if !found {
-		gid, err = overflowGid()
-		if err != nil {
-			uid = 65534
-		}
-	}
-
-	return uid, gid, nil
+	return p.usernsRootIDs()
 }
 
 // PathAccess emulates the path resolution and permission checking process done by
