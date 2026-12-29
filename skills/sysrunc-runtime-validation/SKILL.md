@@ -26,7 +26,7 @@ description: 验证 OCI adapter 的运行时选择、宿主与内层 K3s 安装�
 
 ## 升级、恢复与卸载
 
-独立 K3s 的外层 Pod 保留 `sysrunc.io/fs: "true"`、rootfs 注解和 FS listener，并使用 `hostUsers:false` 隔离物理宿主。验收须检查外层 OCI `ListenerPath`、`Seccomp: 2`、FS 与 rootfs 实际读写及 FS 崩溃恢复。外层 `sysrunc.io/seccomp-scenario` 省略或显式设为 `normal` 均采用普通 FS listener，`nested` 不支持。内层 Sysrunc 自动使用 FUSE 视图模式：允许 `sysrunc.io/fs=true`，只提供独立 proc/sys 文件视图，不创建内层 seccomp listener，不启动 FD broker，也不自动授予系统容器权限。用户已有 seccomp/AppArmor/capabilities 保持原样；内核继承的外层过滤器无法在内层撤销。验收见[内层视图模式](references/inner-view-only.md)与[独立 K3s](references/standalone-k3s.md)。
+独立 K3s 的外层 Pod 保留 `sysrunc.io/fs: "true"`、rootfs 注解和 FS listener，并使用 `hostUsers:false` 隔离物理宿主。验收须检查外层 OCI `ListenerPath`、`Seccomp: 2`、FS 与 rootfs 实际读写及 FS 崩溃恢复。外层 `sysrunc.io/seccomp-scenario` 省略或显式设为 `normal` 均采用普通 FS listener；`mount-sysinfo` 只通知 `mount`、`umount2`、`sysinfo`，须在目标工作负载上核对实际 OCI 规则、FS 功能和负载；`nested` 不支持。内层 Sysrunc 自动使用 FUSE 视图模式：允许 `sysrunc.io/fs=true`，只提供独立 proc/sys 文件视图，不创建内层 seccomp listener，不启动 FD broker，也不自动授予系统容器权限。用户已有 seccomp/AppArmor/capabilities 保持原样；内核继承的外层过滤器无法在内层撤销。验收见[内层视图模式](references/inner-view-only.md)、[独立 K3s](references/standalone-k3s.md)与[218 负载对照](references/mount-sysinfo-218-validation.md)。
 
 安装前记录现有工作负载的 UID、Ready、重启数、各 handler、snapshotter 和 broker FD Store。升级时有效 adapter 标签须持续存在；完成后一次更新标签。升级不自动刷新存活 Pod；保留旧 wrapper 和 adapter 标签，新路由使用 dispatch 标签。FS 更新应恢复既有挂载。
 

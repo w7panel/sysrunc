@@ -26,7 +26,7 @@ func validateSystemContainerWithRootfsOnly(annotations map[string]string, spec *
 		return fmt.Errorf("inner Sysrunc supports rootfs only; %s=true is unsupported", AnnotationFS)
 	}
 	if scenario, exists := annotations["sysrunc.io/seccomp-scenario"]; exists {
-		if scenario != "normal" {
+		if scenario != "normal" && scenario != "mount-sysinfo" {
 			return fmt.Errorf("sysrunc.io/seccomp-scenario=%q is unsupported", scenario)
 		}
 		if raw != "true" {

@@ -84,8 +84,9 @@ func prepareWithFuseAndMountMode(bundle, hook, fuseSource string, poststartMount
 	if err := json.Unmarshal(data, &spec); err != nil {
 		return fmt.Errorf("decode OCI spec: %w", err)
 	}
-	if scenario, requested := spec.Annotations["sysrunc.io/seccomp-scenario"]; requested {
-		if scenario != "normal" {
+	scenario := spec.Annotations["sysrunc.io/seccomp-scenario"]
+	if scenario != "" {
+		if scenario != "normal" && scenario != "mount-sysinfo" {
 			return fmt.Errorf("sysrunc.io/seccomp-scenario=%q is unsupported", scenario)
 		}
 		if spec.Annotations[oci.FSAnnotation] != "true" {
@@ -113,6 +114,9 @@ func prepareWithFuseAndMountMode(bundle, hook, fuseSource string, poststartMount
 	// 内部模式只由安装目录决定，不信任 Pod 输入。
 	delete(spec.Annotations, oci.ViewOnlyAnnotation)
 	if viewOnly {
+		if scenario == "mount-sysinfo" {
+			return fmt.Errorf("sysrunc.io/seccomp-scenario=%q is unavailable in view-only FS", scenario)
+		}
 		spec.Annotations[oci.ViewOnlyAnnotation] = "true"
 		if err := validateViewOnlyProfile(&spec); err != nil {
 			return err
@@ -177,7 +181,7 @@ func prepareWithFuseAndMountMode(bundle, hook, fuseSource string, poststartMount
 	}
 	if !installed {
 		if fsEnabled && !viewOnly {
-			if err := oci.AddSeccompTraps(&spec); err != nil {
+			if err := oci.AddSeccompTrapsForScenario(&spec, scenario); err != nil {
 				return err
 			}
 		}

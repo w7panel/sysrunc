@@ -279,6 +279,53 @@ func TestPrepareFSBundle(t *testing.T) {
 	}
 }
 
+func TestPrepareMountSysinfoBundle(t *testing.T) {
+	bundle := t.TempDir()
+	spec := specs.Spec{
+		Annotations: map[string]string{
+			"sysrunc.io/fs":               "true",
+			"sysrunc.io/seccomp-scenario": "mount-sysinfo",
+		},
+		Process: &specs.Process{}, Linux: isolatedLinux(),
+	}
+	data, err := json.Marshal(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(bundle, "config.json")
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := prepare(bundle, "/opt/bin/sysrunc-oci-hook"); err != nil {
+		t.Fatal(err)
+	}
+	data, err = os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &spec); err != nil {
+		t.Fatal(err)
+	}
+	if spec.Linux.Seccomp == nil || spec.Linux.Seccomp.ListenerPath != oci.ListenerPath {
+		t.Fatalf("missing FS listener: %+v", spec.Linux.Seccomp)
+	}
+	want := map[string]bool{"mount": true, "umount2": true, "sysinfo": true}
+	for _, rule := range spec.Linux.Seccomp.Syscalls {
+		if rule.Action != specs.ActNotify {
+			continue
+		}
+		for _, name := range rule.Names {
+			if !want[name] {
+				t.Fatalf("unexpected notification for %s", name)
+			}
+			delete(want, name)
+		}
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing notifications: %v", want)
+	}
+}
+
 func TestPrepareRootfsOnlyBundle(t *testing.T) {
 	bundle := t.TempDir()
 	if err := os.Mkdir(filepath.Join(bundle, "rootfs"), 0755); err != nil {
@@ -467,6 +514,17 @@ func TestViewOnlyPreservesSecurityAndDoesNotInstallListener(t *testing.T) {
 	}
 	if len(spec.Linux.MaskedPaths) != 1 || len(spec.Linux.ReadonlyPaths) != 1 {
 		t.Fatal("视图模式改变 proc 保护")
+	}
+	spec.Annotations["sysrunc.io/seccomp-scenario"] = "mount-sysinfo"
+	data, err = json.Marshal(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := prepare(bundle, "/opt/bin/sysrunc-oci-hook"); err == nil {
+		t.Fatal("view-only release accepted mount-sysinfo notifications")
 	}
 }
 

@@ -55,6 +55,10 @@ func AllowFuseDevice(spec *specs.Spec) {
 // AddSeccompTraps applies the shared FS notification policy.
 func AddSeccompTraps(spec *specs.Spec) error { return fsPolicy.AddTraps(spec) }
 
+func AddSeccompTrapsForScenario(spec *specs.Spec, scenario string) error {
+	return fsPolicy.AddTrapsForScenario(spec, scenario)
+}
+
 func PreRegister(spec *specs.Spec, id string) error {
 	data := &pb.PreRegisterRequest{Id: id}
 	for _, ns := range spec.Linux.Namespaces {

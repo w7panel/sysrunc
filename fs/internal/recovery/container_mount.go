@@ -469,13 +469,13 @@ func specialMountPropagation(path string) uint64 {
 
 func setSpecialMountPropagation(target int, path string) error {
 	if err := unix.MountSetattr(target, "", unix.AT_EMPTY_PATH|unix.AT_RECURSIVE,
-		&unix.MountAttr{Propagation: specialMountPropagation(path)}); err != nil {
+		&unix.MountAttr{Propagation: unix.MS_SLAVE}); err != nil {
 		return err
 	}
-	if path == "/var/lib/kubelet" {
-		// First detach from the host's peer group with MS_SLAVE, then create
-		// a container-local shared group for CSI bidirectional mounts. Reversing
-		// this order would propagate nested mounts back onto the host PVC.
+	if path == "/var/lib/kubelet" || specialMountPropagation(path) == unix.MS_SHARED {
+		// Detach from the host PVC peer group before creating a container-local
+		// shared group. CSI requires bidirectional propagation inside the nested
+		// node, but its mounts must not propagate back onto the host PVC.
 		return unix.MountSetattr(target, "", unix.AT_EMPTY_PATH|unix.AT_RECURSIVE,
 			&unix.MountAttr{Propagation: unix.MS_SHARED})
 	}

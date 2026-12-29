@@ -274,64 +274,66 @@ func TestKubeletSharedSlavePropagation(t *testing.T) {
 	if err := unix.Mount("", "/", "", unix.MS_PRIVATE|unix.MS_REC, ""); err != nil {
 		t.Fatal(err)
 	}
-	base := t.TempDir()
-	host, target, peer := filepath.Join(base, "host"), filepath.Join(base, "target"), filepath.Join(base, "peer")
-	for _, path := range []string{host, target, peer} {
-		if err := os.MkdirAll(filepath.Join(path, "pods"), 0755); err != nil {
+	for _, specialPath := range []string{"/var/lib/kubelet", "/tmp/cert-manager-csi-driver"} {
+		base := t.TempDir()
+		host, target, peer := filepath.Join(base, "host"), filepath.Join(base, "target"), filepath.Join(base, "peer")
+		for _, path := range []string{host, target, peer} {
+			if err := os.MkdirAll(filepath.Join(path, "pods"), 0755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		mount := func(source, target string, flags uintptr) {
+			t.Helper()
+			if err := unix.Mount(source, target, "", flags, ""); err != nil {
+				t.Fatal(err)
+			}
+		}
+		mount(host, host, unix.MS_BIND)
+		mount("", host, unix.MS_SHARED)
+		mount(host, target, unix.MS_BIND)
+		fd, err := unix.Open(target, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+		if err != nil {
 			t.Fatal(err)
 		}
-	}
-	mount := func(source, target string, flags uintptr) {
-		t.Helper()
-		if err := unix.Mount(source, target, "", flags, ""); err != nil {
+		defer unix.Close(fd)
+		// Repeat to exercise the mount helper retry path as well.
+		for i := 0; i < 2; i++ {
+			if err := setSpecialMountPropagation(fd, specialPath); err != nil {
+				t.Fatal(err)
+			}
+		}
+		info, err := os.ReadFile("/proc/self/mountinfo")
+		if err != nil {
 			t.Fatal(err)
 		}
-	}
-	mount(host, host, unix.MS_BIND)
-	mount("", host, unix.MS_SHARED)
-	mount(host, target, unix.MS_BIND)
-	fd, err := unix.Open(target, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer unix.Close(fd)
-	// Repeat to exercise the mount helper retry path as well.
-	for i := 0; i < 2; i++ {
-		if err := setSpecialMountPropagation(fd, "/var/lib/kubelet"); err != nil {
+		found := false
+		for _, line := range strings.Split(string(info), "\n") {
+			fields := strings.Fields(line)
+			if len(fields) > 6 && fields[4] == target {
+				found = strings.Contains(line, " shared:") && strings.Contains(line, " master:")
+			}
+		}
+		if !found {
+			t.Fatalf("%s must be shared-slave: %s", specialPath, info)
+		}
+		mount(target, peer, unix.MS_BIND)
+		if err := unix.Mount("tmpfs", filepath.Join(target, "pods"), "tmpfs", 0, ""); err != nil {
 			t.Fatal(err)
 		}
-	}
-	info, err := os.ReadFile("/proc/self/mountinfo")
-	if err != nil {
-		t.Fatal(err)
-	}
-	found := false
-	for _, line := range strings.Split(string(info), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) > 6 && fields[4] == target {
-			found = strings.Contains(line, " shared:") && strings.Contains(line, " master:")
-		}
-	}
-	if !found {
-		t.Fatalf("kubelet must be shared-slave: %s", info)
-	}
-	mount(target, peer, unix.MS_BIND)
-	if err := unix.Mount("tmpfs", filepath.Join(target, "pods"), "tmpfs", 0, ""); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(target, "pods", "marker"), []byte("csi"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(filepath.Join(peer, "pods", "marker")); err != nil {
-		t.Fatalf("CSI peer did not receive mount: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(host, "pods", "marker")); !os.IsNotExist(err) {
-		t.Fatalf("nested mount leaked onto host PVC: %v", err)
-	}
-	// Detach the private test tree before TempDir cleanup.
-	for _, path := range []string{peer, target, host} {
-		if err := unix.Unmount(path, unix.MNT_DETACH); err != nil {
+		if err := os.WriteFile(filepath.Join(target, "pods", "marker"), []byte("csi"), 0600); err != nil {
 			t.Fatal(err)
+		}
+		if _, err := os.Stat(filepath.Join(peer, "pods", "marker")); err != nil {
+			t.Fatalf("CSI peer did not receive mount: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(host, "pods", "marker")); !os.IsNotExist(err) {
+			t.Fatalf("nested mount leaked onto host PVC: %v", err)
+		}
+		// Detach the private test tree before TempDir cleanup.
+		for _, path := range []string{peer, target, host} {
+			if err := unix.Unmount(path, unix.MNT_DETACH); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 }

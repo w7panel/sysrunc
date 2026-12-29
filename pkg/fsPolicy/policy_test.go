@@ -67,3 +67,26 @@ func TestAddTrapsPlainAndForeignListener(t *testing.T) {
 		t.Fatal("accepted conflicting listener")
 	}
 }
+
+func TestMountSysinfoScenarioOnlyTrapsNeededSyscalls(t *testing.T) {
+	spec := &specs.Spec{}
+	if err := AddTrapsForScenario(spec, MountSysinfoScenario); err != nil {
+		t.Fatal(err)
+	}
+	want, err := NotifyProfileForScenario(MountSysinfoScenario)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(spec.Linux.Seccomp, want) {
+		t.Fatalf("unexpected mount-sysinfo policy: %+v", spec.Linux.Seccomp)
+	}
+	if err := AddTrapsForScenario(spec, MountSysinfoScenario); err != nil {
+		t.Fatalf("scenario is not idempotent: %v", err)
+	}
+	if err := AddTrapsForScenario(spec, "normal"); err == nil {
+		t.Fatal("accepted conflicting scenario")
+	}
+	if err := AddTrapsForScenario(&specs.Spec{}, "unknown"); err == nil {
+		t.Fatal("accepted unsupported scenario")
+	}
+}

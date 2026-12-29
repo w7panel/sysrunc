@@ -13,18 +13,50 @@ const (
 
 var trapNames = []string{"mount", "umount2", "sysinfo", "openat", "openat2", "statx", "getdents64"}
 
+const MountSysinfoScenario = "mount-sysinfo"
+
+var mountSysinfoTrapNames = []string{"mount", "umount2", "sysinfo"}
+
+func trapNamesForScenario(scenario string) ([]string, error) {
+	switch scenario {
+	case "", "normal":
+		return trapNames, nil
+	case MountSysinfoScenario:
+		return mountSysinfoTrapNames, nil
+	default:
+		return nil, fmt.Errorf("unsupported FS seccomp scenario %q", scenario)
+	}
+}
+
 // NotifyProfile is the notification policy for an otherwise unrestricted OCI spec.
 func NotifyProfile() *specs.LinuxSeccomp {
+	profile, _ := NotifyProfileForScenario("normal")
+	return profile
+}
+
+func NotifyProfileForScenario(scenario string) (*specs.LinuxSeccomp, error) {
+	names, err := trapNamesForScenario(scenario)
+	if err != nil {
+		return nil, err
+	}
 	profile := &specs.LinuxSeccomp{DefaultAction: specs.ActAllow, ListenerPath: ListenerPath}
-	for _, name := range trapNames {
+	for _, name := range names {
 		profile.Syscalls = append(profile.Syscalls, specs.LinuxSyscall{Names: []string{name}, Action: specs.ActNotify})
 	}
-	return profile
+	return profile, nil
 }
 
 // AddTraps preserves restrictions from an existing OCI profile while routing
 // supported syscalls to the FS notification listener.
 func AddTraps(spec *specs.Spec) error {
+	return AddTrapsForScenario(spec, "normal")
+}
+
+func AddTrapsForScenario(spec *specs.Spec, scenario string) error {
+	names, err := trapNamesForScenario(scenario)
+	if err != nil {
+		return err
+	}
 	if spec.Linux == nil {
 		spec.Linux = &specs.Linux{}
 	}
@@ -33,13 +65,14 @@ func AddTraps(spec *specs.Spec) error {
 	}
 	profile := spec.Linux.Seccomp
 	if profile.ListenerPath != "" {
-		if reflect.DeepEqual(profile, NotifyProfile()) {
+		expected, _ := NotifyProfileForScenario(scenario)
+		if reflect.DeepEqual(profile, expected) {
 			return nil
 		}
 		return fmt.Errorf("FS conflicts with OCI seccomp listener %q", profile.ListenerPath)
 	}
-	traps := make(map[string]bool, len(trapNames))
-	for _, name := range trapNames {
+	traps := make(map[string]bool, len(names))
+	for _, name := range names {
 		traps[name] = canNotifySyscall(profile, name)
 	}
 	var rules []specs.LinuxSyscall
@@ -55,7 +88,7 @@ func AddTraps(spec *specs.Spec) error {
 			rules = append(rules, rule)
 		}
 	}
-	for _, name := range trapNames {
+	for _, name := range names {
 		if traps[name] {
 			rules = append(rules, specs.LinuxSyscall{Names: []string{name}, Action: specs.ActNotify})
 		}
