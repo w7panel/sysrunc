@@ -5,6 +5,8 @@ description: 验证 OCI adapter 的运行时选择、宿主与内层 K3s 安装�
 
 # Sysrunc 运行时验收
 
+218 内层 shim 代理实验的现场摘要见[内层 shim 代理验收](references/inner-shim-proxy-218-validation.md)。
+
 适用于 `experiment/runtime-agnostic-fs`。先验证宿主 Ubuntu/systemd，再验证独立内层 K3s。只执行本次改动涉及的组合，分别报告源码测试、已发布镜像和实际运行节点的结论。
 
 ## 目标与数据

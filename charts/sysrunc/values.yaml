@@ -13,6 +13,8 @@ installer:
   enabled: true
   # 仅为隔离实验开启通知来源计数；默认不读取每次调用者的 /proc 信息。
   seccompOriginMetrics: false
+  # 仅隔离实例开启：由宿主 FS 代理启动内层 FS Pod 的原生 shim。
+  shimProxy: false
   # host mode only: set cleanup for an explicit node-level rollback.
   action: install
   image:

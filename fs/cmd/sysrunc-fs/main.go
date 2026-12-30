@@ -39,6 +39,7 @@ import (
 	"github.com/w7panel/sysrunc/fs/internal/process"
 	"github.com/w7panel/sysrunc/fs/internal/recovery"
 	"github.com/w7panel/sysrunc/fs/internal/seccomp"
+	"github.com/w7panel/sysrunc/fs/internal/shimproxy"
 	"github.com/w7panel/sysrunc/fs/internal/state"
 	"github.com/w7panel/sysrunc/fs/internal/sysio"
 	"github.com/w7panel/sysrunc/fs/internal/worker"
@@ -181,6 +182,13 @@ func setupRunDir() error {
 
 // sysrunc-fs main function
 func main() {
+	if len(os.Args) >= 2 && os.Args[1] == "--shim-spawn" {
+		if err := shimproxy.RunSpawn(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) == 3 && os.Args[1] == "--worker" {
 		repair := func(ctx context.Context, req worker.RepairRequest) ([]string, error) {
 			devices := make([]recovery.Device, 0, len(req.Devices))
@@ -223,6 +231,7 @@ func main() {
 		cli.BoolFlag{Name: "view-only", Usage: "only provide FUSE views; disable Sysrunc seccomp notifications"},
 		cli.BoolFlag{Name: "session-recovery", Usage: "enable same-boot recovery (requires systemd FD store or a Sysrunc FD broker, plus kernel BPF/BTF)"},
 		cli.BoolFlag{Name: "seccomp-origin-metrics", Usage: "classify notification callers as outer, inner Pod, or other nested process"},
+		cli.BoolFlag{Name: "shim-proxy", Usage: "opt in to host-side launch of nested FS Pod shims"},
 		cli.StringFlag{
 			Name:  "mountpoint",
 			Value: "/var/lib/sysruncfs",
@@ -554,6 +563,24 @@ func main() {
 					return fmt.Errorf("watch restored container %s: %w", restored.ID, err)
 				}
 			}
+		}
+		if ctx.Bool("shim-proxy") {
+			if viewOnly {
+				return fmt.Errorf("shim proxy requires host FS mode")
+			}
+			registry := containerStateService.(interface{ RegisteredInitPIDs() []uint32 })
+			proxy, err := shimproxy.Start(func(peerPID int) bool {
+				for _, outerPID := range registry.RegisteredInitPIDs() {
+					if shimproxy.PeerMatchesOuter(peerPID, int(outerPID)) {
+						return true
+					}
+				}
+				return false
+			})
+			if err != nil {
+				return fmt.Errorf("start host shim proxy: %w", err)
+			}
+			defer proxy.Close()
 		}
 
 		// If requested, launch cpu/mem profiling collection.

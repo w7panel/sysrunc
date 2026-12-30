@@ -14,6 +14,7 @@ import (
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
 	"github.com/w7panel/sysrunc/fs/internal/oci"
+	"github.com/w7panel/sysrunc/fs/internal/shimproxy"
 	pb "github.com/w7panel/sysrunc/pkg/ipc/api/fs/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -122,6 +123,25 @@ func prepareWithFuseAndMountMode(bundle, hook, fuseSource string, poststartMount
 			return err
 		}
 	}
+	if spec.Annotations[shimproxy.Annotation] != "" {
+		if spec.Annotations[shimproxy.Annotation] != "true" || viewOnly || spec.Annotations[oci.FSAnnotation] != "true" {
+			return fmt.Errorf("%s requires host FS mode and %s=true", shimproxy.Annotation, oci.FSAnnotation)
+		}
+		if spec.Annotations["io.kubernetes.cri.container-name"] == "k3s-server" {
+			userNS := false
+			if spec.Linux != nil {
+				for _, ns := range spec.Linux.Namespaces {
+					userNS = userNS || ns.Type == specs.UserNamespace
+				}
+			}
+			if !userNS {
+				return fmt.Errorf("%s requires an outer user namespace", shimproxy.Annotation)
+			}
+			if err := addShimProxyDirectory(&spec, shimproxy.SocketDir); err != nil {
+				return err
+			}
+		}
+	}
 	if err := oci.ValidateSystemContainer(&spec); err != nil {
 		return err
 	}
@@ -204,6 +224,27 @@ func prepareWithFuseAndMountMode(bundle, hook, fuseSource string, poststartMount
 		oci.AllowFuseDevice(&spec)
 	}
 	return writeSpec(bundle, path, &spec)
+}
+
+func addShimProxyDirectory(spec *specs.Spec, dir string) error {
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() {
+		return fmt.Errorf("host shim proxy directory unavailable: %v", err)
+	}
+	socket, err := os.Lstat(filepath.Join(dir, "proxy.sock"))
+	if err != nil || socket.Mode()&os.ModeSocket == 0 {
+		return fmt.Errorf("host shim proxy socket unavailable: %v", err)
+	}
+	for _, mount := range spec.Mounts {
+		if filepath.Clean(mount.Destination) == shimproxy.SocketDir {
+			return fmt.Errorf("duplicate host shim proxy directory mount")
+		}
+	}
+	spec.Mounts = append(spec.Mounts, specs.Mount{
+		Destination: shimproxy.SocketDir, Source: dir,
+		Type: "bind", Options: []string{"rbind", "ro", "nosuid", "nodev", "noexec"},
+	})
+	return nil
 }
 
 func viewOnlyRelease(executable string) (bool, error) {

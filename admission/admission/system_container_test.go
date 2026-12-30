@@ -55,6 +55,28 @@ func TestInnerRootfsOnlyRejectsFS(t *testing.T) {
 	}
 }
 
+func TestHostShimProxyAdmissionIsExplicitAndOuterOnly(t *testing.T) {
+	pod := systemPod()
+	pod.Spec.Containers[0].Name = "k3s-server"
+	pod.Annotations["sysrunc.io/inner-shim-proxy"] = "true"
+	if err := validateSystemContainer(pod.Annotations, &pod.Spec); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateSystemContainerWithRootfsOnly(pod.Annotations, &pod.Spec, true); err == nil {
+		t.Fatal("inner release accepted host shim proxy")
+	}
+	pod.Spec.Containers[0].Name = "app"
+	if err := validateSystemContainer(pod.Annotations, &pod.Spec); err == nil {
+		t.Fatal("non-K3s Pod accepted host shim proxy")
+	}
+	pod.Spec.Containers[0].Name = "k3s-server"
+	trueValue := true
+	pod.Spec.HostUsers = &trueValue
+	if err := validateSystemContainer(pod.Annotations, &pod.Spec); err == nil {
+		t.Fatal("host user namespace accepted host shim proxy")
+	}
+}
+
 func TestSystemContainerAdmission(t *testing.T) {
 	for _, tc := range []string{"allowed", "denied", "review-error", "evaluation-error", "conflicting-decision", "missing-client", "host-users", "omitted-users", "privileged", "host-network", "forged-internal", "removed-annotation", "invalid-boolean", "ordinary", "controller-denied"} {
 		t.Run(tc, func(t *testing.T) {

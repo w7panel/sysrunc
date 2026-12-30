@@ -22,6 +22,18 @@ func validateSystemContainerWithRootfsOnly(annotations map[string]string, spec *
 		}
 	}
 	raw, exists := annotations[AnnotationFS]
+	if value, present := annotations["sysrunc.io/inner-shim-proxy"]; present {
+		if value != "true" || rootfsOnly || raw != "true" || spec.HostUsers == nil || *spec.HostUsers {
+			return fmt.Errorf("sysrunc.io/inner-shim-proxy requires hostUsers:false and host FS mode")
+		}
+		found := false
+		for _, container := range spec.Containers {
+			found = found || container.Name == "k3s-server"
+		}
+		if !found {
+			return fmt.Errorf("sysrunc.io/inner-shim-proxy requires a k3s-server container")
+		}
+	}
 	if rootfsOnly && raw == "true" {
 		return fmt.Errorf("inner Sysrunc supports rootfs only; %s=true is unsupported", AnnotationFS)
 	}

@@ -240,9 +240,27 @@ wait_for_snapshotter() {
 	die "timed out waiting for $snapshotter_socket"
 }
 
-for binary in sysrunc sysrunc-fs sysrunc-snapshotter rsync fusermount3 fuse-overlayfs; do
+for binary in sysrunc sysrunc-fs sysrunc-snapshotter sysrunc-oci-shim rsync fusermount3 fuse-overlayfs; do
 	[ -x "$bin_dir/$binary" ] || die "inner K3s Sysrunc binary is missing: $bin_dir/$binary"
 done
+# The native shim remains at /bin. The experimental launcher is selected
+# through the inner containerd PATH only while the outer FS socket is mounted
+# into this K3s container. Refuse to overwrite an unrelated local shim.
+local_shim="$host_root/usr/local/bin/containerd-shim-runc-v2"
+if [ -S /run/sysrunc/shim-proxy/proxy.sock ]; then
+	if [ -e "$local_shim" ] || [ -L "$local_shim" ]; then
+		case "$(readlink "$local_shim" 2>/dev/null || true)" in
+			/var/lib/rancher/k3s/sysrunc-inner/releases/*/bin/generic/sysrunc-oci-shim) ;;
+			*) die "refusing to replace an unrelated containerd shim at $local_shim" ;;
+		esac
+	fi
+	mkdir -p "$host_root/usr/local/bin"
+	ln -sfn "$bin_dir/sysrunc-oci-shim" "$local_shim"
+elif [ -L "$local_shim" ]; then
+	case "$(readlink "$local_shim")" in
+		/var/lib/rancher/k3s/sysrunc-inner/releases/*/bin/generic/sysrunc-oci-shim) rm -f "$local_shim" ;;
+	esac
+fi
 # 标记属于安装目录，不通过 Pod 环境变量选择 FS 模式。
 printf 'view-only\n' >"$bin_dir/sysrunc-oci-prep.view-only"
 [ -c /dev/fuse ] || die "inner K3s Sysrunc requires a /dev/fuse device"
@@ -393,6 +411,9 @@ EOF
   --state "$route_pending" --inner --format config >"$config_template.tmp" || die "cannot render inner OCI handlers"
 mv "$route_pending" "$route_state"
 mv "$config_template.tmp" "$config_template"
+if [ -S /run/sysrunc/shim-proxy/proxy.sock ]; then
+	printf '\n# Sysrunc host shim proxy enabled.\n' >>"$config_template"
+fi
 
 
 # The Chart agent first prepares the filesystem and template, then restarts

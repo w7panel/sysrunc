@@ -42,6 +42,38 @@ func TestRootfsOnlyEnvironmentRejectsFSBeforeBundleChanges(t *testing.T) {
 	}
 }
 
+func TestAddShimProxyDirectoryRequiresSocketAndUniqueDestination(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "proxy.sock")
+	spec := &specs.Spec{}
+	if err := addShimProxyDirectory(spec, dir); err == nil {
+		t.Fatal("directory without a live proxy socket accepted")
+	}
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := addShimProxyDirectory(spec, dir); err == nil {
+		t.Fatal("regular file accepted as shim proxy socket")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	if err := addShimProxyDirectory(spec, dir); err != nil {
+		t.Fatal(err)
+	}
+	if len(spec.Mounts) != 1 || spec.Mounts[0].Source != dir || spec.Mounts[0].Type != "bind" {
+		t.Fatalf("unexpected proxy mount: %+v", spec.Mounts)
+	}
+	if err := addShimProxyDirectory(spec, dir); err == nil {
+		t.Fatal("duplicate proxy mount accepted")
+	}
+}
+
 func TestRootfsOnlyReleaseMarker(t *testing.T) {
 	dir := t.TempDir()
 	executable := filepath.Join(dir, "sysrunc-oci-prep")

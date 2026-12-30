@@ -140,16 +140,23 @@ status() {
     fi
     pid=$(cat /run/sysrunc/sysfs.pid)
     grep -aq -- --view-only "/proc/$pid/cmdline"
+    if [ -S /run/sysrunc/shim-proxy/proxy.sock ]; then
+      [ "$(readlink /usr/local/bin/containerd-shim-runc-v2)" = "$3/sysrunc-oci-shim" ] || exit 1
+    elif [ -L /usr/local/bin/containerd-shim-runc-v2 ]; then
+      case "$(readlink /usr/local/bin/containerd-shim-runc-v2)" in
+        /var/lib/rancher/k3s/sysrunc-inner/releases/*/bin/generic/sysrunc-oci-shim) exit 1 ;;
+      esac
+    fi
     "$1" --check-fs
     /bin/crictl --runtime-endpoint unix:///run/k3s/containerd/containerd.sock info | grep -Fq "sysrunc"
-  ' sh "$node_bin_dir/sysrunc-oci-prep" "$snapshotter_enabled" >/dev/null 2>&1
+  ' sh "$node_bin_dir/sysrunc-oci-prep" "$snapshotter_enabled" "$node_bin_dir" >/dev/null 2>&1
 }
 
 stage_payload() {
   [ -x "$image_bins/sysrunc" ] || die "missing sysrunc in image"
   [ -x "$image_bins/sysrunc-fs" ] || die "missing sysrunc-fs in image"
   [ -x "$image_bins/sysrunc-fd-broker" ] || die "missing sysrunc-fd-broker in image"
-  for name in sysrunc-runtime-config sysrunc-oci-runtime sysrunc-oci-prep sysrunc-oci-hook; do
+  for name in sysrunc-runtime-config sysrunc-oci-runtime sysrunc-oci-prep sysrunc-oci-hook sysrunc-oci-shim; do
     [ -x "$image_bins/$name" ] || die "missing $name in image"
   done
   [ -x "$image_bins/sysrunc-snapshotter" ] || die "missing sysrunc-snapshotter in image"
@@ -162,7 +169,7 @@ stage_payload() {
   # A content-derived release directory leaves running executables intact
   # while a new image is installed. The config names the exact release.
   release=$({ sha256sum "$image_bins/sysrunc" "$image_bins/sysrunc-fs" "$image_bins/sysrunc-fd-broker" "$image_bins/sysrunc-snapshotter" "$image_bins/fusermount3" "$image_bins/fuse-overlayfs" \
-    "$image_bins/sysrunc-runtime-config" "$image_bins/sysrunc-oci-runtime" "$image_bins/sysrunc-oci-prep" "$image_bins/sysrunc-oci-hook" "$image_bins/rsync" "$image_script"; \
+    "$image_bins/sysrunc-runtime-config" "$image_bins/sysrunc-oci-runtime" "$image_bins/sysrunc-oci-prep" "$image_bins/sysrunc-oci-hook" "$image_bins/sysrunc-oci-shim" "$image_bins/rsync" "$image_script"; \
     printf 'fs-mode=view-only\nupstream=%s\n' "$upstream_runtime"; } | sha256sum | cut -d ' ' -f 1)
   node_bin_dir=$node_agent_dir/releases/$release/bin/generic
   release_dir=$agent_dir/releases/$release
