@@ -30,3 +30,13 @@
 - 更新前恢复预检扫描 4 个宿主 checkpoint 容器和 573 个活跃 mount namespace，`problems=[]`。在隔离 K3s 中删除受管 shim 链接，再将 Deployment 缩至 0、等待旧 Pod 退出、恢复为 1。新链接的修改时间早于新 `k3s-server` 进程启动时间，说明恢复发生在 OCI prestart 阶段，无需手工补链接；外层 Pod `3/3 Running`，原 PVC UID 不变。
 - 内层节点 Ready。新建并删除的 FS Pod 可 `exec`，`/proc/meminfo` 为 `524288 kB`，CPU online 为 `0`，有 14 个 `sysruncfs` 子挂载，进程 `Seccomp: 0`。CSI 证书卷探针 Ready 后已删除。原 rootfs Pod 能读取保留的两个标记文件。重建初期 admission 和 metrics-server 短暂未就绪，随后恢复；最后 35 秒窗口中，非 Job Pod 全部 Ready，内层容器重启数未增加，外层三个容器均 Ready 且未重启。
 - `make test`、内层安装 Bats、Chart lint/render 和 diff 检查通过。旧发布缺少代理二进制的回退路径已由本地自动化测试覆盖，但本次现场仅复现了新版发布的入口缺失；未在 218 现场降级内层安装器或执行长期稳定性与代理吞吐测试。代理仍保持显式 opt-in。
+
+## 最终镜像冷重建回归
+
+宿主隔离 release 升至 revision 175，镜像为 `ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc-experiment:v0.1.13-inner-shim-recovery-20261230-2`，远端 digest `sha256:470e936f766dda1f2213775a7714479a9e5d6d79e4ee8688c06d69bc1163a923`。安装器输出 `Done.`，宿主 FS、broker、snapshotter active；宿主 hook 哈希与构建件一致。更新前恢复预检 `problems=[]`。再次删除受管 shim 链接，外层 Deployment 先缩至 0、等旧 Pod 退出，再恢复至 1，PVC UID 保持不变。
+
+重建后外层 Pod `3/3 Running`，链接存在，但新建内层 FS Pod 的 PID 1 为 `Seccomp: 2`。其 OCI spec 没有自身 seccomp 过滤器或 listener；宿主查到 sandbox shim 是由内层 K3s 派生的原生 `/bin/containerd-shim-runc-v2`，本身也是 `Seccomp: 2`。该 Pod 仍有 14 个 `sysruncfs` 子挂载、512 MiB 内存和 1 CPU 视图。链接最终修改时间晚于首批内层 shim 启动时间，且内层安装器也会重写链接；现有证据不能单凭修改时间区分 prestart hook 和安装器的写入。**最终镜像的整 Pod 冷重建自恢复未通过。**
+
+在链接已存在时仅重启隔离外层的 `k3s-server` 容器，再新建的内层 FS Pod PID 1 为 `Seccomp: 0`，14 个 FUSE 子挂载和限额视图正常。这证明代理路径可用，但需要额外重启才恢复，不能作为冷重建通过。临时 FS Pod 已删除；外层 Pod Ready，原 PVC UID 未变。此次重启后，内层 admission、metrics-server 和一个 cert-manager webhook 因健康探针超时仍未 Ready，故本轮整体验收也未通过。
+
+负载在同一隔离实例中再次出现峰值：实时恢复指标的三个连续 10 秒窗口分别有 30,377、33,289、30,692 次通知，FS 主进程使用 1,273、1,289、1,209 个 CPU tick（`CLK_TCK=100`），128 个处理槽满载且有等待，拒绝增量为 0。另一个 10 秒窗口的来源增量为 `outer=30,753`、`inner_pod=16`。低谷的 30 秒窗口为 `outer=917`、`inner_pod=52`，FS 主进程 84 tick。先前内核探针已将峰值调用者定位到外层 `/bin/k3s init`；其内部触发高频 `sysinfo` 的原因仍未证实。结论已补充到对应 TAPD 需求，原始指标保存在仓库外。
