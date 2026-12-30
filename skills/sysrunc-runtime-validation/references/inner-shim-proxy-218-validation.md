@@ -18,6 +18,15 @@
 
 ## 排障与限制
 
-最初的宿主代理先后遇到 `nsenter` 工作目录参数、socket 文件 bind 的旧 inode、PID namespace 内父 PID 为 0、独立 cgroup 无内层写权限；最终镜像均已修正。隔离 K3s 首次更新时，旧内层安装器仍使用旧 socket 路径，需在隔离实例临时恢复原生 shim 链接后完成内层安装器更新。一次手工 `kubectl set image` 与 Helm 字段管理冲突使内层 revision 6 失败；字段归属修复后，revision 7 为 deployed。此后 K3s API 启动 hook 曾停滞，正常重启一次后恢复 Ready。升级自恢复和长时间稳定性仍需继续验证。
+最初的宿主代理先后遇到 `nsenter` 工作目录参数、socket 文件 bind 的旧 inode、PID namespace 内父 PID 为 0、独立 cgroup 无内层写权限；最终镜像均已修正。隔离 K3s 首次更新时，旧内层安装器仍使用旧 socket 路径，需在隔离实例临时恢复原生 shim 链接后完成内层安装器更新。一次手工 `kubectl set image` 与 Helm 字段管理冲突使内层 revision 6 失败；字段归属修复后，revision 7 为 deployed。此后 K3s API 启动 hook 曾停滞，正常重启一次后恢复 Ready。入口自恢复的后续补验见下文；长时间稳定性仍需验证。
 
 源码 `make test`、`deploy/tests/sysrunc-inner-adapter.bats`、`helm lint charts/sysrunc` 和 `git diff --check` 通过。运行时验收 skill 的 100 轮 runc/crun 对照性能门槛尚未执行；该脚本测 OCI adapter，不能直接覆盖此次新增的内层 shim 代理路径。因此当前结论限于**隔离实例功能可行**，不作为生产默认开启的依据。
+
+## 入口自恢复补验
+
+外层 `k3s-server` 的 OCI prestart hook 现在会在 K3s/containerd 启动前检查内层发布标记与代理 socket。新版发布存在 `sysrunc-oci-shim` 时，原子恢复 `/usr/local/bin/containerd-shim-runc-v2` 的受管链接；旧发布尚无该二进制时，暂时链接内层原生 `/bin/containerd-shim-runc-v2`，使升级安装器 Job 可启动。新安装器接受这个临时链接并切回代理。恢复只处理显式开启 `inner-shim-proxy` 的 `k3s-server`，遇到无关文件或链接立即拒绝覆盖。
+
+- 镜像按项目 Makefile 和 Dockerfile 构建并推送：`ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc-experiment:v0.1.13-inner-shim-recovery-20261230-1`，远端 digest `sha256:2d5f6c1089644997f71e04b7e3cbdac8b4f64319d1df27d73c5c64758491e8fb`。宿主 `default/w7panel-sysrunc` 升至 revision 174，installer 输出 `Done.`；宿主 `sysrunc-oci-hook` 哈希与本地构建一致，FS、broker、snapshotter 均 active。
+- 更新前恢复预检扫描 4 个宿主 checkpoint 容器和 573 个活跃 mount namespace，`problems=[]`。在隔离 K3s 中删除受管 shim 链接，再将 Deployment 缩至 0、等待旧 Pod 退出、恢复为 1。新链接的修改时间早于新 `k3s-server` 进程启动时间，说明恢复发生在 OCI prestart 阶段，无需手工补链接；外层 Pod `3/3 Running`，原 PVC UID 不变。
+- 内层节点 Ready。新建并删除的 FS Pod 可 `exec`，`/proc/meminfo` 为 `524288 kB`，CPU online 为 `0`，有 14 个 `sysruncfs` 子挂载，进程 `Seccomp: 0`。CSI 证书卷探针 Ready 后已删除。原 rootfs Pod 能读取保留的两个标记文件。重建初期 admission 和 metrics-server 短暂未就绪，随后恢复；最后 35 秒窗口中，非 Job Pod 全部 Ready，内层容器重启数未增加，外层三个容器均 Ready 且未重启。
+- `make test`、内层安装 Bats、Chart lint/render 和 diff 检查通过。旧发布缺少代理二进制的回退路径已由本地自动化测试覆盖，但本次现场仅复现了新版发布的入口缺失；未在 218 现场降级内层安装器或执行长期稳定性与代理吞吐测试。代理仍保持显式 opt-in。

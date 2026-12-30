@@ -250,7 +250,7 @@ local_shim="$host_root/usr/local/bin/containerd-shim-runc-v2"
 if [ -S /run/sysrunc/shim-proxy/proxy.sock ]; then
 	if [ -e "$local_shim" ] || [ -L "$local_shim" ]; then
 		case "$(readlink "$local_shim" 2>/dev/null || true)" in
-			/var/lib/rancher/k3s/sysrunc-inner/releases/*/bin/generic/sysrunc-oci-shim) ;;
+			/var/lib/rancher/k3s/sysrunc-inner/releases/*/bin/generic/sysrunc-oci-shim|/bin/containerd-shim-runc-v2) ;;
 			*) die "refusing to replace an unrelated containerd shim at $local_shim" ;;
 		esac
 	fi

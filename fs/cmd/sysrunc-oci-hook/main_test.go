@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -103,6 +104,44 @@ func TestHookRegistersThenMountsAfterOCIProcessStarts(t *testing.T) {
 	}
 	if len(calls) != 3 || calls[0] != "pre-register" || calls[1] != "register" || calls[2] != "mount" {
 		t.Fatalf("calls = %v", calls)
+	}
+}
+
+func TestHookRecoversOptedInK3sShimBeforeFSRegistration(t *testing.T) {
+	bundle := t.TempDir()
+	spec := specs.Spec{
+		Annotations: map[string]string{
+			"sysrunc.io/fs": "true", "sysrunc.io/inner-shim-proxy": "true",
+			"io.kubernetes.cri.container-name": "k3s-server",
+		},
+		Process: &specs.Process{}, Root: &specs.Root{}, Linux: &specs.Linux{
+			Namespaces:  []specs.LinuxNamespace{{Type: specs.UserNamespace}, {Type: specs.CgroupNamespace}},
+			UIDMappings: []specs.LinuxIDMapping{{HostID: 100000, Size: 65536}},
+			GIDMappings: []specs.LinuxIDMapping{{HostID: 100000, Size: 65536}},
+		},
+	}
+	data, err := json.Marshal(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bundle, "config.json"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	state, err := json.Marshal(specs.State{ID: "k3s", Pid: os.Getpid(), Bundle: bundle})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls []string
+	if err := runWithOps(bytes.NewReader(state), fsOps{
+		recoverShim: func(_ *specs.Spec, _ int) error { calls = append(calls, "recover"); return nil },
+		preRegister: func(_ *specs.Spec, _ string) error { calls = append(calls, "pre-register"); return nil },
+		register:    func(_ *specs.Spec, _ string, _ int, _ uint64) error { calls = append(calls, "register"); return nil },
+		unregister:  func(_ string, _ int, _ uint64) error { return nil },
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(calls); got != "[recover pre-register register]" {
+		t.Fatalf("hook order = %s", got)
 	}
 }
 

@@ -13,6 +13,7 @@ import (
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
 	"github.com/w7panel/sysrunc/fs/internal/oci"
+	"github.com/w7panel/sysrunc/fs/internal/shimproxy"
 	"golang.org/x/sys/unix"
 )
 
@@ -24,6 +25,7 @@ func main() {
 }
 
 type fsOps struct {
+	recoverShim func(*specs.Spec, int) error
 	preRegister func(*specs.Spec, string) error
 	register    func(*specs.Spec, string, int, uint64) error
 	mount       func(*specs.Spec, string, int) error
@@ -32,6 +34,7 @@ type fsOps struct {
 
 func run(input io.Reader, args ...string) error {
 	return runWithOps(input, fsOps{
+		recoverShim: recoverInnerShim,
 		preRegister: oci.PreRegister,
 		register:    oci.Register,
 		mount:       oci.Mount,
@@ -73,6 +76,12 @@ func runWithOps(input io.Reader, ops fsOps, args ...string) error {
 	}
 	if len(args) != 0 {
 		return fmt.Errorf("unknown OCI hook arguments: %v", args)
+	}
+	if spec.Annotations[shimproxy.Annotation] == "true" &&
+		spec.Annotations["io.kubernetes.cri.container-name"] == "k3s-server" && ops.recoverShim != nil {
+		if err := ops.recoverShim(&spec, state.Pid); err != nil {
+			return fmt.Errorf("recover inner K3s shim entry: %w", err)
+		}
 	}
 	if oci.SystemdCgroupPrepared(&spec) {
 		if err := delegateNestedCgroup(&spec, state.Pid); err != nil {
