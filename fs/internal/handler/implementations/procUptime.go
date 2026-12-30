@@ -41,8 +41,6 @@ type ProcUptime struct {
 
 const procUptimeSnapshotTTL = 100 * time.Millisecond
 
-var procUptimeSnapshots byteSnapshots
-
 var ProcUptime_Handler = &ProcUptime{
 	domain.HandlerBase{
 		Name:    "ProcUptime",
@@ -220,7 +218,7 @@ func procUptimeData(req *domain.HandlerRequest, ctime, now time.Time) ([]byte, e
 	if err := requireRequestCgroup(req); err != nil {
 		return nil, err
 	}
-	return procUptimeSnapshots.get(resourceCgroupKey(req), resourceOwnerKey(req), req.ResourceOwner,
+	return dynamicViewData("/proc/uptime", resourceCgroupKey(req), resourceOwnerKey(req), req.ResourceOwner,
 		req.Offset > 0, now, resourceCacheTTL(procUptimeSnapshotTTL), func() ([]byte, error) {
 			uptime := containerUptime(ctime, now)
 			idle := containerIdleFromReq(req, uptime)

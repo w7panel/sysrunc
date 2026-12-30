@@ -51,10 +51,6 @@ type ipcService struct {
 	workers        *worker.Supervisor
 	checkpoint     func() error
 	fuseMp         string
-	procSnapshots  interface {
-		PrepareProcSnapshots(string)
-		DropProcSnapshots(string, bool)
-	}
 }
 
 type lifecycleCall struct {
@@ -72,13 +68,6 @@ func lifecycleService(arg interface{}) (*ipcService, context.Context) {
 // SetWorkers attaches the process supervisor without changing the public
 // IpcServiceIface used by existing service implementations and tests.
 func (ips *ipcService) SetWorkers(workers *worker.Supervisor) { ips.workers = workers }
-
-func (ips *ipcService) SetProcSnapshots(snapshots interface {
-	PrepareProcSnapshots(string)
-	DropProcSnapshots(string, bool)
-}) {
-	ips.procSnapshots = snapshots
-}
 
 // SetCheckpoint persists completed registrations before their RPC succeeds.
 func (ips *ipcService) SetCheckpoint(checkpoint func() error) { ips.checkpoint = checkpoint }
@@ -227,9 +216,6 @@ func ContainerRegister(ctx interface{}, data *ContainerData) error {
 			return err
 		}
 	}
-	if ipcService.procSnapshots != nil {
-		ipcService.procSnapshots.PrepareProcSnapshots(data.Id)
-	}
 	if err := ipcService.checkpointState(); err != nil {
 		return grpcStatus.Errorf(grpcCodes.Internal, "save FS recovery checkpoint: %v", err)
 	}
@@ -340,9 +326,6 @@ func (ipcService *ipcService) unregisterContainerLocked(cntr domain.ContainerIfa
 	ipcService.rememberUnregister(cntr)
 	if ipcService.workers != nil {
 		ipcService.workers.Unregister(cntr.ID())
-	}
-	if ipcService.procSnapshots != nil {
-		ipcService.procSnapshots.DropProcSnapshots(cntr.ID(), false)
 	}
 	if err := ipcService.checkpointState(); err != nil {
 		return grpcStatus.Errorf(grpcCodes.Internal, "save FS recovery checkpoint: %v", err)

@@ -48,7 +48,7 @@ func TestAddTrapsPreservesDefaultDeny(t *testing.T) {
 		t.Fatal("default restriction changed")
 	}
 	for _, rule := range profile.Syscalls {
-		if rule.Action == specs.ActNotify && !reflect.DeepEqual(rule.Names, []string{"openat"}) {
+		if rule.Action == specs.ActNotify && !reflect.DeepEqual(rule.Names, []string{"sysinfo"}) {
 			t.Fatalf("default-denied syscall became notify: %+v", rule)
 		}
 	}
@@ -68,23 +68,10 @@ func TestAddTrapsPlainAndForeignListener(t *testing.T) {
 	}
 }
 
-func TestMountSysinfoScenarioOnlyTrapsNeededSyscalls(t *testing.T) {
+func TestMountSysinfoScenarioRejected(t *testing.T) {
 	spec := &specs.Spec{}
-	if err := AddTrapsForScenario(spec, MountSysinfoScenario); err != nil {
-		t.Fatal(err)
-	}
-	want, err := NotifyProfileForScenario(MountSysinfoScenario)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(spec.Linux.Seccomp, want) {
-		t.Fatalf("unexpected mount-sysinfo policy: %+v", spec.Linux.Seccomp)
-	}
-	if err := AddTrapsForScenario(spec, MountSysinfoScenario); err != nil {
-		t.Fatalf("scenario is not idempotent: %v", err)
-	}
-	if err := AddTrapsForScenario(spec, "normal"); err == nil {
-		t.Fatal("accepted conflicting scenario")
+	if err := AddTrapsForScenario(spec, MountSysinfoScenario); err == nil {
+		t.Fatal("accepted obsolete mount-sysinfo scenario")
 	}
 	if err := AddTrapsForScenario(&specs.Spec{}, "unknown"); err == nil {
 		t.Fatal("accepted unsupported scenario")
@@ -109,5 +96,20 @@ func TestSysinfoOnlyScenario(t *testing.T) {
 	}
 	if err := AddTrapsForScenario(spec, MountSysinfoScenario); err == nil {
 		t.Fatal("accepted conflicting scenario")
+	}
+	if !reflect.DeepEqual(NotifyProfile(), want) {
+		t.Fatal("default profile must only notify sysinfo")
+	}
+}
+
+func TestAddTrapsRejectsForeignNotification(t *testing.T) {
+	for _, profile := range []*specs.LinuxSeccomp{
+		{DefaultAction: specs.ActNotify},
+		{DefaultAction: specs.ActAllow, Syscalls: []specs.LinuxSyscall{{Names: []string{"mount"}, Action: specs.ActNotify}}},
+	} {
+		spec := &specs.Spec{Linux: &specs.Linux{Seccomp: profile}}
+		if err := AddTraps(spec); err == nil {
+			t.Fatalf("accepted foreign notification: %+v", profile)
+		}
 	}
 }

@@ -505,31 +505,10 @@ func main() {
 		implementations.SetLoadavgWorker(workers)
 		implementations.SetProcSnapshotWorker(workers)
 		implementations.SetVirtualSysctlWorker(workers)
-		syscallMonitorService.SetUUIDReader(workers)
-		syscallMonitorService.SetDiskstatsReader(workers)
-		syscallMonitorService.SetSwapsReader(workers)
-		syscallMonitorService.SetCPUInfoReader(workers)
-		syscallMonitorService.SetMemInfoReader(workers)
 		syscallMonitorService.SetSysinfoMemoryReader(workers)
-		syscallMonitorService.SetUptimeReader(workers)
-		syscallMonitorService.SetStatReader(workers)
-		syscallMonitorService.SetResourceReader(workers)
-		syscallMonitorService.SetProcHandlers(handlerService)
-		if !viewOnly {
-			implementations.SetProcSnapshotInvalidator(syscallMonitorService.InvalidateProcSnapshotPath)
-		}
+		implementations.SetViewCacheInvalidator(implementations.InvalidateDynamicView)
 		if endpoint, ok := ipcService.(interface{ SetWorkers(*worker.Supervisor) }); ok {
 			endpoint.SetWorkers(workers)
-		}
-		if endpoint, ok := ipcService.(interface {
-			SetProcSnapshots(interface {
-				PrepareProcSnapshots(string)
-				DropProcSnapshots(string, bool)
-			})
-		}); ok {
-			if !viewOnly {
-				endpoint.SetProcSnapshots(syscallMonitorService)
-			}
 		}
 		if recoveryState != nil {
 			recoveryState.workers = workers
@@ -552,12 +531,6 @@ func main() {
 			if recoveryState != nil {
 				recoveryState.notifMetrics = syscallMonitorService.NotificationMetrics
 			}
-			if recoveryState != nil {
-				for _, restored := range recoveryState.restored {
-					syscallMonitorService.PrepareProcSnapshots(restored.ID)
-				}
-			}
-
 			if recoveryState != nil {
 				if err := syscallMonitorService.RestoreSessions(); err != nil {
 					return err

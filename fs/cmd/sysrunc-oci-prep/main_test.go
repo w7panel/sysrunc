@@ -279,8 +279,8 @@ func TestPrepareFSBundle(t *testing.T) {
 	}
 }
 
-func TestPrepareMountSysinfoBundle(t *testing.T) {
-	for _, scenario := range []string{"mount-sysinfo", "sysinfo-only"} {
+func TestPrepareSysinfoOnlyBundle(t *testing.T) {
+	for _, scenario := range []string{"normal", "sysinfo-only"} {
 		t.Run(scenario, func(t *testing.T) {
 			bundle := t.TempDir()
 			spec := specs.Spec{
@@ -311,10 +311,7 @@ func TestPrepareMountSysinfoBundle(t *testing.T) {
 			if spec.Linux.Seccomp == nil || spec.Linux.Seccomp.ListenerPath != oci.ListenerPath {
 				t.Fatalf("missing FS listener: %+v", spec.Linux.Seccomp)
 			}
-			want := map[string]bool{"mount": true, "umount2": true, "sysinfo": true}
-			if scenario == "sysinfo-only" {
-				want = map[string]bool{"sysinfo": true}
-			}
+			want := map[string]bool{"sysinfo": true}
 			for _, rule := range spec.Linux.Seccomp.Syscalls {
 				if rule.Action != specs.ActNotify {
 					continue
@@ -330,6 +327,26 @@ func TestPrepareMountSysinfoBundle(t *testing.T) {
 				t.Fatalf("missing notifications: %v", want)
 			}
 		})
+	}
+}
+
+func TestPrepareRejectsObsoleteMountSysinfo(t *testing.T) {
+	bundle := t.TempDir()
+	spec := specs.Spec{
+		Annotations: map[string]string{
+			"sysrunc.io/fs": "true", "sysrunc.io/seccomp-scenario": "mount-sysinfo",
+		},
+		Process: &specs.Process{}, Linux: isolatedLinux(),
+	}
+	data, err := json.Marshal(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bundle, "config.json"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := prepare(bundle, "/opt/bin/sysrunc-oci-hook"); err == nil {
+		t.Fatal("obsolete mount-sysinfo scenario accepted")
 	}
 }
 

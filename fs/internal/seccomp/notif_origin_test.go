@@ -37,3 +37,11 @@ func TestClassifyNotifyOriginCurrentProcess(t *testing.T) {
 		t.Fatalf("missing tracee origin = %s, want unknown", notifyOriginNames[got])
 	}
 }
+
+func TestOnlyOuterSysinfoUsesVirtualView(t *testing.T) {
+	for origin := notifyOuter; origin < notifyOriginCount; origin++ {
+		if got := handleSysinfoOrigin(origin); got != (origin == notifyOuter) {
+			t.Errorf("origin %s: handle = %t", notifyOriginNames[origin], got)
+		}
+	}
+}

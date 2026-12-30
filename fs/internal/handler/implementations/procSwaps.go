@@ -40,7 +40,6 @@ var swapsHeader = "Filename                                Type            Size 
 
 type ProcSwaps struct {
 	domain.HandlerBase
-	snapshots byteSnapshots
 }
 
 var ProcSwaps_Handler = &ProcSwaps{
@@ -189,7 +188,7 @@ func (h *ProcSwaps) readSwaps(
 		return 0, err
 	}
 
-	data, err := h.snapshots.get(resourceCgroupKey(req), resourceOwnerKey(req), req.ResourceOwner,
+	data, err := dynamicViewData(h.Path, resourceCgroupKey(req), resourceOwnerKey(req), req.ResourceOwner,
 		req.Offset > 0, time.Now(), resourceCacheTTL(resourceSnapshotTTL), func() ([]byte, error) {
 			return procSwapsData(req), nil
 		})
@@ -205,7 +204,7 @@ func (h *ProcSwaps) readSwaps(
 }
 
 func (h *ProcSwaps) ReleaseResourceSnapshots(owner string) {
-	h.snapshots.release(owner)
+	releaseDynamicViews(owner)
 }
 
 func procSwapsData(req *domain.HandlerRequest) []byte {

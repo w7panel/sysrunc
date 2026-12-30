@@ -38,8 +38,8 @@ func TestInnerRootfsOnlyRejectsFS(t *testing.T) {
 	if err := validateSystemContainer(map[string]string{AnnotationFS: "true", "sysrunc.io/seccomp-scenario": "normal"}, &pod.Spec); err != nil {
 		t.Fatalf("explicit normal scenario rejected: %v", err)
 	}
-	if err := validateSystemContainer(map[string]string{AnnotationFS: "true", "sysrunc.io/seccomp-scenario": "mount-sysinfo"}, &pod.Spec); err != nil {
-		t.Fatalf("mount-sysinfo scenario rejected: %v", err)
+	if err := validateSystemContainer(map[string]string{AnnotationFS: "true", "sysrunc.io/seccomp-scenario": "mount-sysinfo"}, &pod.Spec); err == nil {
+		t.Fatal("obsolete mount-sysinfo scenario accepted")
 	}
 	if err := validateSystemContainer(map[string]string{AnnotationFS: "true", "sysrunc.io/seccomp-scenario": "sysinfo-only"}, &pod.Spec); err != nil {
 		t.Fatalf("sysinfo-only scenario rejected: %v", err)

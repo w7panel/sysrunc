@@ -19,6 +19,7 @@ package implementations
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/w7panel/sysrunc/fs/internal/domain"
 )
@@ -64,7 +65,8 @@ func TestProcSwapsSplitReadKeepsSnapshot(t *testing.T) {
 		t.Fatalf("continued read: %q, %v", req.Data[:n], err)
 	}
 	h.ReleaseResourceSnapshots(resourceOwnerKey(req))
-	if len(h.snapshots.entries) != 0 {
-		t.Fatal("swaps snapshot survived owner release")
+	data, err := dynamicViewData(h.Path, resourceCgroupKey(req), resourceOwnerKey(req), owner, false, time.Now(), time.Second, func() ([]byte, error) { return []byte("new"), nil })
+	if err != nil || string(data) != "new" {
+		t.Fatalf("released swap snapshot = %q, %v", data, err)
 	}
 }

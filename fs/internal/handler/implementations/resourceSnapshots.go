@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/w7panel/sysrunc/fs/internal/domain"
+	"github.com/w7panel/sysrunc/fs/internal/memfs"
 	"golang.org/x/sync/singleflight"
 )
 
@@ -28,6 +29,24 @@ type byteSnapshots struct {
 	nextPrune time.Time
 	misses    singleflight.Group
 }
+
+// Dynamic FUSE views share one memfd-backed cache. The view key supplied by
+// each handler includes the registration owner and caller resource identity.
+var dynamicViewCache memfs.ViewCache
+
+func dynamicViewData(path, key, owner string, token *domain.ResourceOwner, continuation bool, now time.Time, ttl time.Duration, read func() ([]byte, error)) ([]byte, error) {
+	var closed func() bool
+	if token != nil {
+		closed = token.Closed
+	}
+	return dynamicViewCache.Get(path+"\x00"+key, owner, closed, continuation, now, ttl, read)
+}
+
+func releaseDynamicViews(owner string) { dynamicViewCache.Release(owner) }
+
+func InvalidateDynamicView(path string) { dynamicViewCache.Invalidate(path) }
+
+func DynamicViewCacheStats() memfs.ViewCacheStats { return dynamicViewCache.Stats() }
 
 func (c *byteSnapshots) get(key, owner string, token *domain.ResourceOwner, continuation bool, now time.Time, ttl time.Duration, read func() ([]byte, error)) ([]byte, error) {
 	if token != nil && token.Closed() {
@@ -97,7 +116,7 @@ func (c *byteSnapshots) release(owner string) {
 }
 
 func releaseResourceSnapshots(owner string) {
-	procUptimeSnapshots.release(owner)
+	releaseDynamicViews(owner)
 }
 
 func resourceOwnerKey(req *domain.HandlerRequest) string {

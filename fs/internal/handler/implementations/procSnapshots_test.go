@@ -218,7 +218,7 @@ func TestReadOnlyResourcePartialRead(t *testing.T) {
 	h := newReadOnlyResource("Test", "/proc/snapshot-test", func(*domain.HandlerRequest) ([]byte, error) { return []byte("abcdef"), nil })
 	req := &domain.HandlerRequest{Data: make([]byte, 3)}
 	node := sysio.NewIOService(domain.IOOsFileService).NewIOnode("snapshot-test", h.Path, 0444)
-	defer h.snapshots.release(resourceOwnerKey(req))
+	defer releaseDynamicViews(resourceOwnerKey(req))
 	n, err := h.Read(node, req)
 	if n != 3 || err != nil || string(req.Data) != "abc" {
 		t.Fatalf("initial = %q, %v", req.Data, err)
@@ -276,7 +276,7 @@ func TestByteSnapshotsReleaseDuringRefresh(t *testing.T) {
 
 func TestProcUptimeSnapshotReuse(t *testing.T) {
 	req := &domain.HandlerRequest{Pid: uint32(os.Getpid()), ResourceOwner: &domain.ResourceOwner{ID: 9981}}
-	defer procUptimeSnapshots.release(resourceOwnerKey(req))
+	defer releaseDynamicViews(resourceOwnerKey(req))
 	now := time.Now()
 	initial, err := procUptimeData(req, now.Add(-time.Minute), now)
 	if err != nil {
@@ -361,8 +361,12 @@ func TestResourceSnapshotContinuationSurvivesOtherResourcePrune(t *testing.T) {
 	req := &domain.HandlerRequest{Offset: 1}
 	stat := newReadOnlyResource("Stat", "/proc/stat", func(*domain.HandlerRequest) ([]byte, error) { t.Fatal("stat continuation refreshed"); return nil, nil })
 	mem := newReadOnlyResource("Mem", "/proc/meminfo", func(*domain.HandlerRequest) ([]byte, error) { return []byte("mem"), nil })
-	key := resourceViewKey(req)
-	stat.snapshots.entries = map[string]resourceSnapshot{key: {data: []byte("old stat"), createdAt: time.Now().Add(-2 * resourceSnapshotTTL)}}
+	key := resourceCgroupKey(req)
+	owner := resourceOwnerKey(req)
+	defer releaseDynamicViews(owner)
+	if _, err := dynamicViewData(stat.Path, key, owner, nil, false, time.Now().Add(-2*resourceSnapshotTTL), resourceSnapshotTTL, func() ([]byte, error) { return []byte("old stat"), nil }); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := mem.snapshotData(req); err != nil {
 		t.Fatal(err)
 	}

@@ -26,13 +26,13 @@ description: 验证 OCI adapter 的运行时选择、宿主与内层 K3s 安装�
 
 ## 升级、恢复与卸载
 
-独立 K3s 的外层 Pod 保留 `sysrunc.io/fs: "true"`、rootfs 注解和 FS listener，并使用 `hostUsers:false` 隔离物理宿主。验收须检查外层 OCI `ListenerPath`、`Seccomp: 2`、FS 与 rootfs 实际读写及 FS 崩溃恢复。外层 `sysrunc.io/seccomp-scenario` 省略或显式设为 `normal` 均采用普通 FS listener；`mount-sysinfo` 只通知 `mount`、`umount2`、`sysinfo`；`sysinfo-only` 只通知 `sysinfo`，基础 `/proc`、`/sys` 仍由原生 runc 挂载，须在目标工作负载上核对实际 OCI 规则、FS 功能和负载；`nested` 不支持。内层 Sysrunc 自动使用 FUSE 视图模式：允许 `sysrunc.io/fs=true`，只提供独立 proc/sys 文件视图，不创建内层 seccomp listener，不启动 FD broker，也不自动授予系统容器权限。用户已有 seccomp/AppArmor/capabilities 保持原样；内核继承的外层过滤器无法在内层撤销。验收见[内层视图模式](references/inner-view-only.md)、[独立 K3s](references/standalone-k3s.md)、[218 负载对照](references/mount-sysinfo-218-validation.md)与[218 sysinfo-only 实验](references/sysinfo-only-218-validation.md)。
+独立 K3s 的外层 Pod 保留 `sysrunc.io/fs: "true"`、rootfs 注解和 FS listener，并使用 `hostUsers:false` 隔离物理宿主。验收须检查外层 OCI `ListenerPath`、`Seccomp: 2`、FS 与 rootfs 实际读写及 FS 崩溃恢复。外层 `sysrunc.io/seccomp-scenario` 省略、`normal` 或 `sysinfo-only` 均只通知 `sysinfo`；`mount-sysinfo` 和 `nested` 拒绝。基础 `/proc`、`/sys` 仍由原生 runc 挂载，视图文件经 FUSE 处理。只有明确属于外层的 `sysinfo` 使用现有虚拟化处理；`inner_pod`、`nested_other`、`unknown` 返回 `CONTINUE`。核对真实 OCI 规则、FS 功能、视图缓存命中与负载。内层 Sysrunc 自动使用 FUSE 视图模式：允许 `sysrunc.io/fs=true`，只提供独立 proc/sys 文件视图，不创建内层 seccomp listener，不启动 FD broker，也不自动授予系统容器权限。用户已有 seccomp/AppArmor/capabilities 保持原样；内核继承的外层过滤器无法在内层撤销。验收见[内层视图模式](references/inner-view-only.md)、[独立 K3s](references/standalone-k3s.md)、[218 负载对照](references/mount-sysinfo-218-validation.md)与[218 sysinfo-only 实验](references/sysinfo-only-218-validation.md)。
 
 安装前记录现有工作负载的 UID、Ready、重启数、各 handler、snapshotter 和 broker FD Store。升级时有效 adapter 标签须持续存在；完成后一次更新标签。升级不自动刷新存活 Pod；保留旧 wrapper 和 adapter 标签，新路由使用 dispatch 标签。FS 更新应恢复既有挂载。
 
 宿主要求 `sysrunc`、FS、broker，以及启用时的 snapshotter 服务 active。等待 installer `Done.` 和 readiness 标记，核对镜像 digest、imageID 和宿主二进制哈希。不能只凭 Helm `--wait` 成功判为安装完成。
 
-排查内外层 seccomp 通知来源时，仅在隔离实例为宿主 installer 设置 `seccompOriginMetrics=true`。`sysrunc-fs` 将每次通知的宿主 PID 与外层容器 cgroup 对照：位于其下 `kubepods/.../pod<UID>/<container>` 的请求计入 `inner_pod`，同 PID namespace 的其他请求计入 `outer`，其余分别计入 `nested_other` 或 `unknown`。从恢复指标 socket 读取 `sysrunc_fs_seccomp_notification_origin_total`，用受控的内外层调用验证计数变化；关闭开关时不为每次通知读取 `/proc`。分类只用于观测，不改变通知处理结果。[218 来源识别验收](references/notification-origin-218-validation.md)记录了具体证据与 cgroup 布局限制。
+`sysinfo` 通知总是按宿主 PID、外层容器 cgroup 与 PID namespace 判断来源：位于其下 `kubepods/.../pod<UID>/<container>` 的请求为 `inner_pod`，同 PID namespace 的其他请求为 `outer`，其余为 `nested_other` 或 `unknown`。只有 `outer` 改写返回值；其他来源由内核执行。在隔离实例为宿主 installer 设置 `seccompOriginMetrics=true` 后，从恢复指标 socket 读取 `sysrunc_fs_seccomp_notification_origin_total`；关闭开关时仍进行处理所需的分类，但不输出来源计数。缓存指标为 `sysrunc_fs_view_cache_hits_total`、`misses_total`、`bypasses_total` 和 `entries`。[218 来源识别验收](references/notification-origin-218-validation.md)记录了 cgroup 布局限制。
 
 重启共享 FS 前执行 [恢复预检](scripts/check-recovery-preflight.py)，显式传入实际 checkpoint 路径；该脚本默认扫描宿主及活进程 mountinfo，不能只检查宿主挂载路径。确认 `problems=[]`、checkpoint 与挂载一致、broker 持有 listener。无法读取活进程 mountinfo、存在未知挂载或无法恢复会话时停止；不能自动卸载未知挂载、迁移 Pod 或绕过检查。需要故障注入时，保留原 Pod 与 FD 基线并验证恢复后读写。
 

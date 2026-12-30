@@ -22,8 +22,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"os"
-	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -32,7 +30,6 @@ import (
 	libseccomp "github.com/seccomp/libseccomp-golang"
 	"github.com/w7panel/sysrunc/fs/internal/domain"
 	"github.com/w7panel/sysrunc/fs/internal/handler/implementations"
-	"github.com/w7panel/sysrunc/fs/internal/memfs"
 	"github.com/w7panel/sysrunc/pkg/formatter"
 	unixIpc "github.com/w7panel/sysrunc/pkg/ipc/unix"
 	linuxUtils "github.com/w7panel/sysrunc/pkg/linuxUtils"
@@ -48,7 +45,8 @@ const seccompTracerSockAddr = "/run/sysrunc/sysfs-seccomp.sock"
 type sysRequest = libseccomp.ScmpNotifReq
 type sysResponse = libseccomp.ScmpNotifResp
 
-// Slice of supported syscalls to monitor.
+// Include legacy syscalls so listeners inherited by already-running containers
+// can still be answered after an upgrade. New OCI profiles notify sysinfo only.
 var monitoredSyscalls = []string{
 	"openat",
 	"openat2",
@@ -80,36 +78,10 @@ var monitoredSyscalls = []string{
 // Seccomp's syscall-monitoring/trapping service struct. External packages
 // will solely rely on this struct for their syscall-monitoring demands.
 type SyscallMonitorService struct {
-	originAttribution bool
-	uuidReader        interface {
-		ReadUUID(context.Context, string) ([]byte, error)
-	}
-	diskstatsReader interface {
-		ReadDiskstats(context.Context, string, uint32) ([]byte, error)
-	}
-	swapsReader interface {
-		ReadSwaps(context.Context, string, uint32) ([]byte, error)
-	}
-	cpuinfoReader interface {
-		ReadCPUInfo(context.Context, string, uint32) ([]byte, error)
-	}
-	meminfoReader interface {
-		ReadMemInfo(context.Context, string, uint32) ([]byte, error)
-	}
+	originAttribution   bool
 	sysinfoMemoryReader interface {
 		ReadSysinfoMemory(context.Context, string, uint32) (implementations.SysinfoMemory, bool, error)
 	}
-	uptimeReader interface {
-		ReadUptime(context.Context, string, uint32) ([]byte, error)
-	}
-	statReader interface {
-		ReadStat(context.Context, string, uint32) ([]byte, error)
-	}
-	resourceReader interface {
-		ReadResource(context.Context, string, uint32, string) ([]byte, error)
-	}
-	procHandlers           domain.HandlerServiceIface
-	memfs                  memfs.Store
 	fdStore                *fdStore
 	brokerStore            *brokerStore
 	inheritedListeners     []int
@@ -123,71 +95,10 @@ type SyscallMonitorService struct {
 	tracer                 *syscallTracer                    // pointer to actual syscall-tracer instance
 }
 
-// SetUUIDReader enables the proc worker fast path before containers register.
-func (scs *SyscallMonitorService) SetUUIDReader(reader interface {
-	ReadUUID(context.Context, string) ([]byte, error)
-}) {
-	scs.uuidReader = reader
-}
-
-// SetDiskstatsReader moves cgroup diskstats rendering to the proc worker.
-func (scs *SyscallMonitorService) SetDiskstatsReader(reader interface {
-	ReadDiskstats(context.Context, string, uint32) ([]byte, error)
-}) {
-	scs.diskstatsReader = reader
-}
-
-// SetSwapsReader moves cgroup swap rendering to the proc worker.
-func (scs *SyscallMonitorService) SetSwapsReader(reader interface {
-	ReadSwaps(context.Context, string, uint32) ([]byte, error)
-}) {
-	scs.swapsReader = reader
-}
-
-// SetCPUInfoReader moves cgroup CPU rendering to the proc worker.
-func (scs *SyscallMonitorService) SetCPUInfoReader(reader interface {
-	ReadCPUInfo(context.Context, string, uint32) ([]byte, error)
-}) {
-	scs.cpuinfoReader = reader
-}
-
-// SetMemInfoReader moves cgroup memory rendering to the proc worker.
-func (scs *SyscallMonitorService) SetMemInfoReader(reader interface {
-	ReadMemInfo(context.Context, string, uint32) ([]byte, error)
-}) {
-	scs.meminfoReader = reader
-}
-
 func (scs *SyscallMonitorService) SetSysinfoMemoryReader(reader interface {
 	ReadSysinfoMemory(context.Context, string, uint32) (implementations.SysinfoMemory, bool, error)
 }) {
 	scs.sysinfoMemoryReader = reader
-}
-
-// SetUptimeReader moves container uptime rendering to the proc worker.
-func (scs *SyscallMonitorService) SetUptimeReader(reader interface {
-	ReadUptime(context.Context, string, uint32) ([]byte, error)
-}) {
-	scs.uptimeReader = reader
-}
-
-// SetStatReader moves cumulative CPU stat rendering to the proc worker.
-func (scs *SyscallMonitorService) SetStatReader(reader interface {
-	ReadStat(context.Context, string, uint32) ([]byte, error)
-}) {
-	scs.statReader = reader
-}
-
-func (scs *SyscallMonitorService) SetResourceReader(reader interface {
-	ReadResource(context.Context, string, uint32, string) ([]byte, error)
-}) {
-	scs.resourceReader = reader
-}
-
-// SetProcHandlers lets read-only proc notifications use the same virtual
-// resource handlers as FUSE without a round trip through the FUSE mount.
-func (scs *SyscallMonitorService) SetProcHandlers(handlers domain.HandlerServiceIface) {
-	scs.procHandlers = handlers
 }
 
 func NewSyscallMonitorService() *SyscallMonitorService {
@@ -211,91 +122,6 @@ func (scs *SyscallMonitorService) NotificationMetrics() NotificationMetrics {
 		}
 	}
 	return metrics
-}
-
-// PrepareProcSnapshots builds the common read-only proc backing files after a
-// container has registered. Other passthrough paths are populated on first use.
-func (scs *SyscallMonitorService) PrepareProcSnapshots(id string) {
-	if scs.tracer == nil || scs.css == nil || scs.procHandlers == nil || scs.prs == nil {
-		return
-	}
-	scs.memfs.Register(id)
-	// These host UTS values never depend on the container. Keep their sealed
-	// descriptors for the lifetime of this registration.
-	for path := range procHostUTSFiles {
-		data, err := os.ReadFile(path)
-		if err != nil {
-			continue
-		}
-		fd, err := makeReadOnlyProcFD("sysrunc-"+filepath.Base(path), data)
-		if err == nil {
-			scs.memfs.Put(id, path, fd, 0, nil)
-			unix.Close(fd)
-		}
-	}
-	// Registration can finish before the runtime mounts sysruncfs into the
-	// tracee's view. Warm in the background so registration stays nonblocking,
-	// then retry briefly until that mount becomes visible.
-	go scs.prewarmProcSnapshots(id)
-}
-
-func (scs *SyscallMonitorService) prewarmProcSnapshots(id string) {
-	ready := make([]bool, len(prewarmProcSnapshots))
-	lastErrors := make([]error, len(prewarmProcSnapshots))
-	for attempt := 0; attempt < 100; attempt++ {
-		cntr := scs.css.ContainerLookupById(id)
-		if cntr == nil {
-			return
-		}
-		if cntr.InitProc() != nil {
-			allReady := true
-			for i, path := range prewarmProcSnapshots {
-				if ready[i] || procPathMasked(path, cntr.ProcMaskPaths()) {
-					continue
-				}
-				data, err := scs.tracer.readProcPassthroughSnapshot(cntr.InitPid(), cntr, path)
-				if err != nil {
-					lastErrors[i] = err
-					allReady = false
-					continue
-				}
-				fd, err := makeReadOnlyProcFD("sysrunc-"+filepath.Base(path), data)
-				if err != nil {
-					lastErrors[i] = err
-					allReady = false
-					continue
-				}
-				stored := scs.memfs.Put(id, path, fd, procSnapshotLifetime, func() bool {
-					return scs.css.ContainerLookupById(id) == cntr
-				})
-				unix.Close(fd)
-				if !stored {
-					return
-				}
-				ready[i] = true
-				logrus.Infof("proc snapshot prewarmed for container %s: %s (attempt %d)", id, path, attempt+1)
-			}
-			if allReady {
-				return
-			}
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	for i, path := range prewarmProcSnapshots {
-		if !ready[i] {
-			logrus.Warnf("proc snapshot prewarm skipped for container %s: %s: %v", id, path, lastErrors[i])
-		}
-	}
-}
-
-// DropProcSnapshots releases backing descriptors when a container exits, or
-// disables the shortcut after its mount view may have changed.
-func (scs *SyscallMonitorService) DropProcSnapshots(id string, disable bool) {
-	scs.memfs.Remove(id, disable)
-}
-
-func (scs *SyscallMonitorService) InvalidateProcSnapshotPath(path string) {
-	scs.memfs.Invalidate(path)
 }
 
 func (scs *SyscallMonitorService) Setup(

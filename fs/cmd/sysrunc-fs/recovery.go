@@ -20,6 +20,7 @@ import (
 	"github.com/sirupsen/logrus"
 	"github.com/w7panel/sysrunc/fs/internal/domain"
 	"github.com/w7panel/sysrunc/fs/internal/fuse"
+	"github.com/w7panel/sysrunc/fs/internal/handler/implementations"
 	"github.com/w7panel/sysrunc/fs/internal/recovery"
 	"github.com/w7panel/sysrunc/fs/internal/seccomp"
 	"github.com/w7panel/sysrunc/fs/internal/state"
@@ -832,6 +833,11 @@ func (r *recoveryRunner) writeMetrics(w io.Writer) {
 			}
 		}
 	}
+	cache := implementations.DynamicViewCacheStats()
+	fmt.Fprintf(w, "sysrunc_fs_view_cache_hits_total %d\n", cache.Hits)
+	fmt.Fprintf(w, "sysrunc_fs_view_cache_misses_total %d\n", cache.Misses)
+	fmt.Fprintf(w, "sysrunc_fs_view_cache_bypasses_total %d\n", cache.Bypasses)
+	fmt.Fprintf(w, "sysrunc_fs_view_cache_entries %d\n", cache.Entries)
 }
 
 func (r *recoveryRunner) writeMetricsTextfile(path string) error {

@@ -15,12 +15,12 @@ func TestResourceReleaseClearsOnlyClosedLifetime(t *testing.T) {
 	key, otherKey := resourceOwnerKey(req), resourceOwnerKey(otherReq)
 	now := time.Now()
 	h := newReadOnlyResource("Test", "/proc/test", nil)
-	for _, cache := range []*byteSnapshots{&h.snapshots, &procUptimeSnapshots} {
+	for _, path := range []string{h.Path, "/proc/uptime"} {
 		for _, item := range []struct {
 			key   string
 			token *domain.ResourceOwner
 		}{{key, owner}, {otherKey, other}} {
-			if _, err := cache.get(item.key, item.key, item.token, false, now, time.Second, func() ([]byte, error) { return []byte("snapshot"), nil }); err != nil {
+			if _, err := dynamicViewData(path, item.key, item.key, item.token, false, now, time.Second, func() ([]byte, error) { return []byte("snapshot"), nil }); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -38,13 +38,13 @@ func TestResourceReleaseClearsOnlyClosedLifetime(t *testing.T) {
 	if !owner.Closed() || other.Closed() {
 		t.Fatal("incorrect lifetime closure")
 	}
-	for _, cache := range []*byteSnapshots{&h.snapshots, &procUptimeSnapshots} {
-		cache.mu.RLock()
-		_, closedPresent := cache.entries[key]
-		_, otherPresent := cache.entries[otherKey]
-		cache.mu.RUnlock()
-		if closedPresent || !otherPresent {
-			t.Fatal("incorrect snapshot cleanup")
+	for _, path := range []string{h.Path, "/proc/uptime"} {
+		if _, err := dynamicViewData(path, key, key, owner, false, now, time.Second, func() ([]byte, error) { t.Fatal("closed owner rendered"); return nil, nil }); err == nil {
+			t.Fatal("closed owner retained snapshot")
+		}
+		data, err := dynamicViewData(path, otherKey, otherKey, other, false, now, time.Second, func() ([]byte, error) { t.Fatal("other owner refreshed"); return nil, nil })
+		if err != nil || string(data) != "snapshot" {
+			t.Fatalf("other owner snapshot = %q, %v", data, err)
 		}
 	}
 	loadavgSampler.Lock()

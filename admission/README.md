@@ -6,7 +6,7 @@ Webhook 处理 FS/rootfs Pod，保留 hostUsers。实际 Pod 的原 RuntimeClass
 
 设置 `sysrunc.io/fs: "true"` 后，OCI adapter 在创建应用容器前将通知规则合并到 OCI spec，配置 listener，并由上游运行时安装过滤器和移交 FD。无需 `sysrunc.io/seccomp-profile` 注解，也不再向 Pod 或容器注入 `Localhost/sysrunc-fs.json`。FS 启动不再生成 kubelet profile 文件；`--seccomp-profile-root` 参数已移除。
 
-独立 K3s 的内层安装使用 `installMode=nested`，Admission 启用 `-rootfs-only=true`，拒绝内层 `sysrunc.io/fs=true`。K3s 进程设置 `SYSRUNC_ROOTFS_ONLY=true`，OCI prep 同样拒绝内层 FS 请求；rootfs 不受影响。外层保留 FS listener。`sysrunc.io/seccomp-scenario` 省略时默认为普通场景，显式 `normal` 与默认行为相同；显式 `mount-sysinfo` 通知 `mount`、`umount2`、`sysinfo`，显式 `sysinfo-only` 仅通知 `sysinfo`；`nested` 不再支持。
+独立 K3s 的内层安装使用 `installMode=nested`，Admission 启用 `-rootfs-only=true`，拒绝内层 `sysrunc.io/fs=true`。K3s 进程设置 `SYSRUNC_ROOTFS_ONLY=true`，OCI prep 同样拒绝内层 FS 请求；rootfs 不受影响。外层保留 FS listener。`sysrunc.io/seccomp-scenario` 省略或显式设置 `normal`、`sysinfo-only` 时，OCI 只通知 `sysinfo`；旧 `mount-sysinfo` 和 `nested` 均拒绝。外层来源的 `sysinfo` 保持原视图处理；内层 Pod 及无法确定来源的通知交内核原生处理。
 
 Admission 保留 API 中的 seccompProfile 字段；统一 FS 模式下，adapter 先按 Sysbox 系统容器允许列表调整 OCI seccomp，再合并 FS notification。允许列表内的拒绝与参数限制会被调整；列表外规则保留。其他 listener 与 FS 冲突时启动失败。通知目标包括 `mount`、`umount2`、`sysinfo`、`openat`、`openat2`、`statx` 和 `getdents64`。最终安全设置应以 OCI spec 和进程检查为准。
 

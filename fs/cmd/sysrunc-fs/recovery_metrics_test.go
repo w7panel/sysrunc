@@ -26,6 +26,7 @@ func TestRecoveryMetricsIncludeSeccompQueue(t *testing.T) {
 		"sysrunc_fs_seccomp_notification_in_flight 128\n",
 		"sysrunc_fs_seccomp_notification_slot_wait_seconds_count 9\n",
 		"sysrunc_fs_seccomp_notification_slot_wait_seconds_max 0.500000000\n",
+		"sysrunc_fs_view_cache_hits_total ",
 	} {
 		if !strings.Contains(out.String(), line) {
 			t.Fatalf("missing metric %q in %s", line, out.String())

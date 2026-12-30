@@ -11,22 +11,15 @@ const (
 	ListenerPath = "/run/sysrunc/sysfs-seccomp.sock"
 )
 
-var trapNames = []string{"mount", "umount2", "sysinfo", "openat", "openat2", "statx", "getdents64"}
+var trapNames = []string{"sysinfo"}
 
 const MountSysinfoScenario = "mount-sysinfo"
 const SysinfoOnlyScenario = "sysinfo-only"
 
-var mountSysinfoTrapNames = []string{"mount", "umount2", "sysinfo"}
-var sysinfoOnlyTrapNames = []string{"sysinfo"}
-
 func trapNamesForScenario(scenario string) ([]string, error) {
 	switch scenario {
-	case "", "normal":
+	case "", "normal", SysinfoOnlyScenario:
 		return trapNames, nil
-	case MountSysinfoScenario:
-		return mountSysinfoTrapNames, nil
-	case SysinfoOnlyScenario:
-		return sysinfoOnlyTrapNames, nil
 	default:
 		return nil, fmt.Errorf("unsupported FS seccomp scenario %q", scenario)
 	}
@@ -68,6 +61,14 @@ func AddTrapsForScenario(spec *specs.Spec, scenario string) error {
 		spec.Linux.Seccomp = &specs.LinuxSeccomp{DefaultAction: specs.ActAllow}
 	}
 	profile := spec.Linux.Seccomp
+	if profile.DefaultAction == specs.ActNotify {
+		return fmt.Errorf("FS conflicts with OCI seccomp default notify action")
+	}
+	for _, rule := range profile.Syscalls {
+		if rule.Action == specs.ActNotify && profile.ListenerPath == "" {
+			return fmt.Errorf("FS conflicts with existing OCI seccomp notify rule")
+		}
+	}
 	if profile.ListenerPath != "" {
 		expected, _ := NotifyProfileForScenario(scenario)
 		if reflect.DeepEqual(profile, expected) {

@@ -70,6 +70,7 @@ func TestReadOnlyResourceUsesProcWorkerAndFallsBack(t *testing.T) {
 			return []byte("fallback\n"), nil
 		})
 		req := &domain.HandlerRequest{Pid: uint32(os.Getpid()), Container: container, SkipWorker: tc.skipWorker}
+		releaseDynamicViews(resourceOwnerKey(req))
 		data, err := h.snapshotData(req)
 		if err != nil || string(data) != tc.want || worker.calls != tc.wantCalls {
 			t.Fatalf("%s skip=%v: data=%q err=%v calls=%d", tc.path, tc.skipWorker, data, err, worker.calls)
@@ -77,5 +78,6 @@ func TestReadOnlyResourceUsesProcWorkerAndFallsBack(t *testing.T) {
 		if tc.path == "/proc/pressure/cpu" && worker.path != tc.path {
 			t.Fatalf("resource path = %q, want %q", worker.path, tc.path)
 		}
+		releaseDynamicViews(resourceOwnerKey(req))
 	}
 }

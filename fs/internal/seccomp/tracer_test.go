@@ -155,19 +155,21 @@ func TestProcessSyscall_unknownContainerOpenat2Continues(t *testing.T) {
 	css.AssertExpectations(t)
 }
 
-func TestProcessOpenat2UnknownHowSizeContinuesWithoutReadingMemory(t *testing.T) {
-	for _, size := range []uint64{0, 23, 25, ^uint64(0)} {
-		parser := &countingMemParser{}
-		tracer := &syscallTracer{memParser: parser}
-		req := &sysRequest{ID: 42, Data: libseccomp.ScmpNotifData{Args: []uint64{0, 1, 2, size}}}
-		resp, err := tracer.processOpenat2(req, 0, nil)
-		if err != nil || resp == nil || resp.Flags != libseccomp.NotifRespFlagContinue {
-			t.Fatalf("size %d: response = %+v, err = %v", size, resp, err)
-		}
-		if parser.stringsRead != 0 || parser.bytesRead != 0 {
-			t.Fatalf("size %d: read tracee memory", size)
-		}
+func TestProcessSyscall_unknownContainerSysinfoContinues(t *testing.T) {
+	css := &mocks.ContainerStateServiceIface{}
+	css.On("ContainerLookupById", "inner-container").Return(nil).Once()
+	tracer := &syscallTracer{
+		service: &SyscallMonitorService{css: css},
+		syscalls: map[seccompArchSyscallPair]string{
+			{archId: libseccomp.ScmpArch(1), syscallId: libseccomp.ScmpSyscall(2)}: "sysinfo",
+		},
 	}
+	req := &sysRequest{ID: 43, Data: libseccomp.ScmpNotifData{Arch: 1, Syscall: 2}}
+	resp, err := tracer.processSyscall(req, 0, "inner-container")
+	if err != nil || resp == nil || resp.Flags != libseccomp.NotifRespFlagContinue {
+		t.Fatalf("response = %#v, err = %v; want continue", resp, err)
+	}
+	css.AssertExpectations(t)
 }
 
 func Test_syscallTracer_processSetxattr_skips_value_read_when_xattr_not_allowed(t *testing.T) {

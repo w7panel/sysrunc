@@ -53,8 +53,7 @@ const (
 
 type readOnlyResource struct {
 	domain.HandlerBase
-	read      resourceReader
-	snapshots byteSnapshots
+	read resourceReader
 }
 
 type SysinfoMemory struct {
@@ -239,7 +238,7 @@ func (h *readOnlyResource) snapshotData(req *domain.HandlerRequest) ([]byte, err
 		}
 		key = resourceCgroupKey(req)
 	}
-	return h.snapshots.get(key, resourceOwnerKey(req), req.ResourceOwner,
+	return dynamicViewData(h.Path, key, resourceOwnerKey(req), req.ResourceOwner,
 		req.Offset > 0, time.Now(), resourceCacheTTL(resourceSnapshotTTL), func() ([]byte, error) {
 			if data, ok := h.readFromWorker(req); ok {
 				logged, _ := procFUSEWorkerLogged.LoadOrStore(h.Path, &sync.Once{})
@@ -253,7 +252,7 @@ func (h *readOnlyResource) snapshotData(req *domain.HandlerRequest) ([]byte, err
 }
 
 func (h *readOnlyResource) ReleaseResourceSnapshots(owner string) {
-	h.snapshots.release(owner)
+	releaseDynamicViews(owner)
 }
 
 func (h *readOnlyResource) Write(n domain.IOnodeIface, req *domain.HandlerRequest) (int, error) {

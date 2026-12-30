@@ -8,7 +8,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// NewReadOnly returns an independent, sealed memfd suitable for ADDFD.
+// NewReadOnly returns a sealed, read-only memfd for cached view data.
 // The caller owns the returned descriptor and must close it.
 func NewReadOnly(name string, data []byte, mode os.FileMode) (int, error) {
 	fd, err := unix.MemfdCreate(name, unix.MFD_CLOEXEC|unix.MFD_ALLOW_SEALING)
@@ -36,6 +36,6 @@ func NewReadOnly(name string, data []byte, mode os.FileMode) (int, error) {
 	if _, err := unix.FcntlInt(uintptr(fd), unix.F_ADD_SEALS, seals); err != nil {
 		return -1, err
 	}
-	// Reopen instead of dup: ADDFD must not grant the tracee write access.
+	// Reopen instead of dup so cache consumers cannot write through the fd.
 	return unix.Open(fmt.Sprintf("/proc/self/fd/%d", fd), unix.O_RDONLY|unix.O_CLOEXEC, 0)
 }
