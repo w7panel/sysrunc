@@ -28,3 +28,19 @@
 最终状态下再次创建临时内层 view-only Pod 和 CSI Pod，两者均 Ready 且可删除。前者真实 OCI 无 listener 和通知规则，mountinfo 同时显示基础 `/proc`、`/sys` 挂载与 14 个 `fuse sysruncfs` 子挂载，虚拟 hostname、内存和 CPU 视图可读；后者从 CSI 卷读到非空证书及密钥。原内层 rootfs PVC UID 未变，持久化标记仍可读。默认策略未修改；目标外 FS Deployment 按本次要求删除并保留 PVC。
 
 后续在不改变该 Pod 的 `sysinfo-only` 策略下，宿主更新到 revision 168，开启可选通知来源计数。当前运行状态与内外层来源的受控验证见[218 来源识别验收](notification-origin-218-validation.md)。
+
+## 2026-12-30：仅处理外层 sysinfo 与统一视图缓存
+
+本次改动提交为 `7f6d82f`。宿主隔离 release 升至 revision 169，测试镜像为 `ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc-experiment:v0.1.13-sysinfo-cache-20261230-1`，远端及运行中的 imageID digest 均为 `sha256:993c03deb48e7d0c6a29ffced56f486d39d91bd176d368e0ad0a3f609e27aee7`。安装器输出 `Done.`，宿主 FS、broker、snapshotter 均 active。目标外层 release 保持 revision 17；其余 FS Deployment 没有重新部署，PVC 保留。
+
+默认 `normal` 与显式 `sysinfo-only` 现在均只通知 `sysinfo`，Admission 和 OCI prep 拒绝旧 `mount-sysinfo`。只有来源明确为 `outer` 的通知由 FS 虚拟化；`inner_pod`、`nested_other`、`unknown` 返回 `CONTINUE`。移除 seccomp `/proc` 快路径、ADDFD 和预热；动态只读 `/proc` 与 `/sys/devices/system/cpu` 视图共用 memfd 缓存，沿用各资源原有 TTL。
+
+源码 `make test`、36 项部署 Bats、`make chart`、`make build`、相关 race 测试与 `git diff --check` 通过。相同节点、rootfs、运行时下，runc/crun 各预热 5 次、计时与 RSS 各 100 次，六项性能门槛均通过：runc wall P99 403.47→393.86 ms、CPU 中位数 194.78→186.62 ms、RSS P95 12608→14184 KiB；crun 分别为 186.17→166.52 ms、107.87→104.31 ms、12588→14184 KiB。
+
+保留原外层 PVC，先缩容到 0 并等待旧 Pod 删除，再恢复到 1。新 Pod UID 不同，持久化标记读回成功，PVC UID 不变。真实外层 OCI `config.json` 的 listener 为 `/run/sysrunc/sysfs-seccomp.sock`，唯一 `SCMP_ACT_NOTIFY` 规则为 `sysinfo`；`/proc`、`/sys` 基础挂载类型仍分别为 `proc`、`sysfs`。外层 `/proc/meminfo` 为 8 GiB、`/proc/cpuinfo` 为 4 CPU，`/sys/devices/system/cpu/online` 为 `0-3`，相关视图文件实际走 `sysruncfs`。
+
+内层原有 512 MiB/1 CPU 与 1 GiB/2 CPU 应用的 `/proc/meminfo`、`/proc/cpuinfo` 均符合限制，14 个 FUSE 子挂载恢复。临时 view-only Pod 创建、Ready、删除成功，真实内层 OCI 无 listener 和通知规则，基础 `proc`、`sysfs` 仍存在；临时 CSI Pod 创建、Ready、删除成功，证书和私钥均非空。原内层 rootfs 应用标记仍可读，PVC UID 保持不变。外层 `free` 显示 8 GiB；内层 `free` 的原生 `sysinfo` 显示宿主总内存约 64.98 GB，而内层 FUSE `/proc/meminfo` 仍显示 512 MiB。受控内层 `free` 调用期间 `inner_pod` 来源计数增加，外层调用期间 `outer` 来源计数增加；来源计数包含并发背景流量，不直接作为单次调用数。
+
+外层 Pod 重建后 IP 变化，持久化的内层 kubelet serving 证书仍含旧 IP，导致 `kubectl exec` 的 TLS 校验失败。仅在该隔离实例轮换 kubelet 证书并重启 K3s 应用容器后，`kubectl exec` 恢复；外层 Pod UID、PVC 均未再变化。此操作使应用容器重启一次，内层系统组件也随 K3s 重启，不能报告为零重启升级。
+
+宿主恢复指标观察到缓存命中、未命中及条目增长，`bypasses_total=0`。一次重启后的 10 秒窗口出现 15078 次通知、1315 CPU tick、瞬时 128 个处理中请求；拒绝数仍为 0。随后三个 10 秒窗口通知为 0、535、374 次，CPU 为 49、29、25 tick，拒绝数及采样时等待、处理中请求均为 0；累计槽位等待最大值为 7.85 ms，低于 10 ms 门槛。此短时峰值需要在更长时间和重复重建中观察，不能据此宣称长期负载下降。删除临时 Pod 后，恢复预检报告 4 个 checkpoint 容器、561 个 mount namespace、`problems=[]`。原始 CSV、指标、OCI 与运行身份均保存在仓库外。
