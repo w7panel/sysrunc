@@ -18,6 +18,13 @@ func (t *syscallTracer) process(
 	req *sysRequest,
 	fd int32,
 	cntrID string) {
+	if t.service.originAttribution {
+		origin := notifyUnknown
+		if cntr := t.service.css.ContainerLookupById(cntrID); cntr != nil {
+			origin = classifyNotifyOrigin(req.Pid, cntr.InitPid())
+		}
+		t.originCounts[origin].Add(1)
+	}
 
 	// Process the incoming syscall and obtain response for seccomp-tracee.
 	resp, err := t.processSyscall(req, fd, cntrID)

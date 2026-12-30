@@ -86,7 +86,7 @@ func prepareWithFuseAndMountMode(bundle, hook, fuseSource string, poststartMount
 	}
 	scenario := spec.Annotations["sysrunc.io/seccomp-scenario"]
 	if scenario != "" {
-		if scenario != "normal" && scenario != "mount-sysinfo" {
+		if scenario != "normal" && scenario != "mount-sysinfo" && scenario != "sysinfo-only" {
 			return fmt.Errorf("sysrunc.io/seccomp-scenario=%q is unsupported", scenario)
 		}
 		if spec.Annotations[oci.FSAnnotation] != "true" {
@@ -114,7 +114,7 @@ func prepareWithFuseAndMountMode(bundle, hook, fuseSource string, poststartMount
 	// 内部模式只由安装目录决定，不信任 Pod 输入。
 	delete(spec.Annotations, oci.ViewOnlyAnnotation)
 	if viewOnly {
-		if scenario == "mount-sysinfo" {
+		if scenario == "mount-sysinfo" || scenario == "sysinfo-only" {
 			return fmt.Errorf("sysrunc.io/seccomp-scenario=%q is unavailable in view-only FS", scenario)
 		}
 		spec.Annotations[oci.ViewOnlyAnnotation] = "true"

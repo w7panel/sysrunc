@@ -90,3 +90,24 @@ func TestMountSysinfoScenarioOnlyTrapsNeededSyscalls(t *testing.T) {
 		t.Fatal("accepted unsupported scenario")
 	}
 }
+
+func TestSysinfoOnlyScenario(t *testing.T) {
+	spec := &specs.Spec{}
+	if err := AddTrapsForScenario(spec, SysinfoOnlyScenario); err != nil {
+		t.Fatal(err)
+	}
+	want := &specs.LinuxSeccomp{
+		DefaultAction: specs.ActAllow,
+		ListenerPath:  ListenerPath,
+		Syscalls:      []specs.LinuxSyscall{{Names: []string{"sysinfo"}, Action: specs.ActNotify}},
+	}
+	if !reflect.DeepEqual(spec.Linux.Seccomp, want) {
+		t.Fatalf("unexpected sysinfo-only policy: %+v", spec.Linux.Seccomp)
+	}
+	if err := AddTrapsForScenario(spec, SysinfoOnlyScenario); err != nil {
+		t.Fatalf("scenario is not idempotent: %v", err)
+	}
+	if err := AddTrapsForScenario(spec, MountSysinfoScenario); err == nil {
+		t.Fatal("accepted conflicting scenario")
+	}
+}

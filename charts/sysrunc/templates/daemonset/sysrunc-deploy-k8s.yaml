@@ -70,6 +70,10 @@ spec:
           value: {{ $upstreamRuntime | quote }}
         - name: SYSRUNC_SNAPSHOTTER_ENABLED
           value: {{ .Values.snapshotter.enabled | quote }}
+        {{- if and (not $nested) .Values.installer.seccompOriginMetrics }}
+        - name: SYSRUNC_FS_CONFIG
+          value: "--seccomp-origin-metrics"
+        {{- end }}
         {{- if not $nested }}
         - name: SYSRUNC_ADMISSION_ENABLED
           value: {{ .Values.admission.enabled | quote }}

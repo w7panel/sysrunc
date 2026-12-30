@@ -14,8 +14,10 @@ const (
 var trapNames = []string{"mount", "umount2", "sysinfo", "openat", "openat2", "statx", "getdents64"}
 
 const MountSysinfoScenario = "mount-sysinfo"
+const SysinfoOnlyScenario = "sysinfo-only"
 
 var mountSysinfoTrapNames = []string{"mount", "umount2", "sysinfo"}
+var sysinfoOnlyTrapNames = []string{"sysinfo"}
 
 func trapNamesForScenario(scenario string) ([]string, error) {
 	switch scenario {
@@ -23,6 +25,8 @@ func trapNamesForScenario(scenario string) ([]string, error) {
 		return trapNames, nil
 	case MountSysinfoScenario:
 		return mountSysinfoTrapNames, nil
+	case SysinfoOnlyScenario:
+		return sysinfoOnlyTrapNames, nil
 	default:
 		return nil, fmt.Errorf("unsupported FS seccomp scenario %q", scenario)
 	}

@@ -33,8 +33,8 @@ import (
 	"github.com/w7panel/sysrunc/fs/internal/domain"
 	"github.com/w7panel/sysrunc/fs/internal/handler/implementations"
 	"github.com/w7panel/sysrunc/fs/internal/memfs"
-	unixIpc "github.com/w7panel/sysrunc/pkg/ipc/unix"
 	"github.com/w7panel/sysrunc/pkg/formatter"
+	unixIpc "github.com/w7panel/sysrunc/pkg/ipc/unix"
 	linuxUtils "github.com/w7panel/sysrunc/pkg/linuxUtils"
 	libpidfd "github.com/w7panel/sysrunc/pkg/pidfd"
 	"golang.org/x/sys/unix"
@@ -80,7 +80,8 @@ var monitoredSyscalls = []string{
 // Seccomp's syscall-monitoring/trapping service struct. External packages
 // will solely rely on this struct for their syscall-monitoring demands.
 type SyscallMonitorService struct {
-	uuidReader interface {
+	originAttribution bool
+	uuidReader        interface {
 		ReadUUID(context.Context, string) ([]byte, error)
 	}
 	diskstatsReader interface {
@@ -193,11 +194,23 @@ func NewSyscallMonitorService() *SyscallMonitorService {
 	return &SyscallMonitorService{}
 }
 
+// EnableOriginAttribution opts into per-notification /proc inspection.
+func (scs *SyscallMonitorService) EnableOriginAttribution() {
+	scs.originAttribution = true
+}
+
 func (scs *SyscallMonitorService) NotificationMetrics() NotificationMetrics {
 	if scs.tracer == nil || scs.tracer.seccompNotifSched == nil {
 		return NotificationMetrics{}
 	}
-	return scs.tracer.seccompNotifSched.Metrics()
+	metrics := scs.tracer.seccompNotifSched.Metrics()
+	metrics.OriginEnabled = scs.originAttribution
+	if metrics.OriginEnabled {
+		for i := range metrics.OriginCounts {
+			metrics.OriginCounts[i] = scs.tracer.originCounts[i].Load()
+		}
+	}
+	return metrics
 }
 
 // PrepareProcSnapshots builds the common read-only proc backing files after a
@@ -342,6 +355,7 @@ type syscallTracer struct {
 	seccompNotifPidTrk    *seccompNotifPidTracker           // Ensures seccomp notifs for the same pid are processed sequentially (not in parallel).
 	seccompNotifSched     *notifScheduler
 	notificationsReceived atomic.Uint64
+	originCounts          [notifyOriginCount]atomic.Uint64
 	service               *SyscallMonitorService // backpointer to syscall-monitor service
 }
 

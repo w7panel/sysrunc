@@ -826,6 +826,11 @@ func (r *recoveryRunner) writeMetrics(w io.Writer) {
 		fmt.Fprintf(w, "sysrunc_fs_seccomp_notification_slot_wait_seconds_sum %.9f\n", float64(notif.WaitNanos)/float64(time.Second))
 		fmt.Fprintf(w, "sysrunc_fs_seccomp_notification_slot_wait_seconds_count %d\n", notif.Scheduled)
 		fmt.Fprintf(w, "sysrunc_fs_seccomp_notification_slot_wait_seconds_max %.9f\n", float64(notif.MaxWaitNanos)/float64(time.Second))
+		if notif.OriginEnabled {
+			for i, origin := range seccomp.NotifyOriginNames() {
+				fmt.Fprintf(w, "sysrunc_fs_seccomp_notification_origin_total{origin=%q} %d\n", origin, notif.OriginCounts[i])
+			}
+		}
 	}
 }
 

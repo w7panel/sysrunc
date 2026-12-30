@@ -222,6 +222,7 @@ func main() {
 		cli.DurationFlag{Name: "resource-cache-ttl", Value: 200 * time.Millisecond, Usage: "resource snapshot TTL (explicit setting also overrides uptime default)"},
 		cli.BoolFlag{Name: "view-only", Usage: "only provide FUSE views; disable Sysrunc seccomp notifications"},
 		cli.BoolFlag{Name: "session-recovery", Usage: "enable same-boot recovery (requires systemd FD store or a Sysrunc FD broker, plus kernel BPF/BTF)"},
+		cli.BoolFlag{Name: "seccomp-origin-metrics", Usage: "classify notification callers as outer, inner Pod, or other nested process"},
 		cli.StringFlag{
 			Name:  "mountpoint",
 			Value: "/var/lib/sysruncfs",
@@ -409,6 +410,9 @@ func main() {
 		var fuseServerService = fuse.NewFuseServerService()
 		var containerStateService = state.NewContainerStateService()
 		var syscallMonitorService = seccomp.NewSyscallMonitorService()
+		if ctx.Bool("seccomp-origin-metrics") && !viewOnly {
+			syscallMonitorService.EnableOriginAttribution()
+		}
 		var ipcService = lifecycle.NewIpcService()
 		var mountService = mount.NewMountService()
 		if ctx.Bool("session-recovery") && !viewOnly {
