@@ -10,8 +10,13 @@ and attach the chart package to the GitHub Release. The package is written to
 `dist/charts/`. To publish a new version, update `Chart.yaml` first; its
 `version` and `appVersion` must match the Git tag.
 
-`make full` remains available for the separate ZPK and CCR publishing flow.
-It requires `ZPK_IDC_PASSWORD` and publishes the chart to `zpk.idc.w7.com`.
+`make full` 仍用于单独的 ZPK 和 CCR 发布流程。它先构建并推送镜像，
+再使用 ZPK v2 CLI 拉取 `w7panel-sysrunc` 应用、更新 Helm 内容并发布到
+`zpk.idc.w7.com`。设置 `ZPK_DOCKER_PASSWORD`（或现有的
+`ZPK_IDC_PASSWORD`）；需要其他账号、应用或仓库时分别设置
+`ZPK_DOCKER_USERNAME`、`ZPK_NAME`、`ZPK_HOST`。默认使用
+`/usr/local/bin/zpk`；该文件不存在时，按 `github-proxy-fetch` 规则从
+带 `https://gh-proxy.org/` 前缀的地址下载。可通过 `ZPK_BIN` 指定其他路径。
 
 Use the Helm release name `w7panel-sysrunc` in both the outer cluster and
 each CKM inner cluster. The installer DaemonSet is named

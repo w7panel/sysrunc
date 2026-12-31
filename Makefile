@@ -13,9 +13,9 @@ IMAGE_TAG ?= v$(VERSION)
 ALPINE_BASE_IMAGE ?= docker.cnb.cool/i0358/docker-images-chrom/alpine:3.20
 ZPK_NAME ?= w7panel-sysrunc
 ZPK_HOST ?= zpk.idc.w7.com
-ZPK_BIN ?= $(shell command -v zpk 2>/dev/null || printf '%s/dist/tools/zpk' "$(CURDIR)")
-ZPK_DOWNLOAD_URL ?= https://github.com/w7panel/w7panel-zpk/releases/download/latest/zpk_linux_amd64
-ZPK_PROXY_URL ?= https://gh-proxy.org/$(ZPK_DOWNLOAD_URL)
+ZPK_BIN ?= /usr/local/bin/zpk
+ZPK_DOWNLOAD_URL ?= https://github.com/w7panel/w7panel-zpk/releases/download/latest/zpk_linux_amd64_v2
+ZPK_PROXY_URL ?= $(if $(filter https://gh-proxy.org/%,$(ZPK_DOWNLOAD_URL)),$(ZPK_DOWNLOAD_URL),https://gh-proxy.org/$(ZPK_DOWNLOAD_URL))
 
 build: build-oci-adapter
 	mkdir -p $(BIN_DIR)
@@ -48,15 +48,15 @@ check-release:
 	@test -n "$(CHART_NAME)" && test -n "$(CHART_VERSION)" || { echo 'Chart.yaml needs name and version' >&2; exit 2; }
 	@test "$(VERSION)" = "$(CHART_VERSION)" || { echo 'VERSION must match Chart.yaml version' >&2; exit 2; }
 	@for tool in helm docker curl; do command -v "$$tool" >/dev/null || { echo "Missing $$tool" >&2; exit 2; }; done
-	@test -n "$${ZPK_IDC_PASSWORD:-$${PASSWORD:-}}" || { echo 'Set ZPK_IDC_PASSWORD or PASSWORD' >&2; exit 2; }
+	@test -n "$${ZPK_DOCKER_PASSWORD:-$${ZPK_IDC_PASSWORD:-$${PASSWORD:-}}}" || { echo 'Set ZPK_DOCKER_PASSWORD, ZPK_IDC_PASSWORD or PASSWORD' >&2; exit 2; }
 
 ensure-zpk:
-	@if ! test -x "$(ZPK_BIN)"; then \
+	@set -eu; if ! test -x "$(ZPK_BIN)"; then \
 		mkdir -p "$(dir $(ZPK_BIN))"; \
-		curl -fsSL --connect-timeout 5 --max-time 30 -o "$(ZPK_BIN).tmp" "$(ZPK_DOWNLOAD_URL)" || \
-		curl -fsSL --connect-timeout 10 --max-time 120 -o "$(ZPK_BIN).tmp" "$(ZPK_PROXY_URL)" || exit; \
+		curl -fsSL --retry 3 --connect-timeout 10 --max-time 120 -o "$(ZPK_BIN).tmp" "$(ZPK_PROXY_URL)"; \
 		chmod +x "$(ZPK_BIN).tmp" && mv "$(ZPK_BIN).tmp" "$(ZPK_BIN)"; \
 	fi
+	@"$(ZPK_BIN)" app --help >/dev/null || { echo 'ZPK_BIN must point to the v2 CLI with app support' >&2; exit 2; }
 
 package-chart: chart
 	mkdir -p $(CHART_OUTPUT)
@@ -68,14 +68,17 @@ build-image: build
 
 push-zpk: ensure-zpk
 	@test -f "$(CHART_PACKAGE)" || { echo 'Run make package-chart first' >&2; exit 2; }
-	@test -n "$${ZPK_IDC_PASSWORD:-$${PASSWORD:-}}" || { echo 'Set ZPK_IDC_PASSWORD or PASSWORD' >&2; exit 2; }
-	@zpk_config_dir=$$(mktemp -d); \
-	trap 'rm -rf "$$zpk_config_dir"' EXIT; \
-	export XDG_CONFIG_HOME="$$zpk_config_dir"; \
-	"$(ZPK_BIN)" login --username=w7admin --password="$${ZPK_IDC_PASSWORD:-$${PASSWORD}}" --host=$(ZPK_HOST) && \
-	"$(ZPK_BIN)" use $(ZPK_NAME) && \
-	"$(ZPK_BIN)" attach add --path=$(CHART_PACKAGE) --type=helm && \
-	"$(ZPK_BIN)" push
+	@test -n "$${ZPK_DOCKER_PASSWORD:-$${ZPK_IDC_PASSWORD:-$${PASSWORD:-}}}" || { echo 'Set ZPK_DOCKER_PASSWORD, ZPK_IDC_PASSWORD or PASSWORD' >&2; exit 2; }
+	@set -eu; \
+	publish_dir=$$(mktemp -d); \
+	trap 'rm -rf "$$publish_dir"' EXIT; \
+	export XDG_CONFIG_HOME="$$publish_dir/config"; \
+	mkdir -p "$$XDG_CONFIG_HOME" "$$publish_dir/helm"; \
+	tar -xzf "$(CHART_PACKAGE)" -C "$$publish_dir/helm"; \
+	"$(ZPK_BIN)" login --username="$${ZPK_DOCKER_USERNAME:-w7admin}" --password="$${ZPK_DOCKER_PASSWORD:-$${ZPK_IDC_PASSWORD:-$${PASSWORD:-}}}" --host="$(ZPK_HOST)"; \
+	"$(ZPK_BIN)" app pull "$(ZPK_NAME)" --path="$$publish_dir/app"; \
+	"$(ZPK_BIN)" app update helm --path="$$publish_dir/app" --dir="$$publish_dir/helm"; \
+	"$(ZPK_BIN)" app push --path="$$publish_dir/app" --publish
 
 .NOTPARALLEL: full
-full: check-release package-chart build-image push-zpk
+full: check-release ensure-zpk package-chart build-image push-zpk
