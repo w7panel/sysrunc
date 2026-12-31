@@ -18,12 +18,6 @@ package seccomp
 
 import (
 	"context"
-	"fmt"
-	"os"
-	"path/filepath"
-	"strconv"
-	"strings"
-	"sync"
 	"syscall"
 	"time"
 	"unsafe"
@@ -35,32 +29,6 @@ import (
 	"github.com/sirupsen/logrus"
 )
 
-// Process names that should get the virtualized sysinfo view. The names are
-// matched against /proc/<pid>/exe basename and /proc/<pid>/comm only; command
-// arguments are intentionally ignored to avoid accidental matches.
-var sysinfoVirtualizedProcessNames = []string{
-	"free",
-}
-
-const sysinfoVirtualizationCacheTTL = 2 * time.Second
-
-type sysinfoVirtualizationCacheEntry struct {
-	virtualized bool
-	expiresAt   time.Time
-}
-
-type sysinfoVirtualizationCacheKey struct {
-	pid       uint32
-	startTime uint64
-}
-
-var sysinfoVirtualizationCache = struct {
-	sync.Mutex
-	entries map[sysinfoVirtualizationCacheKey]sysinfoVirtualizationCacheEntry
-}{
-	entries: map[sysinfoVirtualizationCacheKey]sysinfoVirtualizationCacheEntry{},
-}
-
 func (t *syscallTracer) processSysinfo(
 	req *sysRequest,
 	fd int32,
@@ -70,20 +38,13 @@ func (t *syscallTracer) processSysinfo(
 	if addr == 0 {
 		return t.createErrorResponse(req.ID, syscall.EFAULT), nil
 	}
-	var mem implementations.SysinfoMemory
-	var ok bool
-	var workerErr error
-	if t.service.sysinfoMemoryReader != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		mem, ok, workerErr = t.service.sysinfoMemoryReader.ReadSysinfoMemory(ctx, cntr.ID(), req.Pid)
-		cancel()
+	// Check on every request: exec and PR_SET_NAME do not change a PID's
+	// start time. A cached name decision could hide a newly executed free.
+	if !implementations.ShouldVirtualizeSysinfoForPID(req.Pid) {
+		t.sysinfoPassthrough.Add(1)
+		return t.createContinueResponse(req.ID), nil
 	}
-	if t.service.sysinfoMemoryReader == nil || workerErr != nil {
-		if !shouldVirtualizeSysinfo(req.Pid) {
-			return t.createContinueResponse(req.ID), nil
-		}
-		mem, ok = implementations.SysinfoMemoryForPid(req.Pid)
-	}
+	mem, ok := t.sysinfoMemory(cntr, req.Pid)
 	if !ok {
 		return t.createContinueResponse(req.ID), nil
 	}
@@ -121,111 +82,41 @@ func (t *syscallTracer) processSysinfo(
 	return t.createSuccessResponse(req.ID), nil
 }
 
-func shouldVirtualizeSysinfo(pid uint32) bool {
-	startTime, hasStartTime := processStartTime(pid)
-	if hasStartTime {
-		if virtualized, ok := sysinfoVirtualizationCacheGet(pid, startTime); ok {
-			return virtualized
+// sysinfoMemory caches only the virtual memory fields. Native uptime, load and
+// process counts are still sampled for each response by unix.Sysinfo above.
+func (t *syscallTracer) sysinfoMemory(cntr domain.ContainerIface, pid uint32) (implementations.SysinfoMemory, bool) {
+	load := func() (implementations.SysinfoMemory, bool, error) {
+		var workerErr error
+		if t.service.sysinfoMemoryReader != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			t.sysinfoWorkerCalls.Add(1)
+			mem, ok, err := t.service.sysinfoMemoryReader.ReadSysinfoMemory(ctx, cntr.ID(), pid)
+			cancel()
+			if err == nil {
+				return mem, ok, nil
+			}
+			workerErr = err
 		}
+		mem, ok := implementations.SysinfoMemoryForPid(pid)
+		// A failed worker must be retried on the next request, even when the
+		// local fallback succeeds for this one.
+		return mem, ok, workerErr
 	}
-
-	exe, _ := processExe(pid)
-	exeName := filepath.Base(exe)
-	if isVirtualizedSysinfoProcess(exeName) {
-		if hasStartTime {
-			sysinfoVirtualizationCachePut(pid, startTime, true)
-		}
-		return true
-	}
-
-	comm, err := processComm(pid)
-	virtualized := err == nil && isVirtualizedSysinfoProcess(comm)
-	if hasStartTime {
-		sysinfoVirtualizationCachePut(pid, startTime, virtualized)
-	}
-	return virtualized
-}
-
-func sysinfoVirtualizationCacheGet(pid uint32, startTime uint64) (bool, bool) {
-	sysinfoVirtualizationCache.Lock()
-	defer sysinfoVirtualizationCache.Unlock()
-
-	entry, ok := sysinfoVirtualizationCache.entries[sysinfoVirtualizationCacheKey{pid: pid, startTime: startTime}]
-	if !ok {
-		return false, false
-	}
-	if time.Now().After(entry.expiresAt) {
-		delete(sysinfoVirtualizationCache.entries, sysinfoVirtualizationCacheKey{pid: pid, startTime: startTime})
-		return false, false
-	}
-	return entry.virtualized, true
-}
-
-func sysinfoVirtualizationCachePut(pid uint32, startTime uint64, virtualized bool) {
-	sysinfoVirtualizationCache.Lock()
-	defer sysinfoVirtualizationCache.Unlock()
-
-	now := time.Now()
-	for key, entry := range sysinfoVirtualizationCache.entries {
-		if now.After(entry.expiresAt) {
-			delete(sysinfoVirtualizationCache.entries, key)
-		}
-	}
-
-	sysinfoVirtualizationCache.entries[sysinfoVirtualizationCacheKey{pid: pid, startTime: startTime}] = sysinfoVirtualizationCacheEntry{
-		virtualized: virtualized,
-		expiresAt:   now.Add(sysinfoVirtualizationCacheTTL),
-	}
-}
-
-func sysinfoVirtualizationCacheReset() {
-	sysinfoVirtualizationCache.Lock()
-	defer sysinfoVirtualizationCache.Unlock()
-
-	sysinfoVirtualizationCache.entries = map[sysinfoVirtualizationCacheKey]sysinfoVirtualizationCacheEntry{}
-}
-
-func processStartTime(pid uint32) (uint64, bool) {
-	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	key, err := sysinfoViewKey(cntr, pid)
 	if err != nil {
-		return 0, false
+		t.sysinfoCache.bypasses.Add(1)
+		mem, ok, _ := load()
+		return mem, ok
 	}
-
-	stat := string(data)
-	commEnd := strings.LastIndex(stat, ")")
-	if commEnd == -1 || commEnd+2 >= len(stat) {
-		return 0, false
-	}
-
-	fields := strings.Fields(stat[commEnd+2:])
-	if len(fields) < 20 {
-		return 0, false
-	}
-
-	startTime, err := strconv.ParseUint(fields[19], 10, 64)
-	if err != nil {
-		return 0, false
-	}
-	return startTime, true
-}
-
-func isVirtualizedSysinfoProcess(processName string) bool {
-	for _, name := range sysinfoVirtualizedProcessNames {
-		if processName == name {
-			return true
+	mem, ok, _ := t.sysinfoCache.get(key, func() (implementations.SysinfoMemory, bool, error) {
+		mem, ok, err := load()
+		if err == nil {
+			after, identityErr := sysinfoViewKey(cntr, pid)
+			if identityErr != nil || after != key {
+				err = errSysinfoViewChanged
+			}
 		}
-	}
-	return false
-}
-
-func processComm(pid uint32) (string, error) {
-	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/comm", pid))
-	if err != nil {
-		return "", err
-	}
-	return strings.TrimSpace(string(data)), nil
-}
-
-func processExe(pid uint32) (string, error) {
-	return os.Readlink(fmt.Sprintf("/proc/%d/exe", pid))
+		return mem, ok, err
+	})
+	return mem, ok
 }

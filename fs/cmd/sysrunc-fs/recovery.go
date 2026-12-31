@@ -815,6 +815,12 @@ func (r *recoveryRunner) writeMetrics(w io.Writer) {
 	fmt.Fprintf(w, "sysrunc_fs_fallback_scan_candidates %d\n", fallbackScanCandidates)
 	if r.notifMetrics != nil {
 		notif := r.notifMetrics()
+		fmt.Fprintf(w, "sysrunc_fs_sysinfo_passthrough_total %d\n", notif.SysinfoPassthrough)
+		fmt.Fprintf(w, "sysrunc_fs_sysinfo_worker_requests_total %d\n", notif.SysinfoWorkerCalls)
+		fmt.Fprintf(w, "sysrunc_fs_sysinfo_cache_hits_total %d\n", notif.SysinfoCache.Hits)
+		fmt.Fprintf(w, "sysrunc_fs_sysinfo_cache_misses_total %d\n", notif.SysinfoCache.Misses)
+		fmt.Fprintf(w, "sysrunc_fs_sysinfo_cache_bypasses_total %d\n", notif.SysinfoCache.Bypasses)
+		fmt.Fprintf(w, "sysrunc_fs_sysinfo_cache_entries %d\n", notif.SysinfoCache.Entries)
 		fmt.Fprintf(w, "sysrunc_fs_seccomp_notification_waiting %d\n", notif.Waiting)
 		fmt.Fprintf(w, "sysrunc_fs_seccomp_notification_in_flight %d\n", notif.InFlight)
 		fmt.Fprintf(w, "sysrunc_fs_seccomp_notification_max_waiting %d\n", notif.MaxWaiting)

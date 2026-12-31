@@ -1,0 +1,139 @@
+package seccomp
+
+import (
+	"errors"
+	"fmt"
+	"path/filepath"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/w7panel/sysrunc/fs/internal/domain"
+	"github.com/w7panel/sysrunc/fs/internal/handler/implementations"
+	"golang.org/x/sys/unix"
+)
+
+// Match the dynamic proc view freshness window. Small syscall results stay in
+// memory; unlike a FUSE file, sysinfo has no file descriptor to hand to a reader.
+const sysinfoSnapshotTTL = 200 * time.Millisecond
+const sysinfoSnapshotCapacity = 4096
+
+var errSysinfoViewChanged = errors.New("sysinfo resource identity changed during collection")
+
+type sysinfoMemoryKey struct {
+	containerID string
+	// Container implementations are pointers. Holding the registration itself
+	// prevents reuse of its address from making an old snapshot valid again.
+	registration domain.ContainerIface
+	cgroup       string
+	cgroupDev    uint64
+	cgroupIno    uint64
+	pidnsDev     uint64
+	pidnsIno     uint64
+}
+
+func sysinfoViewKey(cntr domain.ContainerIface, pid uint32) (sysinfoMemoryKey, error) {
+	cgroup, err := unifiedCgroupPath(pid)
+	if err != nil {
+		return sysinfoMemoryKey{}, err
+	}
+	var cg, ns unix.Stat_t
+	if err := unix.Stat(filepath.Join("/sys/fs/cgroup", cgroup), &cg); err != nil {
+		return sysinfoMemoryKey{}, err
+	}
+	if err := unix.Stat(fmt.Sprintf("/proc/%d/ns/pid", pid), &ns); err != nil {
+		return sysinfoMemoryKey{}, err
+	}
+	return sysinfoMemoryKey{
+		containerID: cntr.ID(), registration: cntr, cgroup: cgroup,
+		cgroupDev: uint64(cg.Dev), cgroupIno: cg.Ino,
+		pidnsDev: uint64(ns.Dev), pidnsIno: ns.Ino,
+	}, nil
+}
+
+type sysinfoSnapshot struct {
+	memory    implementations.SysinfoMemory
+	expiresAt time.Time
+}
+
+type sysinfoMemoryCache struct {
+	mu        sync.Mutex
+	entries   map[sysinfoMemoryKey]sysinfoSnapshot
+	loading   map[sysinfoMemoryKey]chan struct{}
+	epoch     uint64
+	nextPrune time.Time
+	hits      atomic.Uint64
+	misses    atomic.Uint64
+	bypasses  atomic.Uint64
+}
+
+type SysinfoCacheMetrics struct {
+	Hits, Misses, Bypasses uint64
+	Entries                int
+}
+
+func (c *sysinfoMemoryCache) metrics() SysinfoCacheMetrics {
+	c.mu.Lock()
+	entries := len(c.entries)
+	c.mu.Unlock()
+	return SysinfoCacheMetrics{c.hits.Load(), c.misses.Load(), c.bypasses.Load(), entries}
+}
+
+func (c *sysinfoMemoryCache) get(key sysinfoMemoryKey, load func() (implementations.SysinfoMemory, bool, error)) (implementations.SysinfoMemory, bool, error) {
+	for {
+		c.mu.Lock()
+		if c.entries == nil {
+			c.entries = make(map[sysinfoMemoryKey]sysinfoSnapshot)
+			c.loading = make(map[sysinfoMemoryKey]chan struct{})
+		}
+		now := time.Now()
+		if entry, exists := c.entries[key]; exists && now.Before(entry.expiresAt) {
+			c.mu.Unlock()
+			c.hits.Add(1)
+			return entry.memory, true, nil
+		}
+		delete(c.entries, key)
+		if pending := c.loading[key]; pending != nil {
+			c.mu.Unlock()
+			<-pending
+			continue
+		}
+		if !now.Before(c.nextPrune) {
+			for k, entry := range c.entries {
+				if !now.Before(entry.expiresAt) {
+					delete(c.entries, k)
+				}
+			}
+			c.nextPrune = now.Add(time.Second)
+		}
+		pending := make(chan struct{})
+		c.loading[key] = pending
+		epoch := c.epoch
+		c.mu.Unlock()
+		c.misses.Add(1)
+		memory, ok, err := load()
+		c.mu.Lock()
+		// Never retain errors or a CONTINUE decision. Time spent in a slow
+		// worker consumes the TTL, so an old collection is not made fresh.
+		if err == nil && ok && epoch == c.epoch && time.Since(now) < sysinfoSnapshotTTL && len(c.entries) < sysinfoSnapshotCapacity {
+			c.entries[key] = sysinfoSnapshot{memory: memory, expiresAt: now.Add(sysinfoSnapshotTTL)}
+		} else {
+			c.bypasses.Add(1)
+		}
+		delete(c.loading, key)
+		close(pending)
+		c.mu.Unlock()
+		return memory, ok, err
+	}
+}
+
+func (c *sysinfoMemoryCache) release(containerID string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.epoch++ // A pending read cannot repopulate a released registration.
+	for key := range c.entries {
+		if key.containerID == containerID {
+			delete(c.entries, key)
+		}
+	}
+}

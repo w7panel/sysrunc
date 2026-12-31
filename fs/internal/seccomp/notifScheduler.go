@@ -33,12 +33,14 @@ type notifScheduler struct {
 var NotificationWaitBounds = [...]time.Duration{time.Millisecond, 5 * time.Millisecond, 10 * time.Millisecond, 50 * time.Millisecond, 100 * time.Millisecond, 500 * time.Millisecond, time.Second}
 
 type NotificationMetrics struct {
-	Waiting, InFlight               int64
-	MaxWaiting, Scheduled, Rejected uint64
-	WaitNanos, MaxWaitNanos         uint64
-	WaitBuckets                     [len(NotificationWaitBounds)]uint64
-	OriginEnabled                   bool
-	OriginCounts                    [notifyOriginCount]uint64
+	Waiting, InFlight                      int64
+	MaxWaiting, Scheduled, Rejected        uint64
+	WaitNanos, MaxWaitNanos                uint64
+	WaitBuckets                            [len(NotificationWaitBounds)]uint64
+	OriginEnabled                          bool
+	OriginCounts                           [notifyOriginCount]uint64
+	SysinfoCache                           SysinfoCacheMetrics
+	SysinfoPassthrough, SysinfoWorkerCalls uint64
 }
 
 func (s *notifScheduler) Metrics() NotificationMetrics {

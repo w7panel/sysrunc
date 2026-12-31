@@ -115,6 +115,9 @@ func (scs *SyscallMonitorService) NotificationMetrics() NotificationMetrics {
 		return NotificationMetrics{}
 	}
 	metrics := scs.tracer.seccompNotifSched.Metrics()
+	metrics.SysinfoCache = scs.tracer.sysinfoCache.metrics()
+	metrics.SysinfoPassthrough = scs.tracer.sysinfoPassthrough.Load()
+	metrics.SysinfoWorkerCalls = scs.tracer.sysinfoWorkerCalls.Load()
 	metrics.OriginEnabled = scs.originAttribution
 	if metrics.OriginEnabled {
 		for i := range metrics.OriginCounts {
@@ -182,6 +185,9 @@ type syscallTracer struct {
 	seccompNotifSched     *notifScheduler
 	notificationsReceived atomic.Uint64
 	originCounts          [notifyOriginCount]atomic.Uint64
+	sysinfoCache          sysinfoMemoryCache
+	sysinfoPassthrough    atomic.Uint64
+	sysinfoWorkerCalls    atomic.Uint64
 	service               *SyscallMonitorService // backpointer to syscall-monitor service
 }
 
@@ -319,6 +325,7 @@ func (t *syscallTracer) seccompSessionAdd(s seccompSession) {
 }
 
 func (t *syscallTracer) seccompSessionDelete(s seccompSession) {
+	t.sysinfoCache.release(s.cntrId)
 	var closeFds []int32
 
 	t.seccompSessionMu.Lock()

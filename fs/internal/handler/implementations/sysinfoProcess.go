@@ -7,9 +7,9 @@ import (
 	"strings"
 )
 
-// ShouldVirtualizeSysinfoForPID is called by the registered container's proc
-// worker. Only the free command needs the synthetic cgroup memory view; other
-// callers keep the kernel's sysinfo behavior.
+// ShouldVirtualizeSysinfoForPID is checked before worker IPC and again by the
+// worker. Only free gets synthetic memory. Never cache this decision by PID:
+// exec and PR_SET_NAME can change the match without changing the start time.
 func ShouldVirtualizeSysinfoForPID(pid uint32) bool {
 	if pid == 0 {
 		return false

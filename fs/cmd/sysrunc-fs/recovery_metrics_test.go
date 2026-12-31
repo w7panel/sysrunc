@@ -17,7 +17,8 @@ import (
 
 func TestRecoveryMetricsIncludeSeccompQueue(t *testing.T) {
 	r := &recoveryRunner{notifMetrics: func() seccomp.NotificationMetrics {
-		return seccomp.NotificationMetrics{Waiting: 2, InFlight: 128, MaxWaiting: 5, Scheduled: 9, WaitNanos: uint64(2 * time.Second), MaxWaitNanos: uint64(500 * time.Millisecond)}
+		return seccomp.NotificationMetrics{Waiting: 2, InFlight: 128, MaxWaiting: 5, Scheduled: 9, WaitNanos: uint64(2 * time.Second), MaxWaitNanos: uint64(500 * time.Millisecond),
+			SysinfoPassthrough: 17, SysinfoWorkerCalls: 3, SysinfoCache: seccomp.SysinfoCacheMetrics{Hits: 9, Misses: 3, Bypasses: 1, Entries: 2}}
 	}}
 	var out bytes.Buffer
 	r.writeMetrics(&out)
@@ -27,6 +28,12 @@ func TestRecoveryMetricsIncludeSeccompQueue(t *testing.T) {
 		"sysrunc_fs_seccomp_notification_slot_wait_seconds_count 9\n",
 		"sysrunc_fs_seccomp_notification_slot_wait_seconds_max 0.500000000\n",
 		"sysrunc_fs_view_cache_hits_total ",
+		"sysrunc_fs_sysinfo_passthrough_total 17\n",
+		"sysrunc_fs_sysinfo_worker_requests_total 3\n",
+		"sysrunc_fs_sysinfo_cache_hits_total 9\n",
+		"sysrunc_fs_sysinfo_cache_misses_total 3\n",
+		"sysrunc_fs_sysinfo_cache_bypasses_total 1\n",
+		"sysrunc_fs_sysinfo_cache_entries 2\n",
 	} {
 		if !strings.Contains(out.String(), line) {
 			t.Fatalf("missing metric %q in %s", line, out.String())
