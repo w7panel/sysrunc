@@ -34,7 +34,7 @@ Webhook 为 FS/rootfs Pod 保存原 RuntimeClass 并清空实际字段；原类�
 PVC initialization works without a rootfs annotation. The sidecar is injected
 only when that annotation contains a valid, enabled entry list.
 
-The workload webhook handles Deployments, StatefulSets, DaemonSets, ReplicationControllers, Jobs, and CronJobs. Set `sysrunc.io/rootfs-disk-size` and `sysrunc.io/rootfs-disk-storage` on the workload or its Pod template. It creates or expands a PVC, fills `sysrunc.io/rootfs-disk-volume`, and supplies a rootfs entry for each app container when no custom entry is provided. PVC shrinking is rejected. Kubernetes dry-run requests do not persist PVC changes.
+工作负载 webhook 支持 Deployment、StatefulSet、DaemonSet、ReplicationController、Job 和 CronJob。设置 `sysrunc.io/rootfs-disk-size` 时，`sysrunc.io/rootfs-disk-storage` 与 `sysrunc.io/rootfs-disk-volume` 至少填写一个：storage 指定创建 PVC 使用的存储类；只填 volume 时必须引用同 namespace 的已有 PVC，沿用其存储类（也支持没有存储类的 PVC）。两项都填时校验已有 PVC 的存储类一致；PVC 不存在时按指定 storage 创建。webhook 回填 volume，并在未提供自定义配置时为每个应用容器生成 rootfs 条目。允许扩容、拒绝缩容，dry-run 不持久化 PVC 改动。直接创建 Pod 时仍须提供 size 和已有 PVC 的 volume，storage 可省略；Pod webhook 不自动创建 PVC。
 工作负载 webhook 保留模板中的 `runtimeClassName`；未指定时使用节点默认 handler。模板只校验路由；实际 Pod 创建时才改写路由并添加就绪节点约束。
 
 ## Rootfs Rw-Layer Annotation

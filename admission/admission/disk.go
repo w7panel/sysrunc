@@ -25,8 +25,8 @@ func applyDiskPodAnnotations(pod *corev1.Pod) error {
 	if claim == "" {
 		return fmt.Errorf("%s is required on Pod templates", AnnotationRootfsDiskVolume)
 	}
-	if strings.TrimSpace(a[AnnotationRootfsDiskSize]) == "" || strings.TrimSpace(a[AnnotationRootfsDiskStorage]) == "" {
-		return fmt.Errorf("%s and %s are required", AnnotationRootfsDiskSize, AnnotationRootfsDiskStorage)
+	if size, err := resource.ParseQuantity(strings.TrimSpace(a[AnnotationRootfsDiskSize])); err != nil || size.Sign() <= 0 {
+		return fmt.Errorf("invalid %s", AnnotationRootfsDiskSize)
 	}
 	volumeName := claim
 	for _, v := range pod.Spec.Volumes {
@@ -74,10 +74,10 @@ func prepareDiskClaim(ctx context.Context, claims coreclient.PersistentVolumeCla
 		return "", fmt.Errorf("invalid %s", AnnotationRootfsDiskSize)
 	}
 	storage := strings.TrimSpace(annotations[AnnotationRootfsDiskStorage])
-	if storage == "" {
-		return "", fmt.Errorf("%s is required", AnnotationRootfsDiskStorage)
-	}
 	name := strings.TrimSpace(annotations[AnnotationRootfsDiskVolume])
+	if storage == "" && name == "" {
+		return "", fmt.Errorf("at least one of %s or %s is required", AnnotationRootfsDiskStorage, AnnotationRootfsDiskVolume)
+	}
 	createOptions := metav1.CreateOptions{}
 	updateOptions := metav1.UpdateOptions{}
 	if dryRun {
@@ -87,7 +87,7 @@ func prepareDiskClaim(ctx context.Context, claims coreclient.PersistentVolumeCla
 	if name != "" {
 		claim, err := claims.Get(ctx, name, metav1.GetOptions{})
 		if err == nil {
-			if claim.Spec.StorageClassName == nil || *claim.Spec.StorageClassName != storage {
+			if storage != "" && (claim.Spec.StorageClassName == nil || *claim.Spec.StorageClassName != storage) {
 				return "", fmt.Errorf("PVC %s uses a different storage class", name)
 			}
 			current := claim.Spec.Resources.Requests[corev1.ResourceStorage]
@@ -108,6 +108,9 @@ func prepareDiskClaim(ctx context.Context, claims coreclient.PersistentVolumeCla
 		}
 		if !errors.IsNotFound(err) {
 			return "", err
+		}
+		if storage == "" {
+			return "", fmt.Errorf("PVC %s does not exist; %s is required to create it", name, AnnotationRootfsDiskStorage)
 		}
 	}
 	if name == "" {
