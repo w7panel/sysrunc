@@ -34,7 +34,7 @@ Webhook 为 FS/rootfs Pod 保存原 RuntimeClass 并清空实际字段；原类�
 PVC initialization works without a rootfs annotation. The sidecar is injected
 only when that annotation contains a valid, enabled entry list.
 
-工作负载 webhook 支持 Deployment、StatefulSet、DaemonSet、ReplicationController、Job 和 CronJob。设置 `sysrunc.io/rootfs-disk-size` 时，`sysrunc.io/rootfs-disk-storage` 与 `sysrunc.io/rootfs-disk-volume` 至少填写一个：storage 指定创建 PVC 使用的存储类；只填 volume 时必须引用同 namespace 的已有 PVC，沿用其存储类（也支持没有存储类的 PVC）。两项都填时校验已有 PVC 的存储类一致；PVC 不存在时按指定 storage 创建。webhook 回填 volume，并在未提供自定义配置时为每个应用容器生成 rootfs 条目。允许扩容、拒绝缩容，dry-run 不持久化 PVC 改动。直接创建 Pod 时仍须提供 size 和已有 PVC 的 volume，storage 可省略；Pod webhook 不自动创建 PVC。
+工作负载 webhook 支持 Deployment、StatefulSet、DaemonSet、ReplicationController、Job 和 CronJob。设置 `sysrunc.io/rootfs-disk-size` 时，`sysrunc.io/rootfs-disk-storage` 与 `sysrunc.io/rootfs-disk-volume` 至少填写一个：storage 指定创建 PVC 使用的存储类；只填 volume 时必须引用同 namespace 的已有 PVC，沿用其存储类（也支持没有存储类的 PVC）。两项都填时校验已有 PVC 的存储类一致；PVC 不存在时按指定 storage 创建。webhook 回填 volume，并在未提供自定义配置时为每个应用容器生成 rootfs 条目。允许扩容、拒绝缩容，dry-run 不持久化 PVC 改动。直接创建 Pod 时使用相同的 size 与 storage/volume 规则；Pod webhook 在完整验证后创建或复用 PVC，dry-run 使用 Kubernetes DryRunAll，不持久化卷。控制器生成的子 Pod、ReplicaSet 和 Job 复用上层已准备的 PVC，不在重建或调整副本数时重复扩缩容。Pod 删除后要复用自动创建的卷，应保留并填写回填的 volume 名称；再次提交不带 volume 的新 Pod 会申请新卷。
 工作负载 webhook 保留模板中的 `runtimeClassName`；未指定时使用节点默认 handler。模板只校验路由；实际 Pod 创建时才改写路由并添加就绪节点约束。
 
 ## Rootfs Rw-Layer Annotation
@@ -180,7 +180,7 @@ Important flags:
 
 When `--bootstrap-webhook=true`, one elected replica manages certificate resources and webhook configuration. All replicas wait for and refresh the serving TLS certificate from the configured Secret.
 
-Webhook 匹配带 Sysrunc 注解的 Pod CREATE 请求，使用 `failurePolicy: Fail`、`sideEffects: None`、`reinvocationPolicy: IfNeeded` 和 10 秒超时。
+Webhook 匹配带 Sysrunc 注解的 Pod CREATE 请求，使用 `failurePolicy: Fail`、`sideEffects: NoneOnDryRun`、`reinvocationPolicy: IfNeeded` 和 10 秒超时。
 
 ## Sandbox Image
 

@@ -51,7 +51,7 @@ func TestBuildMutatingWebhookConfiguration_setsExactRulesAndMatchCondition(t *te
 	entry := webhook.Webhooks[0]
 	require.Equal(t, "pod.sysrunc.io", entry.Name)
 	require.Equal(t, []string{"v1"}, entry.AdmissionReviewVersions)
-	require.Equal(t, admissionv1.SideEffectClassNone, *entry.SideEffects)
+	require.Equal(t, admissionv1.SideEffectClassNoneOnDryRun, *entry.SideEffects)
 	require.Equal(t, admissionv1.Fail, *entry.FailurePolicy)
 	require.Equal(t, admissionv1.IfNeededReinvocationPolicy, *entry.ReinvocationPolicy)
 	require.Equal(t, int32(10), *entry.TimeoutSeconds)

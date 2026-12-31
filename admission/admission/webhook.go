@@ -33,7 +33,7 @@ func BuildMutatingWebhookConfiguration(config WebhookConfig) (*admissionregistra
 	port := config.ServicePort
 	failurePolicy := admissionregistrationv1.Fail
 	reinvocationPolicy := admissionregistrationv1.IfNeededReinvocationPolicy
-	sideEffects := admissionregistrationv1.SideEffectClassNone
+	sideEffects := admissionregistrationv1.SideEffectClassNoneOnDryRun
 	workloadSideEffects := admissionregistrationv1.SideEffectClassNoneOnDryRun
 	timeoutSeconds := int32(10)
 	return &admissionregistrationv1.MutatingWebhookConfiguration{

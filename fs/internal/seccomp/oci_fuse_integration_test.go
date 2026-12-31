@@ -37,6 +37,7 @@ const ociFuseProbe = `#define _GNU_SOURCE
 #include <sys/ioctl.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <errno.h>
 #include <sched.h>
 #include <sys/socket.h>
@@ -82,7 +83,16 @@ int main(int argc, char **argv) {
         if (failures) { fprintf(stderr, "sysfs passthrough failed: %d/10\n", failures); return 37; }
     }
     if (argc > 1 && strcmp(argv[1], "foreground-sysfs") == 0) {
-        if (umount2("/sys", MNT_DETACH) != -1 || errno != EBUSY) return 36;
+        // mount/umount2 走原生内核；新挂载不会自动复制已有 FUSE 子挂载。
+        pid_t child = fork();
+        if (child < 0) return 36;
+        if (child == 0) {
+            if (unshare(CLONE_NEWNS) || mount(NULL, "/", NULL, MS_REC|MS_PRIVATE, NULL) ||
+                umount2("/sys", MNT_DETACH)) _exit(36);
+            _exit(0);
+        }
+        int status = 0;
+        if (waitpid(child, &status, 0) != child || !WIFEXITED(status) || WEXITSTATUS(status)) return 36;
         struct statfs before, after, clone;
         if (statfs("/sys/fs/cgroup", &before)) return 30;
         const char *target = "/dev/sysrunc-readonly-sysfs";
@@ -100,7 +110,10 @@ int main(int argc, char **argv) {
         if (statfs("/sys/fs/cgroup", &after) || before.f_flags != after.f_flags) return 33;
         if (access("/dev/sysrunc-readonly-sysfs/class/net/nested-lo", F_OK) ||
             access("/dev/sysrunc-readonly-sysfs/class/net/lo", F_OK) == 0) return 42;
-        if (check("/dev/sysrunc-readonly-sysfs/devices/system/cpu/online")) return 34;
+        if (statfs(target, &clone) || clone.f_type != 0x62656572) return 34;
+        FILE *online = fopen("/dev/sysrunc-readonly-sysfs/devices/system/cpu/online", "r");
+        if (!online || fgetc(online) == EOF) return 34;
+        fclose(online);
         if (umount2(target, MNT_DETACH) || rmdir(target)) {
             perror("remove readonly sysfs mount"); return 35;
         }
@@ -160,7 +173,7 @@ int main(int argc, char **argv) {
         ssize_t size = readlink(path, link, sizeof(link) - 1);
         if (size < 0 || size >= (ssize_t)sizeof(link) - 1) return 22;
         link[size] = 0;
-        if (!!strstr(link, "memfd:sysrunc-hostname") == journald) {
+        if (strcmp(link, "/proc/sys/kernel/hostname") != 0) {
             fprintf(stderr, "unexpected hostname FD for %s: %s\n", argv[1], link);
             return 23;
         }
@@ -626,14 +639,20 @@ func testOCIRealFuseContainerd(t *testing.T, binDir string) {
 			}
 			outputDir := t.TempDir()
 			id := fmt.Sprintf("containerd-proof-%d-%d", i, time.Now().UnixNano())
-			args := []string{"--address", address, "run", "--rm", "--rootfs", "--runc-binary", filepath.Join(binDir, "sysrunc-oci-runtime"),
+			runtimeLog := filepath.Join(outputDir, "adapter.stderr")
+			launcher := filepath.Join(outputDir, "runtime")
+			if err := os.WriteFile(launcher, []byte(fmt.Sprintf("#!/bin/sh\nexec %q \"$@\" 2>>%q\n", filepath.Join(binDir, "sysrunc-oci-runtime"), runtimeLog)), 0755); err != nil {
+				t.Fatal(err)
+			}
+			args := []string{"--address", address, "run", "--rm", "--rootfs", "--runc-binary", launcher, "--with-ns", "cgroup:",
 				"--annotation", "sysrunc.io/fs=true", "--mount", "type=bind,src=" + outputDir + ",dst=/proof-output,options=rbind:rw",
 				rootfs, id, "/bin/probe"}
 			run := exec.Command("ctr", args...)
 			run.Env = append(os.Environ(), "SYSRUNC_OCI_RUNTIME=")
 			if out, err := run.CombinedOutput(); err != nil {
 				logData, _ := os.ReadFile(logPath)
-				t.Fatalf("containerd shim run: %v: %s\ncontainerd log:\n%s", err, out, logData)
+				runtimeErrors, _ := os.ReadFile(runtimeLog)
+				t.Fatalf("containerd shim run: %v: %s\nadapter stderr:\n%s\ncontainerd log:\n%s", err, out, runtimeErrors, logData)
 			}
 			data, err := os.ReadFile(filepath.Join(outputDir, "result"))
 			if err != nil || string(data) != "containerd-real-fuse-ok\n" {

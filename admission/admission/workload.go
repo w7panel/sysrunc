@@ -82,9 +82,15 @@ func (m *Mutator) MutateWorkload(ctx context.Context, raw []byte, resourceName, 
 	if m.pvcs == nil {
 		return nil, fmt.Errorf("PVC client unavailable")
 	}
-	name, err := prepareDiskClaim(ctx, m.pvcs.PersistentVolumeClaims(namespace), template.Annotations, dryRun)
-	if err != nil {
-		return nil, err
+	name := strings.TrimSpace(template.Annotations[AnnotationRootfsDiskVolume])
+	// Deployment 的 ReplicaSet、CronJob 的 Job 继承已准备的卷。
+	// 子控制器更新副本数时不能拿旧模板 size 再次扩缩 PVC。
+	if metav1.GetControllerOf(&workload.Metadata) == nil || name == "" {
+		var err error
+		name, err = prepareDiskClaim(ctx, m.pvcs.PersistentVolumeClaims(namespace), template.Annotations, dryRun)
+		if err != nil {
+			return nil, err
+		}
 	}
 	template.Annotations[AnnotationRootfsDiskVolume] = name
 	if workload.Metadata.Annotations == nil {

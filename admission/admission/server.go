@@ -96,7 +96,7 @@ func (s *Server) patch(r *http.Request, request *admissionv1.AdmissionRequest) (
 		if err := json.Unmarshal(request.Object.Raw, &pod); err != nil {
 			return nil, err
 		}
-		mutated, err := s.mutator.Mutate(r.Context(), &pod)
+		mutated, err := s.mutator.mutatePodWithDisk(r.Context(), &pod, request.Namespace, request.DryRun != nil && *request.DryRun)
 		if err != nil {
 			return nil, err
 		}

@@ -58,7 +58,7 @@ while ! "$crictl" --runtime-endpoint "unix://$socket" --image-endpoint "unix://$
   sleep 1
 done
 printf 'CRI available: %s\n' "$socket"
-# 用实际目标进程解析 PATH，并经正式工具代理默认及 crun handler。
+# 用实际目标进程解析 PATH，仅代理默认 handler，第三方 crun 保持原样。
 cp "$proof_dir/info.json" "$proof_dir/before-info.json"
 "$bin_dir/sysrunc-runtime-config" --multi --pid "$pid" --config "$proof_dir/config.toml" --wrapper "$proof_dir/bin/sysrunc-oci-runtime" --format routes >"$proof_dir/routes.json"
 python3 - "$proof_dir" <<'PYTEST'
@@ -67,9 +67,12 @@ p=pathlib.Path(sys.argv[1]); state=json.loads((p/'routes.json').read_text())
 assert state['defaultHandler']=='runc'
 assert {route['handler'] for route in state['routes']}=={'runc','crun'}
 for route in state['routes']:
+    if not route['wrapper']:
+        continue
     wrapper=pathlib.Path(route['wrapper'])
     shutil.copy2(p/'bin/sysrunc-oci-runtime',wrapper)
     wrapper.with_name(wrapper.name+'.runtime').write_text(route['upstream']+'\n')
+    wrapper.with_name(wrapper.name+'.routes').write_text(json.dumps(state))
 PYTEST
 "$bin_dir/sysrunc-runtime-config" --multi --pid "$pid" --config "$proof_dir/config.toml" --wrapper "$proof_dir/bin/sysrunc-oci-runtime" --state "$proof_dir/routes.json" --format config >"$proof_dir/config.new"
 kill "$pid"
@@ -89,10 +92,15 @@ after=json.loads((p/'info.json').read_text())['config']['containerd']
 assert before['defaultRuntimeName']==after['defaultRuntimeName']=='runc'
 assert 'sysrunc' not in after['runtimes']
 routes={route['handler']:route for route in json.loads((p/'routes.json').read_text())['routes']}
-for handler in ('runc','crun'):
-    assert after['runtimes'][handler]['options']['BinaryName']==routes[handler]['wrapper']
-    assert pathlib.Path(routes[handler]['wrapper']+'.runtime').read_text().strip()==routes[handler]['upstream']
-print('CRI_DEFAULT_RUNC_AND_CRUN_WRAPPED')
+assert after['runtimes']['runc']['options']['BinaryName']==routes['runc']['wrapper']
+assert pathlib.Path(routes['runc']['wrapper']+'.routes').exists()
+# containerd 配置重载会将空注解列表从 null 规范化为 []。
+for runtime in (before['runtimes']['crun'],after['runtimes']['crun']):
+    for field in ('ContainerAnnotations','PodAnnotations'):
+        runtime[field]=runtime.get(field) or []
+assert before['runtimes']['crun']==after['runtimes']['crun'], (before['runtimes']['crun'],after['runtimes']['crun'])
+assert routes['crun']['wrapper']==''
+print('CRI_DEFAULT_WRAPPED_THIRD_PARTY_PRESERVED')
 PYTEST
 
 mkdir -p "$proof_dir/image/bin" "$proof_dir/image/proc" "$proof_dir/image/sys" "$proof_dir/image/dev" "$proof_dir/image/tmp"
@@ -165,7 +173,15 @@ for handler in runc crun; do
   if [ "$handler" = runc ]; then
     sandbox_id=$("$crictl" --timeout 30s --runtime-endpoint "unix://$socket" --image-endpoint "unix://$socket" runp "$proof_dir/pod.json")
   else
-    sandbox_id=$("$crictl" --timeout 30s --runtime-endpoint "unix://$socket" --image-endpoint "unix://$socket" runp --runtime "$handler" "$proof_dir/pod.json")
+    # 模拟 admission：FS Pod 清空 RuntimeClass，默认 dispatcher 按注解选 crun。
+    python3 - "$proof_dir/pod.json" <<'PYROUTE'
+import json,pathlib,sys
+p=pathlib.Path(sys.argv[1]);pod=json.loads(p.read_text())
+pod['annotations']['sysrunc.io/original-runtimeclass']='crun'
+pod['annotations']['sysrunc.io/upstream-handler']='crun'
+p.write_text(json.dumps(pod))
+PYROUTE
+    sandbox_id=$("$crictl" --timeout 30s --runtime-endpoint "unix://$socket" --image-endpoint "unix://$socket" runp "$proof_dir/pod.json")
   fi
   container_id=$("$crictl" --timeout 30s --runtime-endpoint "unix://$socket" --image-endpoint "unix://$socket" create "$sandbox_id" "$proof_dir/container.json" "$proof_dir/pod.json")
   "$crictl" --timeout 30s --runtime-endpoint "unix://$socket" --image-endpoint "unix://$socket" start "$container_id" >/dev/null

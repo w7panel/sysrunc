@@ -5,7 +5,7 @@ description: 验证 OCI adapter 的运行时选择、宿主与内层 K3s 安装�
 
 # Sysrunc 运行时验收
 
-main 合并后的现场结果及未通过项见 [218 main 验收](references/main-218-validation.md)。
+main 合并后的现场结果及未通过项见 [218 main 验收](references/main-218-validation.md)；后续修复及存储扩容边界见 [三个问题复查](references/main-218-followup.md)。
 
 218 内层 shim 代理实验的现场摘要见[内层 shim 代理验收](references/inner-shim-proxy-218-validation.md)。
 

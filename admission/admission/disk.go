@@ -63,6 +63,44 @@ rootfs:
 	return nil
 }
 
+// mutatePodWithDisk validates the complete Pod before provisioning its disk.
+// Mutate remains a pure transformation for templates and unit callers.
+func (m *Mutator) mutatePodWithDisk(ctx context.Context, pod *corev1.Pod, namespace string, dryRun bool) (*corev1.Pod, error) {
+	copy := pod.DeepCopy()
+	a := copy.Annotations
+	if strings.TrimSpace(a[AnnotationRootfsDiskSize]) == "" && strings.TrimSpace(a[AnnotationRootfsDiskStorage]) == "" && strings.TrimSpace(a[AnnotationRootfsDiskVolume]) == "" {
+		return m.Mutate(ctx, copy)
+	}
+	// 控制器模板已由 workload webhook 准备 PVC。子 Pod 重建不重新
+	// 扩缩卷；否则外部扩容后，旧模板里的 size 会被误判为缩容。
+	if metav1.GetControllerOf(copy) != nil && strings.TrimSpace(a[AnnotationRootfsDiskVolume]) != "" {
+		return m.Mutate(ctx, copy)
+	}
+	if namespace == "" {
+		namespace = copy.Namespace
+	}
+	if namespace == "" {
+		return nil, fmt.Errorf("namespace is required for system disk")
+	}
+	if strings.TrimSpace(a[AnnotationRootfsDiskVolume]) == "" {
+		if strings.TrimSpace(a[AnnotationRootfsDiskStorage]) == "" {
+			return nil, fmt.Errorf("at least one of %s or %s is required", AnnotationRootfsDiskStorage, AnnotationRootfsDiskVolume)
+		}
+		a[AnnotationRootfsDiskVolume] = "disk-" + rand.String(10)
+	}
+	mutated, err := m.Mutate(ctx, copy)
+	if err != nil {
+		return nil, err
+	}
+	if m.pvcs == nil {
+		return nil, fmt.Errorf("PVC client unavailable")
+	}
+	if _, err := prepareDiskClaim(ctx, m.pvcs.PersistentVolumeClaims(namespace), mutated.Annotations, dryRun); err != nil {
+		return nil, err
+	}
+	return mutated, nil
+}
+
 // prepareDiskClaim validates or creates the claim before publishing its name in
 // the workload template. Kubernetes handles supported PVC expansion natively.
 func prepareDiskClaim(ctx context.Context, claims coreclient.PersistentVolumeClaimInterface, annotations map[string]string, dryRun bool) (string, error) {
