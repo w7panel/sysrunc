@@ -74,9 +74,8 @@ spec:
         {{- if and (not $nested) .Values.installer.seccompOriginMetrics }}
           {{- $fsConfig = append $fsConfig "--seccomp-origin-metrics" }}
         {{- end }}
-        {{- if and (not $nested) .Values.installer.shimProxy }}
-          {{- $fsConfig = append $fsConfig "--shim-proxy" }}
-        {{- end }}
+        - name: SYSRUNC_SHIM_PROXY_ENABLED
+          value: {{ and (not $nested) .Values.installer.shimProxy | quote }}
         {{- if $fsConfig }}
         - name: SYSRUNC_FS_CONFIG
           value: {{ join " " $fsConfig | quote }}

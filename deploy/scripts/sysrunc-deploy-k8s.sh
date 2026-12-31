@@ -37,6 +37,16 @@ sysrunc_version=$(echo "$SYSRUNC_VERSION" | sed '/-[0-9]/!s/.*/&-0/')
 
 # Optional extra arguments for the Sysrunc systemd units.
 SYSRUNC_FS_CONFIG="${SYSRUNC_FS_CONFIG:-}"
+# 兼容旧 Chart 的 FS 参数；代理现在由独立服务承担。
+sysrunc_shim_proxy_enabled="${SYSRUNC_SHIM_PROXY_ENABLED:-false}"
+case " $SYSRUNC_FS_CONFIG " in
+ *" --shim-proxy "*)
+  sysrunc_shim_proxy_enabled="${SYSRUNC_SHIM_PROXY_ENABLED:-true}"
+  SYSRUNC_FS_CONFIG="$(printf '%s' "$SYSRUNC_FS_CONFIG" | sed -E 's/(^|[[:space:]])--shim-proxy([[:space:]]|$)/\1\2/g; s/^[[:space:]]+//; s/[[:space:]]+$//')"
+  ;;
+esac
+case "$sysrunc_shim_proxy_enabled" in true|false) ;; *) echo 'invalid SYSRUNC_SHIM_PROXY_ENABLED' >&2; exit 1 ;; esac
+
 sysrunc_upstream_runtime="${SYSRUNC_OCI_UPSTREAM_RUNTIME:-}"
 SYSRUNC_ADMISSION_NAMESPACE="${SYSRUNC_ADMISSION_NAMESPACE:-${POD_NAMESPACE:-kube-system}}"
 SYSRUNC_ADMISSION_WEBHOOK_NAME="${SYSRUNC_ADMISSION_WEBHOOK_NAME:-sysrunc-webhook-mutator}"
@@ -89,6 +99,7 @@ function copy_sysrunc_to_host() {
 	# current executable is mapped by a running Sysrunc service.
 	install_host_binary "${artifacts_dir}/sysrunc-fs" "${host_bin}/sysrunc-fs"
 	install_host_binary "${artifacts_dir}/sysrunc-fd-broker" "${host_bin}/sysrunc-fd-broker"
+	install_host_binary "${artifacts_dir}/sysrunc-shim-proxy" "${host_bin}/sysrunc-shim-proxy"
 	install_host_binary "${artifacts_dir}/sysrunc" "${host_bin}/sysrunc"
 	for name in sysrunc-runtime-config sysrunc-oci-runtime sysrunc-oci-prep sysrunc-oci-hook; do
 		install_host_binary "${artifacts_dir}/${name}" "${host_bin}/${name}"
@@ -156,6 +167,7 @@ function rm_sysrunc_from_host() {
 	[[ ! -s "$sysrunc_route_state" ]] || retain_oci_wrappers=true
 	rm -f "${host_bin}/sysrunc-fs"
 	rm -f "${host_bin}/sysrunc-fd-broker"
+	rm -f "${host_bin}/sysrunc-shim-proxy"
 	rm -f "${host_bin}/sysrunc"
 	rm -f "${host_bin}/sysrunc-runtime-config"
 	if [[ "$retain_oci_wrappers" == false ]]; then
@@ -205,8 +217,18 @@ function copy_sysrunc_config_to_host() {
 	else
 		rm -f "${host_systemd}/sysrunc-snapshotter.service"
 	fi
-	systemctl daemon-reload
-	systemctl enable sysrunc.service || true
+ if [[ "$sysrunc_shim_proxy_enabled" == "true" ]]; then
+  cp "${sysrunc_artifacts}/systemd/sysrunc-shim-proxy.service" "${host_systemd}/sysrunc-shim-proxy.service"
+ else
+  systemctl stop sysrunc-shim-proxy.service || true
+  systemctl disable sysrunc-shim-proxy.service || true
+  rm -f "${host_systemd}/sysrunc-shim-proxy.service"
+ fi
+ systemctl daemon-reload
+ if [[ "$sysrunc_shim_proxy_enabled" == "true" ]]; then
+  systemctl enable sysrunc-shim-proxy.service || die "cannot enable shim proxy"
+ fi
+ systemctl enable sysrunc.service || true
 	systemctl enable sysrunc-fs.service || true
 	systemctl enable sysrunc-fd-broker.service || true
 	if [[ "${sysrunc_snapshotter_enabled}" == "true" ]]; then
@@ -215,6 +237,9 @@ function copy_sysrunc_config_to_host() {
 }
 
 function rm_systemd_units_from_host() {
+ systemctl stop sysrunc-shim-proxy.service || true
+ systemctl disable sysrunc-shim-proxy.service || true
+ rm -f "${host_systemd}/sysrunc-shim-proxy.service"
 	systemctl stop sysrunc-fd-broker.service || true
 	systemctl disable sysrunc-fd-broker.service || true
 	rm -f "${host_etc}/needrestart/conf.d/sysrunc-fd-broker.conf"
@@ -232,7 +257,10 @@ function start_sysrunc() {
 	# The wrapper can remain active when a wanted component fails. Do not
 	# report an upgrade as successful or refresh Pods without a working FS.
 	systemctl is-active --quiet sysrunc-fd-broker.service || die "sysrunc FD broker did not start"
-	systemctl is-active --quiet sysrunc-fs.service || die "sysrunc-fs did not start"
+ systemctl is-active --quiet sysrunc-fs.service || die "sysrunc-fs did not start"
+ if [[ "$sysrunc_shim_proxy_enabled" == "true" ]]; then
+  systemctl is-active --quiet sysrunc-shim-proxy.service || die "sysrunc shim proxy did not start"
+ fi
 	if [[ "${sysrunc_snapshotter_enabled}" == "true" ]]; then
 		systemctl is-active --quiet sysrunc-snapshotter.service || die "sysrunc snapshotter did not start"
 	fi
@@ -667,7 +695,7 @@ function is_sysrunc_upgraded() {
 function is_sysrunc_artifact_changed() {
 	local artifacts_dir name source installed source_hash installed_hash changed=false
 	artifacts_dir=$(get_artifacts_dir)
-	local names=(sysrunc-runtime-config sysrunc sysrunc-fs sysrunc-fd-broker sysrunc-admission sysrunc-oci-runtime sysrunc-oci-prep sysrunc-oci-hook)
+	local names=(sysrunc-runtime-config sysrunc sysrunc-fs sysrunc-shim-proxy sysrunc-fd-broker sysrunc-admission sysrunc-oci-runtime sysrunc-oci-prep sysrunc-oci-hook)
 	if [[ "${sysrunc_snapshotter_enabled}" == "true" ]]; then
 		names+=(sysrunc-snapshotter)
 	fi
@@ -701,7 +729,7 @@ function is_sysrunc_unit_changed() {
 	local -a names=(sysrunc.service sysrunc-fs.service sysrunc-fd-broker.service)
 	render_dir=$(mktemp -d) || die "cannot prepare Sysrunc unit comparison"
 	mkdir -p "$render_dir/systemd" || die "cannot prepare Sysrunc unit comparison"
-	for name in "${names[@]}" sysrunc-snapshotter.service; do
+	for name in "${names[@]}" sysrunc-snapshotter.service sysrunc-shim-proxy.service; do
 		cp "${sysrunc_artifacts}/systemd/${name}" "$render_dir/systemd/${name}" ||
 			die "cannot render Sysrunc unit ${name}"
 	done
@@ -712,8 +740,13 @@ function is_sysrunc_unit_changed() {
 	elif [[ -e "${host_systemd}/sysrunc-snapshotter.service" ]]; then
 		changed=true
 	fi
-	for name in "${names[@]}"; do
-		if [[ ! -f "${host_systemd}/$name" ]]; then
+ if [[ "$sysrunc_shim_proxy_enabled" == "true" ]]; then
+  names+=(sysrunc-shim-proxy.service)
+ elif [[ -e "${host_systemd}/sysrunc-shim-proxy.service" ]]; then
+  changed=true
+ fi
+ for name in "${names[@]}"; do
+  if [[ ! -f "${host_systemd}/$name" ]]; then
 			echo "Sysrunc unit $name is not installed; updating."
 			changed=true
 			continue

@@ -23,14 +23,16 @@ type Server struct {
 	closed   sync.Once
 }
 
-// Start exposes a socket only when the host FS explicitly enables this
-// experiment. The parent directory remains root-only; the socket itself is
+// Start exposes the host proxy socket. The parent directory remains root-only; the socket itself is
 // world-connectable because the outer container root has a shifted host UID.
 // Every request is checked against a registered outer container and its peer
 // credentials before any process is started.
 func Start(allowed func(int) bool) (*Server, error) {
 	if allowed == nil {
 		return nil, fmt.Errorf("shim proxy requires peer validation")
+	}
+	if err := os.MkdirAll(filepath.Dir(SocketDir), 0o700); err != nil {
+		return nil, err
 	}
 	if err := os.MkdirAll(SocketDir, 0o711); err != nil {
 		return nil, err
@@ -208,7 +210,7 @@ func spawnShim(ctx context.Context, peerPID int, request Request) Response {
 }
 
 // RunSpawn is entered in a fresh host process. It moves the upstream shim
-// outside sysrunc-fs.service's cgroup before joining the inner node namespaces.
+// outside sysrunc-shim-proxy.service's cgroup before joining the inner node namespaces.
 // Existing shims therefore survive an FS service restart and keep reaping
 // their own container processes.
 func RunSpawn(args []string) error {
@@ -225,7 +227,7 @@ func RunSpawn(args []string) error {
 	// The shim must remain inside the delegated outer container cgroup so
 	// upstream runc can populate its nested Pod cgroups. Moving the launcher
 	// here does not copy the outer process's seccomp filter and also keeps it
-	// outside sysrunc-fs.service for FS restart survival.
+	// outside sysrunc-shim-proxy.service for proxy restart survival.
 	peerCgroup, err := cgroupPath(pid)
 	if err != nil || !strings.HasPrefix(peerCgroup, "/kubepods") || strings.Contains(peerCgroup, "..") {
 		return fmt.Errorf("invalid outer shim cgroup %q: %v", peerCgroup, err)

@@ -133,6 +133,13 @@ func TestHookRecoversOptedInK3sShimAfterCreate(t *testing.T) {
 	}
 	var calls []string
 	if err := runWithOps(bytes.NewReader(state), fsOps{
+		registerProxy: func(pid int) error {
+			if pid != os.Getpid() {
+				t.Fatal("wrong proxy identity")
+			}
+			calls = append(calls, "proxy")
+			return nil
+		},
 		recoverShim: func(_ *specs.Spec, _ int) error { calls = append(calls, "recover"); return nil },
 		preRegister: func(_ *specs.Spec, _ string) error { calls = append(calls, "pre-register"); return nil },
 		register:    func(_ *specs.Spec, _ string, _ int, _ uint64) error { calls = append(calls, "register"); return nil },
@@ -140,7 +147,7 @@ func TestHookRecoversOptedInK3sShimAfterCreate(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if got := fmt.Sprint(calls); got != "[pre-register register]" {
+	if got := fmt.Sprint(calls); got != "[pre-register register proxy]" {
 		t.Fatalf("hook order = %s", got)
 	}
 	if err := runWithOps(bytes.NewReader(state), fsOps{
@@ -148,8 +155,17 @@ func TestHookRecoversOptedInK3sShimAfterCreate(t *testing.T) {
 	}, "--recover-shim"); err != nil {
 		t.Fatal(err)
 	}
-	if got := fmt.Sprint(calls); got != "[pre-register register recover]" {
+	if got := fmt.Sprint(calls); got != "[pre-register register proxy recover]" {
 		t.Fatalf("hook order = %s", got)
+	}
+	var rolledBack bool
+	if err := runWithOps(bytes.NewReader(state), fsOps{
+		preRegister:   func(*specs.Spec, string) error { return nil },
+		register:      func(*specs.Spec, string, int, uint64) error { return nil },
+		registerProxy: func(int) error { return fmt.Errorf("identity storage unavailable") },
+		unregister:    func(string, int, uint64) error { rolledBack = true; return nil },
+	}); err == nil || !rolledBack {
+		t.Fatalf("proxy registration failure did not roll back FS registration: %v, %v", err, rolledBack)
 	}
 	delete(spec.Annotations, "sysrunc.io/inner-shim-proxy")
 	data, err = json.Marshal(spec)

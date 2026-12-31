@@ -147,3 +147,17 @@ CSI 日志确认 `ControllerExpandVolume` 与 `NodeExpandVolume` 成功。未执
 本轮应用与内层测试 Pod 已清理，全部 PVC 保留且 UID 集合一致。外层仍为原 UID、3/3 Ready、restart 0；本轮 installer/admission 无新增重启。清理后的恢复预检 `checkpoint_containers=4`、`known_mount_paths=4`、`problems=[]`。
 
 原始证据保存在仓库外：`installer.log`、`host-details.txt`、各测试 Pod 的 OCI JSON、`validate.log`、`rootfs-pods-live.json`、`rootfs-app-oci.json`、`inner-events.json`、`inner-shim.txt`、`finish.log`、`preflight-final.json`。Helm values 含现场配置，只保存于仓库外，不提交。
+
+## 7. shim 代理的外层停止生命周期验收（2026-12-31）
+
+现场已安装 chart/appVersion 1.0.8，宿主 FS 启用 `--shim-proxy`，snapshotter active。本次未发布镜像、升级 release 或重启共享 FS，仅将已有隔离 K3s Deployment 从 1 缩容到 0，确认退出后恢复为 1；所有 PVC 保留。
+
+- 停止前新建内层 FS 探针，128Mi 限额对应 `MemTotal: 131072 kB`，应用进程和其代理 shim 均为 `Seccomp: 0`。宿主检查确认应用 cgroup 位于外层容器 cgroup 之下，shim 进入外层 PID namespace。
+- 记录外层容器 cgroup 及其子树的 84 个进程，保存 PID 与启动时间，避免 PID 重用造成误判。缩容后首次零残留采样约为 6.77 秒：84 个原进程全部退出，整个 cgroup 子树无剩余进程；随后持续停止 30 秒，再次检查仍为零。外层 Pod 对象已删除。
+- 恢复副本后，外层新 UID 最终 3/3 Ready、全部容器 restart 0，原 rootfs 标记可读，目标 PVC UID 不变。内层探针自动重启，仍为 `Seccomp: 0`，128Mi 视图正确。清理探针后再观察 30 秒，内层全部非 Completed Pod Ready。
+- 恢复初期，内层 Node 地址短暂保留旧外层 IP，导致 `kubectl exec` 出现 kubelet 证书地址不匹配；Node 地址随后自动更新，exec 恢复。metrics-server 与 local-path-provisioner 启动阶段出现额外重试，最终均恢复 Ready；未修改证书校验或手工改 Node 地址。
+- 前后恢复预检均为 `problems=[]`，最终 `checkpoint_containers=4`、`known_mount_paths=4`；宿主 FS、FD broker、snapshotter 均 active。
+
+结论：本次正常缩容停止路径通过。代理避开外层 seccomp 继承后，内层进程仍随外层容器停止，不会因宿主代理启动而继续存活。本次未覆盖宿主断电、强制删除或仅重启 containerd 的行为。
+
+原始进程基线、停止采样、前后 Pod/PVC 对象与恢复预检保存在仓库外，文件包括 `processes-before.json`、`stop-samples.json`、`outer-final.json`、`inner-probe-after.json`、`inner-pods-final.json`、`pvc-before.json`、`pvc-after.json`、`preflight-final.json`。

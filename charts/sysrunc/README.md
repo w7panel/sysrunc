@@ -107,9 +107,13 @@ The cleanup action is valid only in host mode. A node selector using the
 | Value | Default | Description |
 | --- | --- | --- |
 | `installer.action` | `install` | Host mode action: `install` or explicit node-level `cleanup`. |
-| `installer.shimProxy` | `true` | host 模式由宿主 FS 代理启动内层 FS Pod 的原生 shim，避免继承外层 seccomp；nested 模式不启动此代理。 |
+| `installer.shimProxy` | `true` | host 模式部署独立的 sysrunc-shim-proxy 服务，代理启动内层 FS Pod 的原生 shim，避免继承外层 seccomp；nested 模式不启动此代理。 |
 | `installer.podLabels` | `{}` | Extra labels for installer pods. |
 | `installer.podAnnotations` | `{}` | Extra annotations for installer pods. |
+
+宿主代理运行于独立的 `sysrunc-shim-proxy.service`，FS 不再监听代理 socket 或创建 shim。`installer.shimProxy` 控制该服务，内层仍只运行视图 FS。socket 目录保持 `/run/sysrunc/shim-proxy`，适配器按原条件挂入外层 K3s 容器。
+
+OCI hook 在未挂入容器的 `/run/sysrunc/shim-identities` 写入宿主专用身份记录。代理验证启动时间、boot ID、调用者 namespace/cgroup 和 bundle FD；过期记录不能授权。升级时仅迁移同一启动周期、仍存活且已挂载代理目录的旧 FS 容器身份，后续请求不依赖 FS 在线。已有 shim 已移出代理服务 cgroup，代理服务重启不应终止它们；现场升级需按运行时验收 skill 检查恢复和生命周期。
 
 ### Admission
 

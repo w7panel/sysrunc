@@ -36,6 +36,8 @@ main 合并后的现场结果及未通过项见 [218 main 验收](references/mai
 
 宿主要求 `sysrunc`、FS、broker，以及启用时的 snapshotter 服务 active。等待 installer `Done.` 和 readiness 标记，核对镜像 digest、imageID 和宿主二进制哈希。不能只凭 Helm `--wait` 成功判为安装完成。
 
+启用 `installer.shimProxy` 时，另检查独立的 `sysrunc-shim-proxy.service` active、代理 socket 归属独立进程，FS 命令行不再包含 `--shim-proxy`。内层不部署该服务。确认 OCI hook 的宿主身份记录未挂入容器；从旧版升级时验证同 boot 的活容器身份迁移，过期 PID/启动时间不能授权。分别重启代理和 FS，核对另一服务 PID 不变、已有 shim 和内层应用持续存活、新内层 FS Pod 可创建；FS 重启仍必须先通过恢复预检。再停止隔离外层实例，按 PID 与启动时间检查内层进程无残留，恢复后检查原 PVC、视图与资源限制。进程边界变动需执行文末性能门槛，源码测试不能替代现场验收。
+
 `sysinfo` 通知总是按宿主 PID、外层容器 cgroup 与 PID namespace 判断来源：位于其下 `kubepods/.../pod<UID>/<container>` 的请求为 `inner_pod`，同 PID namespace 的其他请求为 `outer`，其余为 `nested_other` 或 `unknown`。只有 `outer` 改写返回值；其他来源由内核执行。在隔离实例为宿主 installer 设置 `seccompOriginMetrics=true` 后，从恢复指标 socket 读取 `sysrunc_fs_seccomp_notification_origin_total`；关闭开关时仍进行处理所需的分类，但不输出来源计数。缓存指标为 `sysrunc_fs_view_cache_hits_total`、`misses_total`、`bypasses_total` 和 `entries`。[218 来源识别验收](references/notification-origin-218-validation.md)记录了 cgroup 布局限制。
 
 外层 `sysinfo` 在进入 proc worker 前实时检查进程是否需要虚拟化；非 `free` 请求直接 `CONTINUE`。不能按 PID 和启动时间长期缓存进程名判断，因为 `exec` 和改名不会改变启动时间。需要虚拟化的内存字段使用内存快照缓存，按容器注册实例、cgroup 路径与 inode、PID namespace 隔离；默认 TTL 为 200 ms，并复用 `--resource-cache-ttl`。并发缺失合并，错误和 `CONTINUE` 结果不缓存，listener 释放时清理对应容器。FUSE 文件视图继续使用 memfd 缓存。验收时同时检查 `sysrunc_fs_sysinfo_passthrough_total`、`sysrunc_fs_sysinfo_worker_requests_total` 和 `sysrunc_fs_sysinfo_cache_{hits_total,misses_total,bypasses_total,entries}`，不能把缓存命中等同于通知消失。可静态编译 `scripts/sysinfo-cache-probe.c`，在同一隔离实例比较固定调用次数的耗时、FS 服务及主进程 CPU、通知槽位等待和视图值。现场对照及已知测试限制见 [218 sysinfo 缓存验收](references/sysinfo-cache-218-validation.md)。

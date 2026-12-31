@@ -67,21 +67,6 @@ func NewContainerStateService() domain.ContainerStateServiceIface {
 	return newCss
 }
 
-// RegisteredInitPIDs returns a snapshot for host-side peer authorization.
-// A returned PID still needs its live cgroup and namespaces rechecked before
-// it can authorize a shim request.
-func (css *containerStateService) RegisteredInitPIDs() []uint32 {
-	css.RLock()
-	defer css.RUnlock()
-	pids := make([]uint32, 0, len(css.idTable))
-	for _, cntr := range css.idTable {
-		if cntr.IsRegistrationCompleted() && cntr.InitPid() != 0 {
-			pids = append(pids, cntr.InitPid())
-		}
-	}
-	return pids
-}
-
 func (css *containerStateService) Setup(
 	fss domain.FuseServerServiceIface,
 	prs domain.ProcessServiceIface,

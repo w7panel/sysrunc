@@ -114,6 +114,7 @@ COPY --from=fuse-helper /tmp/fuse-overlayfs-src/fuse-overlayfs /opt/sysrunc/bin/
 RUN ln -s /opt/sysrunc/bin/generic/sysrunc-admission /usr/local/bin/sysrunc-admission
 
 COPY deploy/systemd/sysrunc-installer-helper.service /opt/sysrunc/systemd/sysrunc-installer-helper.service
+COPY deploy/systemd/sysrunc-shim-proxy.service /opt/sysrunc/systemd/sysrunc-shim-proxy.service
 COPY deploy/systemd/sysrunc-fs.service /opt/sysrunc/systemd/sysrunc-fs.service
 COPY deploy/systemd/sysrunc-fd-broker.service /opt/sysrunc/systemd/sysrunc-fd-broker.service
 COPY deploy/systemd/sysrunc-snapshotter.service /opt/sysrunc/systemd/sysrunc-snapshotter.service

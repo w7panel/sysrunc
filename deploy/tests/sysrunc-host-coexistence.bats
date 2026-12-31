@@ -34,7 +34,7 @@ setup() {
 EOF
   }
 
-  for name in sysrunc sysrunc-fs sysrunc-fd-broker sysrunc-admission sysrunc-snapshotter sysrunc-runtime-config sysrunc-oci-runtime sysrunc-oci-prep sysrunc-oci-hook; do
+  for name in sysrunc sysrunc-fs sysrunc-shim-proxy sysrunc-fd-broker sysrunc-admission sysrunc-snapshotter sysrunc-runtime-config sysrunc-oci-runtime sysrunc-oci-prep sysrunc-oci-hook; do
     printf '#!/bin/sh\n' > "$test_root/artifacts/$name"
     chmod +x "$test_root/artifacts/$name"
   done
@@ -195,6 +195,7 @@ EOF
   mkdir -p "$host_systemd"
   cp "$sysrunc_artifacts"/systemd/sysrunc*.service "$host_systemd/"
   sysrunc_snapshotter_enabled=true
+  sysrunc_shim_proxy_enabled=true
 
   run is_sysrunc_unit_changed
   [ "$status" -eq 1 ]
@@ -286,6 +287,7 @@ EOF
   SYSRUNC_FS_CONFIG="--example-option"
   sed -i 's@/usr/bin/sysrunc-fs --session-recovery@/usr/bin/sysrunc-fs --example-option --session-recovery@' "$host_systemd/sysrunc-fs.service"
   sysrunc_snapshotter_enabled=true
+  sysrunc_shim_proxy_enabled=true
 
   run is_sysrunc_unit_changed
   [ "$status" -eq 1 ]
@@ -544,4 +546,32 @@ EOF
   [ "$status" -ne 0 ]
   [[ "$output" == *'cannot preserve active sessions'* ]]
   [ ! -e "$test_root/mutations" ]
+}
+
+@test "独立 shim 代理启动失败时安装器不能报告成功" {
+  sysrunc_shim_proxy_enabled=true
+  systemctl() {
+    [[ "$*" != "is-active --quiet sysrunc-shim-proxy.service" ]]
+  }
+  run start_sysrunc
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"shim proxy did not start"* ]]
+}
+
+@test "旧 Chart 的 shim 参数转为独立服务开关" {
+  run env SYSRUNC_FS_CONFIG='--shim-proxy --seccomp-origin-metrics' bash -c '
+    source <(head -n -1 "$1")
+    printf "%s|%s\n" "$sysrunc_shim_proxy_enabled" "$SYSRUNC_FS_CONFIG"
+  ' bash "$BATS_TEST_DIRNAME/../scripts/sysrunc-deploy-k8s.sh"
+  [ "$status" -eq 0 ]
+  [ "$output" = 'true|--seccomp-origin-metrics' ]
+}
+
+@test "独立代理显式关闭优先于旧 FS 参数" {
+  run env SYSRUNC_SHIM_PROXY_ENABLED=false SYSRUNC_FS_CONFIG='--shim-proxy' bash -c '
+    source <(head -n -1 "$1")
+    printf "%s|%s\n" "$sysrunc_shim_proxy_enabled" "$SYSRUNC_FS_CONFIG"
+  ' bash "$BATS_TEST_DIRNAME/../scripts/sysrunc-deploy-k8s.sh"
+  [ "$status" -eq 0 ]
+  [ "$output" = 'false|' ]
 }

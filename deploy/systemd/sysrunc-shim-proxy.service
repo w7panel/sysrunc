@@ -1,0 +1,18 @@
+[Unit]
+Description=Sysrunc nested shim launcher
+PartOf=sysrunc.service
+Before=sysrunc.service
+
+[Service]
+Type=notify
+ExecStartPre=/usr/bin/sysrunc-shim-proxy --import-legacy /dev/shm/sysrunc/fs-restart.json
+ExecStart=/usr/bin/sysrunc-shim-proxy
+Restart=on-failure
+RestartSec=2
+TimeoutStartSec=30
+TimeoutStopSec=30
+OOMScoreAdjust=-500
+LimitNOFILE=65536
+
+[Install]
+WantedBy=sysrunc.service

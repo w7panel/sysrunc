@@ -25,20 +25,22 @@ func main() {
 }
 
 type fsOps struct {
-	recoverShim func(*specs.Spec, int) error
-	preRegister func(*specs.Spec, string) error
-	register    func(*specs.Spec, string, int, uint64) error
-	mount       func(*specs.Spec, string, int) error
-	unregister  func(string, int, uint64) error
+	registerProxy func(int) error
+	recoverShim   func(*specs.Spec, int) error
+	preRegister   func(*specs.Spec, string) error
+	register      func(*specs.Spec, string, int, uint64) error
+	mount         func(*specs.Spec, string, int) error
+	unregister    func(string, int, uint64) error
 }
 
 func run(input io.Reader, args ...string) error {
 	return runWithOps(input, fsOps{
-		recoverShim: recoverInnerShim,
-		preRegister: oci.PreRegister,
-		register:    oci.Register,
-		mount:       oci.Mount,
-		unregister:  oci.Unregister,
+		recoverShim:   recoverInnerShim,
+		registerProxy: shimproxy.RegisterOuter,
+		preRegister:   oci.PreRegister,
+		register:      oci.Register,
+		mount:         oci.Mount,
+		unregister:    oci.Unregister,
 	}, args...)
 }
 
@@ -111,6 +113,13 @@ func runWithOps(input io.Reader, ops fsOps, args ...string) error {
 		}()
 		if err := ops.register(&spec, state.ID, state.Pid, startTime); err != nil {
 			return fmt.Errorf("register OCI container with FS: %w", err)
+		}
+	}
+	if spec.Annotations[shimproxy.Annotation] == "true" && spec.Annotations[oci.ViewOnlyAnnotation] != "true" && spec.Annotations["io.kubernetes.cri.container-name"] == "k3s-server" {
+		if ops.registerProxy != nil {
+			if err := ops.registerProxy(state.Pid); err != nil {
+				return fmt.Errorf("register proxy identity: %w", err)
+			}
 		}
 	}
 	registered = true

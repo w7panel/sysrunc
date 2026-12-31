@@ -36,6 +36,7 @@ build-oci-adapter:
 	cd fs && CGO_ENABLED=0 go build -trimpath -o ../$(BIN_DIR)/sysrunc-oci-prep ./cmd/sysrunc-oci-prep
 	cd fs && CGO_ENABLED=0 go build -trimpath -o ../$(BIN_DIR)/sysrunc-oci-hook ./cmd/sysrunc-oci-hook
 	cd fs && CGO_ENABLED=0 go build -trimpath -o ../$(BIN_DIR)/sysrunc-oci-shim ./cmd/sysrunc-oci-shim
+	cd fs && CGO_ENABLED=0 go build -trimpath -o ../$(BIN_DIR)/sysrunc-shim-proxy ./cmd/sysrunc-shim-proxy
 
 test:
 	@for module in admission fs snapshotter pkg/*; do \

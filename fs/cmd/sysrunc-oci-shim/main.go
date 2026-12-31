@@ -75,7 +75,7 @@ func run(args []string) error {
 	}
 	conn, err := net.DialUnix("unixpacket", nil, &net.UnixAddr{Name: shimproxy.SocketPath, Net: "unixpacket"})
 	if err != nil {
-		return fmt.Errorf("connect to outer FS shim proxy: %w", err)
+		return fmt.Errorf("connect to host shim proxy: %w", err)
 	}
 	defer conn.Close()
 	if err := conn.SetDeadline(shimproxy.Deadline()); err != nil {
