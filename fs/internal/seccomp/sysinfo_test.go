@@ -238,6 +238,24 @@ func TestSysinfoMemoryCacheCapacity(t *testing.T) {
 	}
 }
 
+func TestSysinfoMemoryCacheUsesResourceTTL(t *testing.T) {
+	if err := implementations.ConfigureResourceCacheTTL(500*time.Millisecond, true); err != nil {
+		t.Fatal(err)
+	}
+	defer implementations.ConfigureResourceCacheTTL(200*time.Millisecond, false)
+	var cache sysinfoMemoryCache
+	key := sysinfoMemoryKey{containerID: "configured-ttl"}
+	before := time.Now()
+	cache.get(key, func() (implementations.SysinfoMemory, bool, error) {
+		return implementations.SysinfoMemory{TotalRAM: 42}, true, nil
+	})
+	after := time.Now()
+	expires := cache.entries[key].expiresAt
+	if expires.Before(before.Add(500*time.Millisecond)) || expires.After(after.Add(500*time.Millisecond)) {
+		t.Fatalf("sysinfo ignored the shared resource-cache-ttl: expiry=%v", expires)
+	}
+}
+
 func BenchmarkSysinfoPassthrough(b *testing.B) {
 	if implementations.ShouldVirtualizeSysinfoForPID(uint32(os.Getpid())) {
 		b.Skip("benchmark executable named free")

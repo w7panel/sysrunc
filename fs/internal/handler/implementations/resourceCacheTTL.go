@@ -29,3 +29,7 @@ func resourceCacheTTL(fallback time.Duration) time.Duration {
 	}
 	return ttl
 }
+
+// ResourceSnapshotTTL shares the dynamic proc view freshness policy with
+// syscall snapshots, including an explicit --resource-cache-ttl override.
+func ResourceSnapshotTTL() time.Duration { return resourceCacheTTL(resourceSnapshotTTL) }

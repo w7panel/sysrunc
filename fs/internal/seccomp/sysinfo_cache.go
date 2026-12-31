@@ -13,9 +13,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Match the dynamic proc view freshness window. Small syscall results stay in
-// memory; unlike a FUSE file, sysinfo has no file descriptor to hand to a reader.
-const sysinfoSnapshotTTL = 200 * time.Millisecond
+// Small syscall results stay in memory; unlike a FUSE file, sysinfo has no file
+// descriptor to hand to a reader. The TTL comes from the shared view policy.
 const sysinfoSnapshotCapacity = 4096
 
 var errSysinfoViewChanged = errors.New("sysinfo resource identity changed during collection")
@@ -80,8 +79,15 @@ func (c *sysinfoMemoryCache) metrics() SysinfoCacheMetrics {
 }
 
 func (c *sysinfoMemoryCache) get(key sysinfoMemoryKey, load func() (implementations.SysinfoMemory, bool, error)) (implementations.SysinfoMemory, bool, error) {
+	ttl := implementations.ResourceSnapshotTTL()
+	var epoch uint64
+	first := true
 	for {
 		c.mu.Lock()
+		if first {
+			epoch = c.epoch
+			first = false
+		}
 		if c.entries == nil {
 			c.entries = make(map[sysinfoMemoryKey]sysinfoSnapshot)
 			c.loading = make(map[sysinfoMemoryKey]chan struct{})
@@ -108,15 +114,14 @@ func (c *sysinfoMemoryCache) get(key sysinfoMemoryKey, load func() (implementati
 		}
 		pending := make(chan struct{})
 		c.loading[key] = pending
-		epoch := c.epoch
 		c.mu.Unlock()
 		c.misses.Add(1)
 		memory, ok, err := load()
 		c.mu.Lock()
 		// Never retain errors or a CONTINUE decision. Time spent in a slow
 		// worker consumes the TTL, so an old collection is not made fresh.
-		if err == nil && ok && epoch == c.epoch && time.Since(now) < sysinfoSnapshotTTL && len(c.entries) < sysinfoSnapshotCapacity {
-			c.entries[key] = sysinfoSnapshot{memory: memory, expiresAt: now.Add(sysinfoSnapshotTTL)}
+		if err == nil && ok && epoch == c.epoch && time.Since(now) < ttl && len(c.entries) < sysinfoSnapshotCapacity {
+			c.entries[key] = sysinfoSnapshot{memory: memory, expiresAt: now.Add(ttl)}
 		} else {
 			c.bypasses.Add(1)
 		}
