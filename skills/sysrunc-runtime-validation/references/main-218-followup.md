@@ -125,3 +125,25 @@ CSI 日志确认 `ControllerExpandVolume` 与 `NodeExpandVolume` 成功。未执
 规则已直接应用到 218，不需要重启面板、agent 或 Sysrunc。原始配置备份、dry-run 结果和真实扩容日志继续保存在仓库外。后续升级须使用包含本节规则的 Helm chart；旧 chart 可能覆盖现场条件。
 
 真实 Sysrunc 注解路径复验通过：复用同一 rootfs PVC，将 `rootfs-disk-size` 从 4Gi 改为 5Gi，Sysrunc admission 发出的 PVC UPDATE 立即保留 5Gi 目标，未生成 pending/detaching 等任务；CSI 完成后容器根目录约 5Gi。历史两个标记、新标记和 8MiB 新随机文件 SHA-256 全部保留；Pod 最终 2/2 Ready、restart 0，稳定观察 30 秒后清理测试 Deployment，原 PVC UID 不变。原始证据为 `source-real-test.log`、`source-real-result.json`、`source-update-dryrun.log`、`sysrunc-source-tests.log`；空名单 Helm 渲染也验证通过。
+
+## 6. 手动安装 Sysrunc chart 1.0.3 后复验（2026-12-31）
+
+结论：安装完成、基础 FS 正常，但不能判为全功能通过。当前手动安装配置与此前验收配置有两项关键差异：`snapshotter.enabled` 和 `installer.shimProxy` 均从 true 变为 false。
+
+安装身份：release revision 185，chart/appVersion 1.0.3，镜像 `ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:v1.0.3`，实际 imageID digest 为 `sha256:4174482331b18f1284e3a096f80293b24cbb2aa6f5a6632a183db63d65411926`。installer 输出 Done，installer/admission Ready，宿主 FS、OCI adapter、admission 二进制 SHA-256 与镜像内文件一致。`sysrunc`、`sysrunc-fs`、`sysrunc-fd-broker` active；snapshotter 未启用。安装日志显示本次手动升级主动重启了宿主 K3s；本轮验证没有主动重启服务。
+
+| 验证项 | 结果 |
+| --- | --- |
+| 普通 Pod 新建及读写 | 通过，无 SCMP_ACT_NOTIFY |
+| 默认运行时和 crun 的 FS Pod | 通过，256Mi 内存视图、proc/sys FUSE 挂载及读写正常；真实 OCI 只通知 sysinfo |
+| storage 自动创建 PVC、重复使用原 PVC | 通过，真实 Longhorn PVC Bound，无重复创建 |
+| Sysrunc 发起的扩容与普通请求区分 | 通过，普通请求仅 dry-run，仍进入原任务流程；真实 Sysrunc 请求保留新容量，不创建扩容任务，CSI 容量从 1Gi 变为 2Gi |
+| rootfs 数据持久化 | **失败**：snapshotter 被关闭，根目录是宿主 overlay，容量约 877Gi，而非 PVC。Pod 更新后标记及随机文件消失，说明写入从未落在 PVC rootfs 上；不能当作此前在线扩容的同一种故障 |
+| 内层新建 FS Pod | **失败**：sandbox 创建报 `fork/exec /usr/local/bin/containerd-shim-runc-v2: no such file or directory`，内层路径实际缺失。当前 shimProxy 已关闭，旧内层启动链路仍引用该路径 |
+| 缺少 storage/volume、volume 不存在 | server dry-run 均正确拒绝 |
+
+未改变用户手动安装的配置。继续使用持久 rootfs 需启用 snapshotter；既有内层 shim 代理部署需要恢复对应代理配置并验证内层启动链路。仅恢复开关不能代替复验，本次没有宣称这两项已修复。
+
+本轮应用与内层测试 Pod 已清理，全部 PVC 保留且 UID 集合一致。外层仍为原 UID、3/3 Ready、restart 0；本轮 installer/admission 无新增重启。清理后的恢复预检 `checkpoint_containers=4`、`known_mount_paths=4`、`problems=[]`。
+
+原始证据保存在仓库外：`installer.log`、`host-details.txt`、各测试 Pod 的 OCI JSON、`validate.log`、`rootfs-pods-live.json`、`rootfs-app-oci.json`、`inner-events.json`、`inner-shim.txt`、`finish.log`、`preflight-final.json`。Helm values 含现场配置，只保存于仓库外，不提交。

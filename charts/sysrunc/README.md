@@ -107,6 +107,7 @@ The cleanup action is valid only in host mode. A node selector using the
 | Value | Default | Description |
 | --- | --- | --- |
 | `installer.action` | `install` | Host mode action: `install` or explicit node-level `cleanup`. |
+| `installer.shimProxy` | `true` | host 模式由宿主 FS 代理启动内层 FS Pod 的原生 shim，避免继承外层 seccomp；nested 模式不启动此代理。 |
 | `installer.podLabels` | `{}` | Extra labels for installer pods. |
 | `installer.podAnnotations` | `{}` | Extra annotations for installer pods. |
 
@@ -131,10 +132,10 @@ helm upgrade --install w7panel-sysrunc ./charts/sysrunc \
 
 ### Snapshotter
 
-The installer passes `snapshotter.enabled` to the deploy script inside the shared
-image. Set it to `false` to install Sysrunc without the host-side
-`sysrunc-snapshotter` service and containerd proxy snapshotter configuration.
+安装器默认启用 `snapshotter.enabled`，安装 `sysrunc-snapshotter` 服务并配置 containerd proxy snapshotter。rootfs 持久化依赖该服务；仅创建 PVC 和注入 sidecar 不代表容器根目录已经落到 PVC。显式设置为 `false` 可关闭，但不能用于需要 rootfs 持久化的安装。
+
+直接安装 `make full` 生成的 Chart，无需额外 `--set` 即启用 snapshotter 和 host 模式的 shim 代理。使用 `--reuse-values` 升级时，旧 release 中显式保存的 `false` 仍会覆盖新默认值，需显式设置 `snapshotter.enabled=true` 和 `installer.shimProxy=true`。升级后仍须验证实际 rootfs 挂载与内层 Pod 创建。
 
 | Value | Default | Description |
 | --- | --- | --- |
-| `snapshotter.enabled` | `false` | Install and configure the host-side sysrunc-snapshotter service. |
+| `snapshotter.enabled` | `true` | 安装并配置 sysrunc-snapshotter，支持 rootfs 持久化。 |
