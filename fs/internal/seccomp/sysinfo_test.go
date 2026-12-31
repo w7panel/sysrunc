@@ -271,3 +271,37 @@ func BenchmarkSysinfoPassthrough(b *testing.B) {
 		b.Fatal("passthrough called worker")
 	}
 }
+
+func TestSysinfoMemoryCacheSharesPendingFailureButRetriesNextRequest(t *testing.T) {
+	key := sysinfoMemoryKey{containerID: "failed-worker"}
+	pending := &sysinfoPending{done: make(chan struct{})}
+	cache := sysinfoMemoryCache{entries: make(map[sysinfoMemoryKey]sysinfoSnapshot), loading: map[sysinfoMemoryKey]*sysinfoPending{key: pending}}
+	workerErr := errors.New("worker timed out")
+	var calls atomic.Int32
+	load := func() (implementations.SysinfoMemory, bool, error) {
+		calls.Add(1)
+		return implementations.SysinfoMemory{}, false, workerErr
+	}
+	var wg sync.WaitGroup
+	for i := 0; i < 12; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			memory, ok, err := cache.get(key, load)
+			if !errors.Is(err, workerErr) || ok || memory.TotalRAM != 0 {
+				t.Errorf("pending failure changed: %+v %v %v", memory, ok, err)
+			}
+		}()
+	}
+	pending.err = workerErr
+	close(pending.done)
+	wg.Wait()
+	if calls.Load() != 0 {
+		t.Fatalf("waiters retried a failed RPC %d times", calls.Load())
+	}
+	delete(cache.loading, key)
+	cache.get(key, load)
+	if calls.Load() != 1 || cache.metrics().Entries != 0 {
+		t.Fatal("failure was retained instead of retrying the next request")
+	}
+}

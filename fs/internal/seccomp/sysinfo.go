@@ -110,11 +110,9 @@ func (t *syscallTracer) sysinfoMemory(cntr domain.ContainerIface, pid uint32) (i
 	}
 	mem, ok, _ := t.sysinfoCache.get(key, func() (implementations.SysinfoMemory, bool, error) {
 		mem, ok, err := load()
-		if err == nil {
-			after, identityErr := sysinfoViewKey(cntr, pid)
-			if identityErr != nil || after != key {
-				err = errSysinfoViewChanged
-			}
+		after, identityErr := sysinfoViewKey(cntr, pid)
+		if identityErr != nil || after != key {
+			return implementations.SysinfoMemory{}, false, errSysinfoViewChanged
 		}
 		return mem, ok, err
 	})
