@@ -17,6 +17,10 @@ and attach the chart package to the GitHub Release. The package is written to
 `ZPK_DOCKER_USERNAME`、`ZPK_NAME`、`ZPK_HOST`。默认使用
 `/usr/local/bin/zpk`；该文件不存在时，按 `github-proxy-fetch` 规则从
 带 `https://gh-proxy.org/` 前缀的地址下载。可通过 `ZPK_BIN` 指定其他路径。
+`VERSION` 默认取 `Chart.yaml` 的版本；指定 `make full VERSION=0.1.14`
+时，Helm 打包使用 `--version` 和 `--app-version` 覆盖两项版本，镜像标签为
+`v0.1.14`，无需为了这条发布命令修改源 Chart。GitHub tag 发布流程仍按
+上文要求核对源 Chart 版本。
 
 Use the Helm release name `w7panel-sysrunc` in both the outer cluster and
 each CKM inner cluster. The installer DaemonSet is named

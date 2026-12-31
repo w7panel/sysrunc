@@ -5,8 +5,8 @@ CHART_DIR := charts/sysrunc
 CHART_NAME := $(shell sed -n 's/^name:[[:space:]]*//p' $(CHART_DIR)/Chart.yaml | head -n 1 | tr -d '"')
 CHART_VERSION := $(shell sed -n 's/^version:[[:space:]]*//p' $(CHART_DIR)/Chart.yaml | head -n 1 | tr -d '"')
 CHART_OUTPUT := dist/charts
-CHART_PACKAGE := $(CHART_OUTPUT)/$(CHART_NAME)-$(CHART_VERSION).tgz
 VERSION ?= $(CHART_VERSION)
+CHART_PACKAGE := $(CHART_OUTPUT)/$(CHART_NAME)-$(VERSION).tgz
 COMMIT := $(shell git rev-parse --short HEAD)
 IMAGE_REPO ?= ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc
 IMAGE_TAG ?= v$(VERSION)
@@ -46,7 +46,7 @@ chart:
 
 check-release:
 	@test -n "$(CHART_NAME)" && test -n "$(CHART_VERSION)" || { echo 'Chart.yaml needs name and version' >&2; exit 2; }
-	@test "$(VERSION)" = "$(CHART_VERSION)" || { echo 'VERSION must match Chart.yaml version' >&2; exit 2; }
+	@test -n "$(VERSION)" || { echo 'Set VERSION or Chart.yaml version' >&2; exit 2; }
 	@for tool in helm docker curl; do command -v "$$tool" >/dev/null || { echo "Missing $$tool" >&2; exit 2; }; done
 	@test -n "$${ZPK_DOCKER_PASSWORD:-$${ZPK_IDC_PASSWORD:-$${PASSWORD:-}}}" || { echo 'Set ZPK_DOCKER_PASSWORD, ZPK_IDC_PASSWORD or PASSWORD' >&2; exit 2; }
 
@@ -60,7 +60,7 @@ ensure-zpk:
 
 package-chart: chart
 	mkdir -p $(CHART_OUTPUT)
-	helm package $(CHART_DIR) --destination $(CHART_OUTPUT)
+	helm package $(CHART_DIR) --destination $(CHART_OUTPUT) --version "$(VERSION)" --app-version "$(VERSION)"
 
 build-image: build
 	docker build --platform linux/amd64 --build-arg sys_arch=amd64 --build-arg sysrunc_version=$(VERSION) --build-arg ALPINE_BASE_IMAGE=$(ALPINE_BASE_IMAGE) -f deploy/Dockerfile.sysrunc-k3s -t $(IMAGE_REPO):$(IMAGE_TAG) .
