@@ -107,7 +107,7 @@ The cleanup action is valid only in host mode. A node selector using the
 | Value | Default | Description |
 | --- | --- | --- |
 | `installer.action` | `install` | Host mode action: `install` or explicit node-level `cleanup`. |
-| `installer.shimProxy` | `true` | host 模式部署独立的 sysrunc-shim-proxy 服务，代理启动全部内层 Pod 的原生 shim，避免继承外层 seccomp；nested 模式不启动此代理。 |
+| `installer.shimProxy` | `true` | host 模式部署独立的 sysrunc-shim-proxy 服务，代理启动内层使用 runc v2 shim 的全部 Pod（含普通 Pod、FS Pod 和 sandbox），避免继承外层 seccomp；nested 模式不启动此代理。 |
 | `installer.podLabels` | `{}` | Extra labels for installer pods. |
 | `installer.podAnnotations` | `{}` | Extra annotations for installer pods. |
 

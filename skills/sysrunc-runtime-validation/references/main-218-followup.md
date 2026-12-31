@@ -161,3 +161,43 @@ CSI 日志确认 `ControllerExpandVolume` 与 `NodeExpandVolume` 成功。未执
 结论：本次正常缩容停止路径通过。代理避开外层 seccomp 继承后，内层进程仍随外层容器停止，不会因宿主代理启动而继续存活。本次未覆盖宿主断电、强制删除或仅重启 containerd 的行为。
 
 原始进程基线、停止采样、前后 Pod/PVC 对象与恢复预检保存在仓库外，文件包括 `processes-before.json`、`stop-samples.json`、`outer-final.json`、`inner-probe-after.json`、`inner-pods-final.json`、`pvc-before.json`、`pvc-after.json`、`preflight-final.json`。
+
+## 8. 独立 shim 代理与 notify 来源分流移除（2026-12-31）
+
+代码提交 `e0e7616` 将代理拆为独立宿主服务；`8bc9a8b` 将代理覆盖范围扩展到内层使用 runc v2 shim 的所有 Pod 与 sandbox，并移除 notify 内外层分类和来源指标。非 start 的 shim 生命周期调用保持原生路径；sysinfo 虚拟化、快照缓存及 FUSE 视图缓存保留。显式设置的内层 seccomp 策略继续生效。
+
+使用项目 Makefile/Dockerfile 构建并推送镜像 `ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc:v1.0.9-shim-proxy-20261231-1`，digest 为 `sha256:d0da773e4ee43c736a7d81d84d01317cd865043ba225e568f3251b6864b8ec23`。218 宿主 release revision 187 为 deployed，chart/appVersion 为 `1.0.9-shim-proxy-20261231-1`；installer 实际 imageID 匹配。隔离 K3s 的内层 Chart 和外层引导配置同步更新为同一候选镜像。
+
+### 实际验证
+
+| 项目 | 结果 |
+| --- | --- |
+| 独立服务及旧实例迁移 | 宿主 FS、shim 代理为不同进程，FS 无 `--shim-proxy` 参数；升级前的活外层身份迁移成功，随后新外层由 OCI hook 注册 |
+| 内层普通/FS Pod | 新建、exec、删除通过；无显式策略时应用 `Seccomp: 0`，FS 视图为配置的 96Mi |
+| 显式 seccomp 策略 | `RuntimeDefault` 应用为 `Seccomp: 2`、单个过滤器，未丢弃用户策略 |
+| 网络 | FS 与普通 Pod 双向 Pod IP HTTP 成功，集群 DNS 正常；各自保留独立 netns |
+| cgroup 和资源限制 | 均位于外层容器子树，`memory.max=100663296`、`cpu.max=10000 100000`；5 秒忙循环仅使用约 0.51 秒 CPU 并发生节流 |
+| 内存超限 | 两类 Pod 申请并触碰 256Mi 时均触发 `OOMKilled`，随后恢复 Ready；这是主动故障注入导致的重启 |
+| 代理单独重启 | FS PID 不变，既有探针 PID/启动时间及 HTTP 服务保持，新普通 Pod 创建通过 |
+| FS 单独重启 | 恢复预检通过后执行；代理 PID 不变，既有探针进程保持，新 FS Pod 创建通过 |
+| 外层停止 | 停止前 24 个内层 shim 均为 `Seccomp: 0`；缩容后首次零残留采样约 3.54 秒，90 个相关进程全部退出，再观察 30 秒仍无残留 |
+| 外层恢复和持久化 | 新外层 3/3 Ready，rootfs 标记保留、PVC UID 不变，内层系统组件全部 Ready；地址同步后 exec 正常 |
+| 真实 OCI 和 FUSE | 外层只有 sysinfo 的 SCMP_ACT_NOTIFY；恢复后的既有内层 FS 应用 `Seccomp: 0`、14 个 FUSE 子挂载及 512Mi 视图正确 |
+| sysinfo 缓存 | 外层 1000 次调用全部成功、始终返回 8Gi 限额；999 次命中、1 次缺失，耗时约 0.144 秒；拒绝数为 0，采样期间所有通知排队落在 1ms 桶内 |
+
+内存测试最初按“仅 exec 子进程退出”读取旧容器 cgroup，实际 kubelet 的组 OOM 行为销毁了该 cgroup，导致测试脚本报错。改为核对 Pod 的 OOMKilled 状态及保留的 Pod 父 cgroup 事件后确认限制生效；服务重启测试使用 OOM 恢复后的新进程基线重新执行，通过结果不混用旧 PID。
+
+### 性能与收尾
+
+同节点、同 rootfs 和上游运行时，各版本对 runc/crun 预热 5 轮、计时 100 轮、RSS 100 轮。全部通过重构性能门槛：
+
+| 运行时 | 启动墙钟 P99，旧→新 | CPU 中位数，旧→新 | RSS P95，旧→新 |
+| --- | --- | --- | --- |
+| runc | 375.02→385.99 ms | 200.10→195.44 ms | 12672→13548 KiB |
+| crun | 207.90→194.28 ms | 110.07→108.70 ms | 12484→13548 KiB |
+
+收尾期间 10 秒采样：FS 服务使用约单核 8.49%，主进程 RSS 143996 KiB；独立代理 CPU 增量为 0，RSS 8980 KiB。该窗口含测试收尾操作，不作为长期空闲负载结论。
+
+测试 Pod 均已清理，全部测试流程未删除 PVC。最终恢复预检 `checkpoint_containers=8`、`known_mount_paths=8`、`problems=[]`，容器及挂载计数与升级前预检相同；FS、独立代理、FD broker、snapshotter 均 active。内层安装触发一次外层 K3s 容器重启，生命周期测试另主动重建一次外层 Pod，均为本次操作导致；没有把这些记为零重启升级。
+
+源码 Go 测试、39 项部署 Bats、Helm host/nested/显式关闭渲染及构建通过。原始 Helm 配置、OCI JSON、镜像发布日志、进程/cgroup 基线、OOM 证据、服务重启日志、性能 CSV 与恢复预检均保存在仓库外。此次未验证第三方非 runc v2 shim 的代理，也未进行宿主断电或强制删除测试。
