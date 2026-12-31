@@ -11,12 +11,9 @@
 package capability
 
 import (
-	"bufio"
 	"errors"
 	"fmt"
-	"io"
 	"os"
-	"strings"
 	"sync"
 	"syscall"
 )
@@ -227,10 +224,6 @@ func (c *capsV3) GetEffCaps() [2]uint32 {
 // Sysbox's method addition.
 func (c *capsV3) SetEffCaps(caps [2]uint32) {
 
-	if len(caps) != 2 {
-		return
-	}
-
 	c.data[0].effective = caps[0]
 	c.data[1].effective = caps[1]
 }
@@ -322,29 +315,7 @@ func (c *capsV3) Fill(kind CapType) {
 	}
 }
 
-func (c *capsV3) ClearOriginal(kind CapType) {
-	if kind&CAPS == CAPS {
-		c.data[0].effective = 0
-		c.data[0].permitted = 0
-		c.data[0].inheritable = 0
-		c.data[1].effective = 0
-		c.data[1].permitted = 0
-		c.data[1].inheritable = 0
-	}
-
-	if kind&BOUNDS == BOUNDS {
-		c.bounds[0] = 0
-		c.bounds[1] = 0
-	}
-	if kind&AMBS == AMBS {
-		c.ambient[0] = 0
-		c.ambient[1] = 0
-	}
-}
-
-// Sysbox implementation of the original Clear() method (see above). In this
-// implementation we are handling every CAPS category separately to allow any
-// capability-type (kind) to be individually updated.
+// Clear 分别处理各能力集合，允许独立更新 effective、permitted 和 inheritable。
 func (c *capsV3) Clear(kind CapType) {
 	if kind&EFFECTIVE == EFFECTIVE {
 		c.data[0].effective = 0
@@ -377,50 +348,7 @@ func (c *capsV3) String(format CapFormat) (ret string) {
 	return mkString(c, BOUNDING, format)
 }
 
-func (c *capsV3) LoadOriginal() (err error) {
-	err = capget(&c.hdr, &c.data[0])
-	if err != nil {
-		return
-	}
-
-	var status_path string
-
-	if c.hdr.pid == 0 {
-		status_path = fmt.Sprintf("/proc/self/status")
-	} else {
-		status_path = fmt.Sprintf("/proc/%d/status", c.hdr.pid)
-	}
-
-	f, err := os.Open(status_path)
-	if err != nil {
-		return
-	}
-	b := bufio.NewReader(f)
-	for {
-		line, e := b.ReadString('\n')
-		if e != nil {
-			if e != io.EOF {
-				err = e
-			}
-			break
-		}
-		if strings.HasPrefix(line, "CapB") {
-			fmt.Sscanf(line[4:], "nd:  %08x%08x", &c.bounds[1], &c.bounds[0])
-			continue
-		}
-		if strings.HasPrefix(line, "CapA") {
-			fmt.Sscanf(line[4:], "mb:  %08x%08x", &c.ambient[1], &c.ambient[0])
-			continue
-		}
-	}
-	f.Close()
-
-	return
-}
-
-// Sysbox implementation of the original Load() method (see above). For
-// efficiency purposes, in this case we are not parsing 'status' file to
-// extract 'ambient' and 'bounding' capabilities.
+// Load 通过 capget 读取能力，不解析 status 中的 ambient 和 bounding 集合。
 func (c *capsV3) Load() (err error) {
 	err = capget(&c.hdr, &c.data[0])
 	if err != nil {

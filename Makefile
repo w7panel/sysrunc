@@ -25,12 +25,10 @@ build: build-oci-adapter
 	cd admission && go build -ldflags '-X main.version=$(VERSION) -X main.revision=$(COMMIT)' -o ../$(BIN_DIR)/sysrunc-admission ./cmd/sysrunc-admission
 	cd snapshotter && CGO_ENABLED=0 go build -ldflags '-X github.com/w7panel/sysrunc/snapshotter/cmd/sysrunc-snapshotter/version.Version=$(VERSION) -X github.com/w7panel/sysrunc/snapshotter/cmd/sysrunc-snapshotter/version.Revision=$(COMMIT)' -o ../$(BIN_DIR)/sysrunc-snapshotter ./cmd/sysrunc-snapshotter
 
-# These four binaries are built only from FS-owned packages. Runtime choice
-# is made at invocation time through SYSRUNC_OCI_RUNTIME.
+# 适配器工具均由 FS 模块构建；上游运行时在调用时选择。
 build-oci-adapter:
 	mkdir -p $(BIN_DIR)
 	cd fs && CGO_ENABLED=0 go build -trimpath -o ../$(BIN_DIR)/sysrunc-runtime-config ./cmd/sysrunc-runtime-config
-	mkdir -p $(BIN_DIR)
 	cd fs && CGO_ENABLED=0 go build -trimpath -o ../$(BIN_DIR)/sysrunc-oci-runtime ./cmd/sysrunc-oci-runtime
 	cd fs && CGO_ENABLED=0 go build -trimpath -o ../$(BIN_DIR)/sysrunc-oci-prep ./cmd/sysrunc-oci-prep
 	cd fs && CGO_ENABLED=0 go build -trimpath -o ../$(BIN_DIR)/sysrunc-oci-hook ./cmd/sysrunc-oci-hook

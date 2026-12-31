@@ -367,26 +367,6 @@ ln -sf "$bin_dir/rsync" "$host_root/usr/bin/rsync"
 ln -sf "$bin_dir/mount.fuse3" "$host_root/usr/bin/mount.fuse3"
 
 run_in_runtime_ns mkdir -p /run/sysrunc "$fs_mountpoint" "$snapshotter_root" "$(dirname "$config_template")" "$log_dir"
-# The outer PoC node can reserve a large fraction of its disk. Keep the inner
-# kubelet's eviction threshold below the usable space so the nested runtime
-# test is not evicted before runc is exercised.
-mkdir -p /var/lib/rancher/k3s/agent/etc/kubelet.conf.d
-cat >/var/lib/rancher/k3s/agent/etc/kubelet.conf.d/99-sysrunc-inner-eviction.conf <<EOF
-apiVersion: kubelet.config.k8s.io/v1beta1
-kind: KubeletConfiguration
-evictionHard:
-  nodefs.available: 1Gi
-  imagefs.available: 1Gi
-evictionMinimumReclaim:
-  nodefs.available: 1Gi
-  imagefs.available: 1Gi
-EOF
-# rancher/k3s images expose only PRETTY_NAME in /etc/os-release. Sysrunc needs
-# an ID to select the generic kernel-header path.
-if ! grep -q '^ID=' "$host_root/etc/os-release" 2>/dev/null; then
-	mkdir -p "$host_root/usr/lib"
-	echo 'ID=k3s' >"$host_root/usr/lib/os-release"
-fi
 rm -f "$bin_dir/sysrunc-nested" "$bin_dir/sysrunc.real"
 "$bin_dir/sysrunc-runtime-config" --multi --config /var/lib/rancher/k3s/agent/etc/containerd/config.toml \
   --upstream "$upstream_runtime" --wrapper "$runtime_binary" --state "$route_state" \

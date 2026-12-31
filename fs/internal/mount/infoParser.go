@@ -1054,12 +1054,3 @@ func (mi *mountInfoParser) LookupByMountpoint(mp string) *domain.MountInfo {
 
 	return nil
 }
-
-func (mi *mountInfoParser) MountInode(mp string) uint64 {
-
-	if info, ok := mi.mpInfo[mp]; ok {
-		return info.MpInode
-	}
-
-	return 0
-}

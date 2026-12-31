@@ -88,7 +88,7 @@ uninstall the Helm release or set `installer.action=install` to reinstall.
 The cleanup action is valid only in host mode. A node selector using the
 `sysrunc-runtime` label is rejected because cleanup removes that label.
 
-内层模式通过 `installer.image` 运行安装器。外层运行时向 CKM Server 提供 `/dev/fuse`，Server Pod 不需要声明 FUSE volume；`/var/lib/rancher/k3s` 需要持久化。agent 将发布二进制保存在该目录，并在 K3s 或 agent 重启后协调。卸载前检查仍在运行的 Sysrunc 注解 Pod，随后停止 agent、恢复原 containerd 模板。Helm 卸载完成后重启 CKM Server，使 containerd 加载恢复的模板；`w7panel-doc/sysrunc-in-sysrunc/07-uninstall-ckm-chart.sh` 包含这两个步骤。
+内层模式通过 `installer.image` 运行安装器。外层运行时向 CKM Server 提供 `/dev/fuse`，Server Pod 不需要声明 FUSE volume；`/var/lib/rancher/k3s` 需要持久化。agent 将发布二进制保存在该目录，并在 K3s 或 agent 重启后协调。卸载前检查仍在运行的 Sysrunc 注解 Pod，随后停止 agent、恢复原 containerd 模板。Helm 卸载完成后重启 CKM Server，使 containerd 加载恢复的模板。卸载与恢复检查见[运行时验收 skill](../../skills/sysrunc-runtime-validation/SKILL.md)。
 
 | Value | Default | Description |
 | --- | --- | --- |

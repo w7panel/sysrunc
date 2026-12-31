@@ -62,7 +62,7 @@ FS 可选 `hostUsers` 的宿主与内层验收见[可选用户命名空间验收
 
 ## 测试与持久化
 
-1. 运行相关 Go 单元测试、`deploy/tests` 下的部署 Bats、两套 Chart lint/render。构建镜像时使用项目 Makefile 与 Dockerfile。
+1. 运行相关 Go 单元测试、`deploy/tests` 下的部署 Bats，以及 `charts/sysrunc` 的 lint 和 host/nested 两种模式渲染（`make chart`）。构建镜像时使用项目 Makefile 与 Dockerfile。
 2. 按实际能力执行真实 FUSE/CRI 测试：`fs/internal/seccomp` 的 `TestOCIRealFuseIntegration` 及其 testdata 脚本定义 opt-in 环境变量。普通环境跳过不算通过。CRI 子用例需提供 `SYSRUNC_OCI_CRICTL` 和 `SYSRUNC_OCI_CRI_CRUN`，并从含 `testdata/oci_cri_real_fuse.sh` 的目录运行；containerd、ctr、shim 必须在测试 PATH 中。
 3. 发布验收镜像后核对远端 digest；以具名测试 release 安装，先测宿主，后测内层。使用 `build-image-to-zpk` skill 发布到 CCR。
 4. rootfs 使用 `Always` 策略，在应用 `/root` 写唯一标记；仅重建应用 Pod，保留原 PVC，确认新 UID 读回标记。Deployment 先缩容到 0，等待旧 Pod 完全退出，再恢复原副本数，避免两个 Docker daemon 同时打开持久化数据库；仅设置 `strategy: Recreate` 不能保证手动删除 Pod 时没有重叠。初始 `sysrunc sidecar oci spec unavailable` 仅在随后重试且最终 Ready 时可忽略。

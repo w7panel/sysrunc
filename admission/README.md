@@ -4,11 +4,13 @@ Webhook 处理 FS/rootfs Pod，保留 hostUsers。实际 Pod 的原 RuntimeClass
 
 ## Adapter 统一配置 FS seccomp
 
-设置 `sysrunc.io/fs: "true"` 后，OCI adapter 在创建应用容器前将通知规则合并到 OCI spec，配置 listener，并由上游运行时安装过滤器和移交 FD。无需 `sysrunc.io/seccomp-profile` 注解，也不再向 Pod 或容器注入 `Localhost/sysrunc-fs.json`。FS 启动不再生成 kubelet profile 文件；`--seccomp-profile-root` 参数已移除。
+宿主完整 FS 模式设置 `sysrunc.io/fs: "true"` 后，OCI adapter 在创建应用容器前将通知规则合并到 OCI spec，配置 listener，并由上游运行时安装过滤器和移交 FD。无需 `sysrunc.io/seccomp-profile` 注解，也不再向 Pod 或容器注入 `Localhost/sysrunc-fs.json`。FS 启动不再生成 kubelet profile 文件；`--seccomp-profile-root` 参数已移除。
 
-独立 K3s 的内层安装使用 `installMode=nested`，Admission 启用 `-rootfs-only=true`，拒绝内层 `sysrunc.io/fs=true`。K3s 进程设置 `SYSRUNC_ROOTFS_ONLY=true`，OCI prep 同样拒绝内层 FS 请求；rootfs 不受影响。外层保留 FS listener。`sysrunc.io/seccomp-scenario` 省略或显式设置 `normal`、`sysinfo-only` 时，OCI 只通知 `sysinfo`；旧 `mount-sysinfo` 和 `nested` 均拒绝。外层来源的 `sysinfo` 保持原视图处理；内层 Pod 及无法确定来源的通知交内核原生处理。
+独立 K3s 的内层安装使用 `installMode=nested`，Chart 显式设置 `-rootfs-only=false`，允许内层 `sysrunc.io/fs=true`。内层 OCI prep 自动采用 FUSE 视图模式，不创建自身 seccomp listener，也不增加系统容器权限；用户已有安全配置保留。独立使用 `-rootfs-only=true` 仍可拒绝 FS 请求。外层保留 FS listener，`sysrunc.io/seccomp-scenario` 省略或设置为 `normal`、`sysinfo-only` 时只通知 `sysinfo`；旧 `mount-sysinfo` 和 `nested` 均拒绝。
 
-Admission 保留 API 中的 seccompProfile 字段；统一 FS 模式下，adapter 先按 Sysbox 系统容器允许列表调整 OCI seccomp，再合并 FS notification。允许列表内的拒绝与参数限制会被调整；列表外规则保留。其他 listener 与 FS 冲突时启动失败。通知目标包括 `mount`、`umount2`、`sysinfo`、`openat`、`openat2`、`statx` 和 `getdents64`。最终安全设置应以 OCI spec 和进程检查为准。
+通知按调用者的 cgroup 和 PID namespace 区分来源；仅外层 `free` 请求改写虚拟内存字段，其他进程及内层、未知来源交内核原生处理。虚拟内存快照使用短期内存缓存，FUSE 文件视图使用 memfd 缓存。默认内层进程仍可能继承外层过滤器；显式开启 shim 代理后，新建内层 FS Pod 可由宿主创建 shim，避免继承。详见[内层 shim 代理验收](../skills/sysrunc-runtime-validation/references/inner-shim-proxy-218-validation.md)。
+
+Admission 保留 API 中的 seccompProfile 字段；统一 FS 模式下，adapter 先按 Sysbox 系统容器允许列表调整 OCI seccomp，再合并 FS notification。允许列表内的拒绝与参数限制会被调整；列表外规则保留。其他 listener 与 FS 冲突时启动失败。通知目标仅为 `sysinfo`；基础 `/proc`、`/sys` 由上游运行时挂载，文件视图由 FUSE 提供。最终安全设置应以 OCI spec 和进程检查为准。
 
 启用 FS 时，Admission 拒绝 privileged 容器及有效 seccompProfile 为 `Unconfined` 的容器，避免与请求的通知机制冲突。无 FS 的容器维持原策略。只使用 rootfs 的 sidecar 不安装 FS listener。
 
@@ -203,4 +205,4 @@ make build
 
 ## 统一 FS 系统容器模式
 
-`sysrunc.io/fs: "true"` 同时开启 FS 与 Sysbox 风格的默认系统容器权限，`hostUsers` 可省略或显式设为 true/false，禁止 privileged 与宿主命名空间。旧 `sysrunc.io/system-container` 注解拒绝使用。rootfs-only 保持独立，不放权、不强制用户命名空间。RBAC 额外授权仍由默认关闭的 `admission.systemContainer.requireRBAC` 控制。最终 OCI 权限与 API 原始 securityContext 可能不同，详见[策略](../skills/sysrunc-runtime-validation/references/system-container-security.md)。
+宿主完整模式的 `sysrunc.io/fs: "true"` 同时开启 FS 与 Sysbox 风格的默认系统容器权限，`hostUsers` 可省略或显式设为 true/false，禁止 privileged 与宿主命名空间。旧 `sysrunc.io/system-container` 注解拒绝使用。rootfs-only 保持独立，不放权、不强制用户命名空间。RBAC 额外授权仍由默认关闭的 `admission.systemContainer.requireRBAC` 控制。最终 OCI 权限与 API 原始 securityContext 可能不同，详见[策略](../skills/sysrunc-runtime-validation/references/system-container-security.md)。

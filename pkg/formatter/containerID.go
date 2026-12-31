@@ -1,17 +1,20 @@
 package formatter
 
-import "github.com/moby/moby/client/pkg/stringid"
+import "strings"
 
 type ContainerID struct {
 	ID string
 }
 
 func (cid ContainerID) ShortID() string {
-	return stringid.TruncateID(cid.ID)
-}
-
-func (cid ContainerID) LongID() string {
-	return cid.ID
+	id := cid.ID
+	if _, suffix, ok := strings.Cut(id, ":"); ok {
+		id = suffix
+	}
+	if len(id) > 12 {
+		id = id[:12]
+	}
+	return id
 }
 
 func (cid ContainerID) String() string {

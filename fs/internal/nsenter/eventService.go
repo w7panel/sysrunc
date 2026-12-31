@@ -80,32 +80,6 @@ func (s *nsenterService) ReceiveResponseEvent(
 	return e.ReceiveResponse()
 }
 
-func (s *nsenterService) SetRequestEventPayload(
-	e domain.NSenterEventIface,
-	m *domain.NSenterMessage) {
-
-	e.SetRequestMsg(m)
-}
-
-func (s *nsenterService) GetRequestEventPayload(
-	e domain.NSenterEventIface) *domain.NSenterMessage {
-
-	return e.GetRequestMsg()
-}
-
-func (s *nsenterService) SetResponseEventPayload(
-	e domain.NSenterEventIface,
-	m *domain.NSenterMessage) {
-
-	e.SetResponseMsg(m)
-}
-
-func (s *nsenterService) GetResponseEventPayload(
-	e domain.NSenterEventIface) *domain.NSenterMessage {
-
-	return e.GetResponseMsg()
-}
-
 func (s *nsenterService) GetEventProcessID(e domain.NSenterEventIface) uint32 {
 	return e.GetProcessID()
 }
