@@ -65,3 +65,5 @@
 随后持续高峰再次出现，内核探针在一个 10 秒窗口记录目标外层 Pod 的 `k3s server` 进程（宿主 PID 661366）产生约 60,652 次通知，而同窗 `containerd` 仅 124 次。再按线程统计，约 61,869 次请求集中于单个 TID 663871。FS 指标在约 11 分钟内累计新增超过 100 万次 `outer` 通知，现场 `in_flight=128`、`waiting=1`，内层 admission 和 metrics-server 曾因健康探针超时而重启；仅凭时间相关性尚不能断定重启由 FS 引起。故高峰发起进程并不固定：`containerd` 曾有较小峰值，较大的持续峰值来自外层 `k3s server` 的单线程密集调用。针对该线程的采样只得到系统调用入口地址，不能可靠归因到 K3s 的具体函数。一次内层 `crictl stats` 读取 57 个容器时，目标 `containerd` 的 5 秒通知最高仅 172 次，未重现峰值。
 
 宿主核对 `/bin/k3s init`、`k3s server` 和 `containerd`：三者均在目标外层 Pod 的 cgroup 与同一 PID namespace 中，且均为 `Seccomp: 2`、`Seccomp_filters: 1`。新建内层 FS Pod 的 shim 与容器进程为 `Seccomp: 0`。因此 shim 代理避免了新内层进程继承外层过滤器，但外层 K3s 进程自己的 `sysinfo` 仍会通知 FS。复查结论已写入 TAPD 需求评论 `1162789787001014545`。
+
+后续已优化外层通知处理并增加内存快照缓存，固定调用量下的 CPU 对照、实际 Pod 验证和限制见 [218 sysinfo 缓存验收](sysinfo-cache-218-validation.md)。

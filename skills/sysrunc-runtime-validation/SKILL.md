@@ -36,6 +36,8 @@ description: 验证 OCI adapter 的运行时选择、宿主与内层 K3s 安装�
 
 `sysinfo` 通知总是按宿主 PID、外层容器 cgroup 与 PID namespace 判断来源：位于其下 `kubepods/.../pod<UID>/<container>` 的请求为 `inner_pod`，同 PID namespace 的其他请求为 `outer`，其余为 `nested_other` 或 `unknown`。只有 `outer` 改写返回值；其他来源由内核执行。在隔离实例为宿主 installer 设置 `seccompOriginMetrics=true` 后，从恢复指标 socket 读取 `sysrunc_fs_seccomp_notification_origin_total`；关闭开关时仍进行处理所需的分类，但不输出来源计数。缓存指标为 `sysrunc_fs_view_cache_hits_total`、`misses_total`、`bypasses_total` 和 `entries`。[218 来源识别验收](references/notification-origin-218-validation.md)记录了 cgroup 布局限制。
 
+外层 `sysinfo` 在进入 proc worker 前实时检查进程是否需要虚拟化；非 `free` 请求直接 `CONTINUE`。不能按 PID 和启动时间长期缓存进程名判断，因为 `exec` 和改名不会改变启动时间。需要虚拟化的内存字段使用内存快照缓存，按容器注册实例、cgroup 路径与 inode、PID namespace 隔离；默认 TTL 为 200 ms，并复用 `--resource-cache-ttl`。并发缺失合并，错误和 `CONTINUE` 结果不缓存，listener 释放时清理对应容器。FUSE 文件视图继续使用 memfd 缓存。验收时同时检查 `sysrunc_fs_sysinfo_passthrough_total`、`sysrunc_fs_sysinfo_worker_requests_total` 和 `sysrunc_fs_sysinfo_cache_{hits_total,misses_total,bypasses_total,entries}`，不能把缓存命中等同于通知消失。可静态编译 `scripts/sysinfo-cache-probe.c`，在同一隔离实例比较固定调用次数的耗时、FS 服务及主进程 CPU、通知槽位等待和视图值。现场对照及已知测试限制见 [218 sysinfo 缓存验收](references/sysinfo-cache-218-validation.md)。
+
 重启共享 FS 前执行 [恢复预检](scripts/check-recovery-preflight.py)，显式传入实际 checkpoint 路径；该脚本默认扫描宿主及活进程 mountinfo，不能只检查宿主挂载路径。确认 `problems=[]`、checkpoint 与挂载一致、broker 持有 listener。无法读取活进程 mountinfo、存在未知挂载或无法恢复会话时停止；不能自动卸载未知挂载、迁移 Pod 或绕过检查。需要故障注入时，保留原 Pod 与 FD 基线并验证恢复后读写。
 
 卸载前移除 Sysrunc 注解工作负载；移除共享 snapshotter 前腾空相关普通 Pod。验证原 handler、platform、proxy 和 K3s 模板恢复，普通存活 shim 所需 wrapper 保留。
