@@ -2,9 +2,9 @@
 
 面向 Kubernetes/containerd 的系统容器组件，包含 OCI adapter、FS、admission、rootfs snapshotter 和部署工具。
 
-## 实验分支：多运行时 OCI adapter
+## 多运行时 OCI adapter
 
-`experiment/runtime-agnostic-fs` 通过 OCI adapter 调用未修改的上游运行时。安装器只代理目标 containerd/K3s 的默认 handler，保留 `default_runtime_name`；第三方 handler 的二进制、快照和注解配置保持原样，不创建 RuntimeClass。
+`main` 已合入 `experiment/runtime-agnostic-fs` 的 OCI adapter 方案，调用未修改的上游运行时。安装器只代理目标 containerd/K3s 的默认 handler，保留 `default_runtime_name`；第三方 handler 的二进制、快照和注解配置保持原样，不创建 RuntimeClass。
 
 普通 Pod 保留用户的 RuntimeClass。启用 FS 或 rootfs 时，Webhook 把原 RuntimeClass 及其 handler 写入 `sysrunc.io/original-runtimeclass`、`sysrunc.io/upstream-handler`，清空实际 Pod 的 `runtimeClassName`，经默认入口调用选定上游。控制器模板保留原配置；两项能力独立，rootfs-only 不自动放权。
 

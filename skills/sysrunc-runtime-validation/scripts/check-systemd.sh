@@ -22,8 +22,11 @@ import json, sys
 pod, container = sys.argv[1:]
 data = json.load(sys.stdin)
 spec = data["spec"]
-if spec.get("runtimeClassName") != "sysrunc" or spec.get("hostUsers") is not False:
-    sys.exit("FAIL: systemd Pod must use sysrunc with hostUsers=false")
+if spec.get("runtimeClassName") or spec.get("hostUsers") is not False:
+    sys.exit("FAIL: systemd FS Pod must use the default adapter with hostUsers=false")
+annotations = data["metadata"].get("annotations", {})
+if "sysrunc.io/original-runtimeclass" not in annotations or "sysrunc.io/upstream-handler" not in annotations:
+    sys.exit("FAIL: missing admission runtime routing annotations")
 annotation = data["metadata"].get("annotations", {}).get("sysrunc.io/rootfs-rw-layer", "")
 if data["metadata"].get("annotations", {}).get("sysrunc.io/fs") != "true":
     sys.exit("FAIL: systemd Pod must enable Sysrunc FS")
