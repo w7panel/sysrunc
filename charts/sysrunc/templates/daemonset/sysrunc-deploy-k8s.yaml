@@ -70,16 +70,8 @@ spec:
           value: {{ $upstreamRuntime | quote }}
         - name: SYSRUNC_SNAPSHOTTER_ENABLED
           value: {{ .Values.snapshotter.enabled | quote }}
-        {{- $fsConfig := list }}
-        {{- if and (not $nested) .Values.installer.seccompOriginMetrics }}
-          {{- $fsConfig = append $fsConfig "--seccomp-origin-metrics" }}
-        {{- end }}
         - name: SYSRUNC_SHIM_PROXY_ENABLED
           value: {{ and (not $nested) .Values.installer.shimProxy | quote }}
-        {{- if $fsConfig }}
-        - name: SYSRUNC_FS_CONFIG
-          value: {{ join " " $fsConfig | quote }}
-        {{- end }}
         {{- if not $nested }}
         - name: SYSRUNC_ADMISSION_ENABLED
           value: {{ .Values.admission.enabled | quote }}

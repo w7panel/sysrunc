@@ -37,8 +37,6 @@ type NotificationMetrics struct {
 	MaxWaiting, Scheduled, Rejected        uint64
 	WaitNanos, MaxWaitNanos                uint64
 	WaitBuckets                            [len(NotificationWaitBounds)]uint64
-	OriginEnabled                          bool
-	OriginCounts                           [notifyOriginCount]uint64
 	SysinfoCache                           SysinfoCacheMetrics
 	SysinfoPassthrough, SysinfoWorkerCalls uint64
 }

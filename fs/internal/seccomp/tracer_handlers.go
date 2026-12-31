@@ -17,13 +17,6 @@ func (t *syscallTracer) process(
 	req *sysRequest,
 	fd int32,
 	cntrID string) {
-	if t.service.originAttribution && t.syscalls[seccompArchSyscallPair{req.Data.Arch, req.Data.Syscall}] != "sysinfo" {
-		origin := notifyUnknown
-		if cntr := t.service.css.ContainerLookupById(cntrID); cntr != nil {
-			origin = classifyNotifyOrigin(req.Pid, cntr.InitPid())
-		}
-		t.originCounts[origin].Add(1)
-	}
 
 	// Process the incoming syscall and obtain response for seccomp-tracee.
 	resp, err := t.processSyscall(req, fd, cntrID)
@@ -53,17 +46,8 @@ func (t *syscallTracer) processSyscall(
 
 	// Obtain container associated to the received containerId value.
 	cntr := t.service.css.ContainerLookupById(cntrID)
-	if syscallName == "sysinfo" {
-		origin := notifyUnknown
-		if cntr != nil {
-			origin = classifyNotifyOrigin(req.Pid, cntr.InitPid())
-		}
-		if t.service.originAttribution {
-			t.originCounts[origin].Add(1)
-		}
-		if !handleSysinfoOrigin(origin) {
-			return t.createContinueResponse(req.ID), nil
-		}
+	if syscallName == "sysinfo" && cntr == nil {
+		return t.createContinueResponse(req.ID), nil
 	}
 	// Older live containers may retain a broad inherited listener after an FS
 	// upgrade. Let their proc/sys opens use FUSE just like new containers do.
@@ -155,8 +139,6 @@ func (t *syscallTracer) processSyscall(
 	return resp, nil
 }
 
-func handleSysinfoOrigin(origin int) bool { return origin == notifyOuter }
-
 func (t *syscallTracer) processMount(
 	req *sysRequest,
 	fd int32,
@@ -184,14 +166,6 @@ func (t *syscallTracer) processMount(
 	target := parsedArgs[1]
 	fstype := parsedArgs[2]
 	data := parsedArgs[3]
-
-	// 下级 PID namespace 由其 OCI runtime 管理 proc/sys 挂载。
-	// 父层不得再次注入自己的 FUSE 子挂载，否则独立内层视图无法安装。
-	if (fstype == "proc" || fstype == "sysfs") &&
-		req.Data.Args[3]&(unix.MS_BIND|unix.MS_REMOUNT|unix.MS_MOVE) == 0 &&
-		classifyNotifyOrigin(req.Pid, cntr.InitPid()) != notifyOuter {
-		return t.createContinueResponse(req.ID), nil
-	}
 
 	mount := &mountSyscallInfo{
 		syscallCtx: syscallCtx{

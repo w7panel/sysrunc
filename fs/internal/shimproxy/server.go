@@ -153,8 +153,8 @@ func validateRequest(peerPID int, dir *os.File, request Request) error {
 		return fmt.Errorf("shim bundle FD does not match the peer task path")
 	}
 	spec, err := ReadBundleSpec(dir)
-	if err != nil || spec.Annotations["sysrunc.io/fs"] != "true" {
-		return fmt.Errorf("shim bundle is not an inner FS Pod")
+	if err != nil || spec.Linux == nil || spec.Process == nil {
+		return fmt.Errorf("invalid inner Pod OCI bundle")
 	}
 	for key, value := range request.Env {
 		switch key {

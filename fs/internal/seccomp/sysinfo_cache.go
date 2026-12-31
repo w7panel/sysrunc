@@ -3,7 +3,9 @@ package seccomp
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -156,4 +158,17 @@ func (c *sysinfoMemoryCache) release(containerID string) {
 			delete(c.entries, key)
 		}
 	}
+}
+
+func unifiedCgroupPath(pid uint32) (string, error) {
+	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/cgroup", pid))
+	if err != nil {
+		return "", err
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		if strings.HasPrefix(line, "0::/") {
+			return strings.TrimPrefix(line, "0::"), nil
+		}
+	}
+	return "", fmt.Errorf("process %d has no unified cgroup", pid)
 }

@@ -1,6 +1,6 @@
 // sysrunc-oci-shim is an opt-in launcher for the unmodified runc v2 shim.
-// It asks the outer FS to start an inner FS Pod's shim before that shim can
-// inherit the outer Pod's seccomp filter. Other shim invocations exec upstream.
+// It asks the host proxy to start every inner Pod shim before that shim can
+// inherit the outer Pod's seccomp filter. Other shim actions exec upstream.
 package main
 
 import (
@@ -47,19 +47,7 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
-	proxy := false
-	if len(args) > 0 && args[len(args)-1] == "start" {
-		dir, err := os.Open(cwd)
-		if err != nil {
-			return err
-		}
-		spec, readErr := shimproxy.ReadBundleSpec(dir)
-		_ = dir.Close()
-		if readErr != nil {
-			return fmt.Errorf("read shim bundle: %w", readErr)
-		}
-		proxy = spec.Annotations["sysrunc.io/fs"] == "true"
-	}
+	proxy := len(args) > 0 && args[len(args)-1] == "start"
 	if !proxy {
 		return syscall.Exec(upstream, append([]string{upstream}, args...), os.Environ())
 	}

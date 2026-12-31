@@ -78,7 +78,6 @@ var monitoredSyscalls = []string{
 // Seccomp's syscall-monitoring/trapping service struct. External packages
 // will solely rely on this struct for their syscall-monitoring demands.
 type SyscallMonitorService struct {
-	originAttribution   bool
 	sysinfoMemoryReader interface {
 		ReadSysinfoMemory(context.Context, string, uint32) (implementations.SysinfoMemory, bool, error)
 	}
@@ -105,11 +104,6 @@ func NewSyscallMonitorService() *SyscallMonitorService {
 	return &SyscallMonitorService{}
 }
 
-// EnableOriginAttribution opts into per-notification /proc inspection.
-func (scs *SyscallMonitorService) EnableOriginAttribution() {
-	scs.originAttribution = true
-}
-
 func (scs *SyscallMonitorService) NotificationMetrics() NotificationMetrics {
 	if scs.tracer == nil || scs.tracer.seccompNotifSched == nil {
 		return NotificationMetrics{}
@@ -118,12 +112,6 @@ func (scs *SyscallMonitorService) NotificationMetrics() NotificationMetrics {
 	metrics.SysinfoCache = scs.tracer.sysinfoCache.metrics()
 	metrics.SysinfoPassthrough = scs.tracer.sysinfoPassthrough.Load()
 	metrics.SysinfoWorkerCalls = scs.tracer.sysinfoWorkerCalls.Load()
-	metrics.OriginEnabled = scs.originAttribution
-	if metrics.OriginEnabled {
-		for i := range metrics.OriginCounts {
-			metrics.OriginCounts[i] = scs.tracer.originCounts[i].Load()
-		}
-	}
 	return metrics
 }
 
@@ -184,7 +172,6 @@ type syscallTracer struct {
 	seccompNotifPidTrk    *seccompNotifPidTracker           // Ensures seccomp notifs for the same pid are processed sequentially (not in parallel).
 	seccompNotifSched     *notifScheduler
 	notificationsReceived atomic.Uint64
-	originCounts          [notifyOriginCount]atomic.Uint64
 	sysinfoCache          sysinfoMemoryCache
 	sysinfoPassthrough    atomic.Uint64
 	sysinfoWorkerCalls    atomic.Uint64
