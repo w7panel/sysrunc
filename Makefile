@@ -11,6 +11,8 @@ PUBLISH_GIT_TAG ?= true
 COMMIT := $(shell git rev-parse --short HEAD)
 IMAGE_REPO ?= ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc
 IMAGE_TAG ?= v$(VERSION)
+CHART_IMAGE_REPO ?=
+CHART_IMAGE_TAG ?=
 ALPINE_BASE_IMAGE ?= docker.cnb.cool/i0358/docker-images-chrom/alpine:3.20
 ZPK_NAME ?= w7panel-sysrunc
 ZPK_HOST ?= zpk.idc.w7.com
@@ -68,7 +70,24 @@ ensure-zpk:
 
 package-chart: chart
 	mkdir -p $(CHART_OUTPUT)
-	helm package $(CHART_DIR) --destination $(CHART_OUTPUT) --version "$(VERSION)" --app-version "$(VERSION)"
+	@set -eu; \
+	chart_dir="$(CHART_DIR)"; \
+	if test -n "$(CHART_IMAGE_REPO)" || test -n "$(CHART_IMAGE_TAG)"; then \
+		stage_dir=$$(mktemp -d); \
+		trap 'rm -rf "$$stage_dir"' EXIT; \
+		cp -a "$(CHART_DIR)" "$$stage_dir/$(CHART_NAME)"; \
+		chart_dir="$$stage_dir/$(CHART_NAME)"; \
+		values_file="$$chart_dir/values.yaml"; \
+		if test -n "$(CHART_IMAGE_REPO)"; then \
+			test "$$(grep -c '^    repository:' "$$values_file")" -eq 1 || { echo 'Expected one installer image repository' >&2; exit 2; }; \
+			sed -i 's|^    repository:.*|    repository: $(CHART_IMAGE_REPO)|' "$$values_file"; \
+		fi; \
+		if test -n "$(CHART_IMAGE_TAG)"; then \
+			test "$$(grep -c '^    tag:' "$$values_file")" -eq 1 || { echo 'Expected one installer image tag' >&2; exit 2; }; \
+			sed -i 's|^    tag:.*|    tag: "$(CHART_IMAGE_TAG)"|' "$$values_file"; \
+		fi; \
+	fi; \
+	helm package "$$chart_dir" --destination $(CHART_OUTPUT) --version "$(VERSION)" --app-version "$(VERSION)"
 
 build-image: build
 	docker build --platform linux/amd64 --build-arg sys_arch=amd64 --build-arg sysrunc_version=$(VERSION) --build-arg ALPINE_BASE_IMAGE=$(ALPINE_BASE_IMAGE) -f deploy/Dockerfile.sysrunc-k3s -t $(IMAGE_REPO):$(IMAGE_TAG) .
@@ -89,4 +108,6 @@ push-zpk: ensure-zpk
 	"$(ZPK_BIN)" app push --path="$$publish_dir/app" --publish
 
 .NOTPARALLEL: full
+full: CHART_IMAGE_REPO = $(IMAGE_REPO)
+full: CHART_IMAGE_TAG = $(IMAGE_TAG)
 full: check-release check-git-tag ensure-zpk package-chart build-image push-zpk publish-git-tag

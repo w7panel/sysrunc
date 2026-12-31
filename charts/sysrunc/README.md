@@ -18,8 +18,11 @@ Chart 包输出到 `dist/charts/`，CI 按 tag 版本覆盖包内的 `version` �
 带 `https://gh-proxy.org/` 前缀的地址下载。可通过 `ZPK_BIN` 指定其他路径。
 `VERSION` 默认取 `Chart.yaml` 的版本；指定 `make full VERSION=0.1.14`
 时，Helm 打包使用 `--version` 和 `--app-version` 覆盖两项版本，镜像标签为
-`v0.1.14`。镜像和 ZPK 发布成功后，默认把当前分支推送到 `origin`，创建并
-推送注释 tag `v0.1.14`；tag 会触发上面的 GitHub Release 流程。自动打 tag
+`v0.1.14`。ZPK 包内的 Chart 会将 `installer.image.repository` 和
+`installer.image.tag` 设置为本次构建使用的 `IMAGE_REPO` 和 `IMAGE_TAG`，
+默认指向 CCR。单独执行 `make package-chart` 仍保留源 Chart 的 GHCR 默认值。
+镜像和 ZPK 发布成功后，默认把当前分支推送到 `origin`，创建并推送注释 tag
+`v0.1.14`；tag 会触发上面的 GitHub Release 流程。自动打 tag
 要求工作区干净、版本为 `x.y.z`，且本地和远端均没有同名 tag。需要只发布
 镜像与 ZPK 时传入 `PUBLISH_GIT_TAG=false`。发布失败不会打 tag；若发布成功
 但 Git 推送失败，检查并单独补推，不要直接重跑整条发布命令。
