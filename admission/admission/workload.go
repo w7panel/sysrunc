@@ -40,6 +40,14 @@ func (m *Mutator) MutateWorkload(ctx context.Context, raw []byte, resourceName, 
 	} else {
 		template = &workload.Spec.Template
 	}
+	if err := validateSystemContainerWithRootfsOnly(template.Annotations, &template.Spec, m.rootfsOnly); err != nil {
+		return nil, err
+	}
+	for _, key := range []string{AnnotationOriginalRuntimeClass, AnnotationUpstreamHandler} {
+		if _, ok := template.Annotations[key]; ok {
+			return nil, fmt.Errorf("route annotations belong to actual Pods")
+		}
+	}
 	original := *template.DeepCopy()
 	if template.Annotations == nil {
 		template.Annotations = map[string]string{}
@@ -52,17 +60,24 @@ func (m *Mutator) MutateWorkload(ctx context.Context, raw []byte, resourceName, 
 			template.Annotations[key] = value
 		}
 	}
+	if hasManagedAnnotations(template.Annotations) {
+		if m.routes != nil {
+			if err := m.routePod(ctx, &corev1.Pod{ObjectMeta: template.ObjectMeta, Spec: template.Spec}, false); err != nil {
+				return nil, err
+			}
+		}
+	}
 	if strings.TrimSpace(template.Annotations[AnnotationRootfsDiskSize]) == "" && strings.TrimSpace(template.Annotations[AnnotationRootfsDiskStorage]) == "" {
-		return []byte("[]"), nil
+		if reflect.DeepEqual(original, *template) {
+			return []byte("[]"), nil
+		}
+		return json.Marshal([]jsonPatch{{Op: "replace", Path: path, Value: template}})
 	}
 	if namespace == "" {
 		namespace = workload.Metadata.Namespace
 	}
 	if namespace == "" {
 		return nil, fmt.Errorf("namespace is required for system disk")
-	}
-	if template.Spec.RuntimeClassName != nil && *template.Spec.RuntimeClassName != RuntimeClassSysrunc {
-		return nil, fmt.Errorf("system disk requires sysrunc RuntimeClass")
 	}
 	if m.pvcs == nil {
 		return nil, fmt.Errorf("PVC client unavailable")
@@ -77,12 +92,6 @@ func (m *Mutator) MutateWorkload(ctx context.Context, raw []byte, resourceName, 
 	}
 	workload.Metadata.Annotations[AnnotationRootfsDiskVolume] = name
 	workload.Metadata.Annotations[AnnotationRootfsDiskSize] = template.Annotations[AnnotationRootfsDiskSize]
-	if template.Spec.RuntimeClassName == nil {
-		runtime := RuntimeClassSysrunc
-		template.Spec.RuntimeClassName = &runtime
-	} else if *template.Spec.RuntimeClassName != RuntimeClassSysrunc {
-		return nil, fmt.Errorf("system disk requires sysrunc RuntimeClass")
-	}
 	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Annotations: template.Annotations}, Spec: template.Spec}
 	if err := applyDiskPodAnnotations(pod); err != nil {
 		return nil, err

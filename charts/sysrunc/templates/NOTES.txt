@@ -4,11 +4,7 @@ Check installer pods:
   kubectl get pods -n {{ include "sysrunc.namespace" . }} -l app.kubernetes.io/name={{ include "sysrunc.name" . }},app.kubernetes.io/instance={{ .Release.Name }}
 
 Check RuntimeClass:
-{{- if eq (include "sysrunc.installMode" .) "nested" }}
-  kubectl get runtimeclass sysrunc
-{{- else }}
-  kubectl get runtimeclass sysrunc
-{{- end }}
+  kubectl get runtimeclass
 
 {{- if .Values.admission.enabled }}
 Check sysrunc-admission backend pods:

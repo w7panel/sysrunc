@@ -3,6 +3,7 @@ package admission
 import (
 	"bytes"
 	"encoding/json"
+	appsv1 "k8s.io/api/apps/v1"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -34,7 +35,7 @@ func TestServer_routesPodResourceToMutator(t *testing.T) {
 	assertRootfsSidecarPatch(t, review.Response.Patch)
 }
 
-func TestServer_doesNotPatchHostUsersForSysruncFSPod(t *testing.T) {
+func TestServer_acceptsFSWithoutHostUsers(t *testing.T) {
 	runtimeClass := RuntimeClassSysrunc
 	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{AnnotationFS: "true"}},
@@ -56,7 +57,7 @@ func TestServer_doesNotPatchHostUsersForSysruncFSPod(t *testing.T) {
 func TestServer_acceptsWorkloadWithoutDiskAnnotations(t *testing.T) {
 	// Given
 	server := NewServer(NewMutator(Config{SandboxImage: "registry.example/pause:9.9"}))
-	req := httptest.NewRequest(http.MethodPost, "/mutate", bytes.NewReader(admissionReviewBody(t, "deployments", serverTestPod())))
+	req := httptest.NewRequest(http.MethodPost, "/mutate", bytes.NewReader(admissionReviewBody(t, "deployments", deploymentFromPod(serverTestPod()))))
 	rec := httptest.NewRecorder()
 
 	// When
@@ -93,21 +94,23 @@ func TestServer_rejectsMutationRequest_whenBodyExceedsLimit(t *testing.T) {
 func assertRootfsSidecarPatch(t *testing.T, rawPatch []byte) {
 	t.Helper()
 	var patches []struct {
-		Path  string             `json:"path"`
-		Value []corev1.Container `json:"value"`
+		Path  string          `json:"path"`
+		Value json.RawMessage `json:"value"`
 	}
 	require.NoError(t, json.Unmarshal(rawPatch, &patches))
 	for _, patch := range patches {
 		if patch.Path != "/spec/containers" {
 			continue
 		}
-		require.Len(t, patch.Value, 2)
-		sidecar := patch.Value[1]
+		var containers []corev1.Container
+		require.NoError(t, json.Unmarshal(patch.Value, &containers))
+		require.Len(t, containers, 2)
+		sidecar := containers[0]
 		require.Equal(t, SidecarContainerName, sidecar.Name)
 		require.Equal(t, "registry.example/pause:9.9", sidecar.Image)
 		require.Empty(t, sidecar.Env)
 		require.Equal(t, []corev1.VolumeMount{{Name: "rootfs", MountPath: "/var/lib/sysrunc/rootfs-rw-volume/rootfs"}}, sidecar.VolumeMounts)
-		require.Equal(t, "app", patch.Value[0].Name)
+		require.Equal(t, "app", containers[1].Name)
 		return
 	}
 	require.Failf(t, "patch path missing", "path /spec/containers not found in %s", string(rawPatch))
@@ -148,4 +151,9 @@ func serverTestPod() *corev1.Pod {
 			Volumes:          []corev1.Volume{{Name: "rootfs", VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: "rootfs-pvc"}}}},
 		},
 	}
+}
+
+// 使用真实 Deployment 模板结构，避免将 Pod 错当作 workload。
+func deploymentFromPod(pod *corev1.Pod) *appsv1.Deployment {
+	return &appsv1.Deployment{ObjectMeta: pod.ObjectMeta, Spec: appsv1.DeploymentSpec{Template: corev1.PodTemplateSpec{ObjectMeta: pod.ObjectMeta, Spec: pod.Spec}}}
 }

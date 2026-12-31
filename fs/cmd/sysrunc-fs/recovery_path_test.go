@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/w7panel/sysrunc/fs/state"
+	"github.com/w7panel/sysrunc/fs/internal/state"
 )
 
 func TestReadFSRestartMigratesLegacyCheckpoint(t *testing.T) {
@@ -33,5 +33,16 @@ func TestReadFSRestartMigratesLegacyCheckpoint(t *testing.T) {
 	got, err = readFSRestart(primary, legacy, true)
 	if err != nil || got == nil || got.Clean {
 		t.Fatalf("primary checkpoint = %+v, %v", got, err)
+	}
+	newState.BootID = "previous-ckm-boot"
+	if err := state.WriteRestart(primary, &newState); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := readFSRestart(primary, legacy, false); err == nil || got != nil {
+		t.Fatalf("ordinary recovery accepted stale boot: %+v, %v", got, err)
+	}
+	got, err = readFSRestart(primary, legacy, true)
+	if err != nil || got == nil || got.BootID != newState.BootID {
+		t.Fatalf("broker could not inspect stale boot: %+v, %v", got, err)
 	}
 }

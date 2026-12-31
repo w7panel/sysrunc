@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
+	authclient "k8s.io/client-go/kubernetes/typed/authorization/v1"
 	coreclient "k8s.io/client-go/kubernetes/typed/core/v1"
 )
 
@@ -20,17 +21,27 @@ const (
 	AnnotationRootfsSpecialMounts = "sysrunc.io/rootfs-specialmounts"
 	AnnotationFS                  = "sysrunc.io/fs"
 	AnnotationTicker              = "sysrunc.io/ticker"
+	AnnotationDefaultContainer    = "kubectl.kubernetes.io/default-container"
 	RuntimeClassSysrunc           = "sysrunc"
+	RuntimeClassSysruncCrun       = "sysrunc-crun"
 )
 
 type Config struct {
-	SandboxImage string
-	PVCs         coreclient.PersistentVolumeClaimsGetter
+	SystemContainerRequireRBAC bool
+	RootfsOnly                 bool
+	Authorization              authclient.SubjectAccessReviewsGetter
+	SandboxImage               string
+	PVCs                       coreclient.PersistentVolumeClaimsGetter
+	Routes                     *RouteResolver
 }
 
 type Mutator struct {
-	sandboxImage string
-	pvcs         coreclient.PersistentVolumeClaimsGetter
+	systemContainerRequireRBAC bool
+	rootfsOnly                 bool
+	authorization              authclient.SubjectAccessReviewsGetter
+	sandboxImage               string
+	pvcs                       coreclient.PersistentVolumeClaimsGetter
+	routes                     *RouteResolver
 }
 
 type RootfsRwLayerEntry struct {
@@ -42,7 +53,7 @@ type RootfsRwLayerEntry struct {
 }
 
 func NewMutator(config Config) *Mutator {
-	return &Mutator{sandboxImage: config.SandboxImage, pvcs: config.PVCs}
+	return &Mutator{systemContainerRequireRBAC: config.SystemContainerRequireRBAC, rootfsOnly: config.RootfsOnly, authorization: config.Authorization, sandboxImage: config.SandboxImage, pvcs: config.PVCs, routes: config.Routes}
 }
 
 func (m *Mutator) Mutate(ctx context.Context, pod *corev1.Pod) (*corev1.Pod, error) {
@@ -55,17 +66,32 @@ func (m *Mutator) Mutate(ctx context.Context, pod *corev1.Pod) (*corev1.Pod, err
 }
 
 func (m *Mutator) mutatePod(ctx context.Context, pod *corev1.Pod) ([]RootfsRwLayerEntry, bool, error) {
+	if err := validateSystemContainerWithRootfsOnly(pod.Annotations, &pod.Spec, m.rootfsOnly); err != nil {
+		return nil, false, err
+	}
 	spec := &pod.Spec
 	if err := applyDiskPodAnnotations(pod); err != nil {
 		return nil, false, err
 	}
 	rootfs := strings.TrimSpace(pod.Annotations[AnnotationRootfsRwLayer])
-	if rootfs != "" && rootfs != "false" {
-		if spec.RuntimeClassName == nil || !isManagedRuntime(*spec.RuntimeClassName) {
-			return nil, false, fmt.Errorf("rootfs rw-layer annotation requires a sysrunc RuntimeClass")
+	if strings.TrimSpace(pod.Annotations[AnnotationRootfsSpecialMounts]) != "" && (rootfs == "" || rootfs == "false") {
+		return nil, false, fmt.Errorf("%s requires an enabled %s", AnnotationRootfsSpecialMounts, AnnotationRootfsRwLayer)
+	}
+	managedAnnotations := hasManagedAnnotations(pod.Annotations)
+	if managedAnnotations {
+		if m.routes != nil {
+			if err := m.routePod(ctx, pod, true); err != nil {
+				return nil, false, err
+			}
 		}
 	}
-	if spec.RuntimeClassName == nil || !isManagedRuntime(*spec.RuntimeClassName) {
+	if !managedAnnotations {
+		if _, ok := pod.Annotations[AnnotationOriginalRuntimeClass]; ok {
+			return nil, false, fmt.Errorf("route annotations require FS or rootfs")
+		}
+		if _, ok := pod.Annotations[AnnotationUpstreamHandler]; ok {
+			return nil, false, fmt.Errorf("route annotations require FS or rootfs")
+		}
 		return nil, false, nil
 	}
 	fs := false
@@ -94,15 +120,36 @@ func (m *Mutator) mutatePod(ctx context.Context, pod *corev1.Pod) ([]RootfsRwLay
 		if _, err := parseSpecialMounts(pod.Annotations); err != nil {
 			return nil, false, err
 		}
+		if pod.Annotations[AnnotationDefaultContainer] == "" {
+			for _, container := range spec.Containers {
+				if container.Name != SidecarContainerName {
+					pod.Annotations[AnnotationDefaultContainer] = container.Name
+					break
+				}
+			}
+		}
 		if err := ensureSidecar(spec, entries, m.sandboxImage); err != nil {
+			return nil, false, err
+		}
+	}
+	if fs {
+		if err := validateFSSecurity(spec, enabled); err != nil {
 			return nil, false, err
 		}
 	}
 	return entries, true, nil
 }
 
-func isManagedRuntime(name string) bool {
-	return name == RuntimeClassSysrunc
+func hasManagedAnnotations(annotations map[string]string) bool {
+	for _, key := range []string{AnnotationRootfsRwLayer, AnnotationRootfsSpecialMounts, AnnotationRootfsDiskSize, AnnotationRootfsDiskStorage, AnnotationRootfsDiskVolume, AnnotationFS, AnnotationTicker} {
+		if value, present := annotations[key]; present && strings.TrimSpace(value) != "" {
+			if (key == AnnotationRootfsRwLayer || key == AnnotationFS || key == AnnotationTicker) && value == "false" {
+				continue
+			}
+			return true
+		}
+	}
+	return false
 }
 
 func parseRootfsAnnotation(annotations map[string]string, spec *corev1.PodSpec) ([]RootfsRwLayerEntry, bool, error) {
@@ -144,6 +191,9 @@ func parseRootfsAnnotation(annotations map[string]string, spec *corev1.PodSpec) 
 func validateEntry(spec *corev1.PodSpec, entry RootfsRwLayerEntry) error {
 	if entry.VolumeName == "" {
 		return fmt.Errorf("container %s volumeName is required", entry.Name)
+	}
+	if entry.Name == SidecarContainerName {
+		return fmt.Errorf("container name %s is reserved for the rootfs sidecar", SidecarContainerName)
 	}
 	if _, found := findContainer(spec, entry.Name); !found {
 		return fmt.Errorf("container %s not found in pod spec", entry.Name)

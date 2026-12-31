@@ -37,10 +37,11 @@ type LifecycleResult struct {
 }
 
 type LifecycleClients struct {
-	Secrets                       corev1client.SecretInterface
-	Leases                        coordinationv1client.LeaseInterface
-	LeaseClient                   coordinationv1client.LeasesGetter
-	MutatingWebhookConfigurations admissionregistrationv1client.MutatingWebhookConfigurationInterface
+	Secrets                         corev1client.SecretInterface
+	Leases                          coordinationv1client.LeaseInterface
+	LeaseClient                     coordinationv1client.LeasesGetter
+	MutatingWebhookConfigurations   admissionregistrationv1client.MutatingWebhookConfigurationInterface
+	ValidatingWebhookConfigurations admissionregistrationv1client.ValidatingWebhookConfigurationInterface
 }
 
 type LifecycleManager struct {
@@ -61,6 +62,9 @@ func (m *LifecycleManager) Ensure(ctx context.Context) (LifecycleResult, error) 
 		return LifecycleResult{}, err
 	}
 	if err := m.ensureWebhook(ctx, certificates.caCertPEM); err != nil {
+		return LifecycleResult{}, err
+	}
+	if err := m.ensureValidatingWebhook(ctx, certificates.caCertPEM); err != nil {
 		return LifecycleResult{}, err
 	}
 	tlsCertificate, err := tls.X509KeyPair(certificates.tlsCertPEM, certificates.tlsKeyPEM)
@@ -133,6 +137,55 @@ func (m *LifecycleManager) ensureWebhook(ctx context.Context, caBundle []byte) e
 	})
 	if err != nil {
 		return fmt.Errorf("update mutating webhook configuration: %w", err)
+	}
+	return nil
+}
+
+func (m *LifecycleManager) ensureValidatingWebhook(ctx context.Context, caBundle []byte) error {
+	webhook, err := BuildValidatingWebhookConfiguration(WebhookConfig{
+		Name:        m.config.WebhookName,
+		ServiceName: m.config.ServiceName,
+		Namespace:   m.config.Namespace,
+		ServicePort: m.config.ServicePort,
+		CABundle:    caBundle,
+	})
+	if err != nil {
+		return fmt.Errorf("build validating webhook configuration: %w", err)
+	}
+	webhooks := m.clients.ValidatingWebhookConfigurations
+	current, err := webhooks.Get(ctx, m.config.WebhookName+"-security", metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		_, err = webhooks.Create(ctx, webhook, metav1.CreateOptions{})
+		if apierrors.IsAlreadyExists(err) {
+			current, err = webhooks.Get(ctx, m.config.WebhookName+"-security", metav1.GetOptions{})
+			if err != nil {
+				return fmt.Errorf("get validating webhook configuration after create conflict: %w", err)
+			}
+		} else if err != nil {
+			return fmt.Errorf("create validating webhook configuration: %w", err)
+		} else {
+			return nil
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("get validating webhook configuration: %w", err)
+	}
+	err = retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		updatedWebhook := current.DeepCopy()
+		updatedWebhook.Webhooks = webhook.Webhooks
+		_, err = webhooks.Update(ctx, updatedWebhook, metav1.UpdateOptions{})
+		if apierrors.IsConflict(err) {
+			conflictErr := err
+			current, err = webhooks.Get(ctx, m.config.WebhookName+"-security", metav1.GetOptions{})
+			if err != nil {
+				return fmt.Errorf("get validating webhook configuration after update conflict: %w", err)
+			}
+			return conflictErr
+		}
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("update validating webhook configuration: %w", err)
 	}
 	return nil
 }

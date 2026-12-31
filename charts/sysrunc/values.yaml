@@ -4,11 +4,17 @@ imagePullSecrets: []
 # auto detects CKM's child panel agent; explicit host/nested overrides detection.
 installMode: auto
 
-runtimeClassName: sysrunc
-# Enable after the old chart relinquishes ownership of its RuntimeClasses.
+# 仅覆盖节点默认 handler 的上游 OCI binary；其他 handler 继承各自的 BinaryName。
+# 留空时继承默认 handler 的 BinaryName，或按 containerd 进程 PATH 解析。
+ociAdapter:
+  upstreamRuntimePath: ""
 
 installer:
   enabled: true
+  # 仅为隔离实验开启通知来源计数；默认不读取每次调用者的 /proc 信息。
+  seccompOriginMetrics: false
+  # 仅隔离实例开启：由宿主 FS 代理启动内层 FS Pod 的原生 shim。
+  shimProxy: false
   # host mode only: set cleanup for an explicit node-level rollback.
   action: install
   image:
@@ -19,9 +25,14 @@ installer:
   podAnnotations: {}
 
 admission:
-  enabled: false
+  enabled: true
+  systemContainer:
+    # 默认允许直接添加系统容器注解；开启后额外检查请求者的 use 权限。
+    # 此开关不影响 privileged 和宿主 PID/IPC/network 限制；hostUsers 可选。
+    requireRBAC: false
   replicas: 1
-  containerdConfigPath: /var/lib/rancher/k3s/agent/etc/containerd
+  # 留空时从节点上的 K3s/containerd 标准路径探测 sandbox image。
+  containerdConfigPath: ""
   podLabels: {}
   podAnnotations: {}
 

@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/w7panel/sysrunc/fs/recovery"
-	"github.com/w7panel/sysrunc/fs/state"
+	"github.com/w7panel/sysrunc/fs/internal/recovery"
+	"github.com/w7panel/sysrunc/fs/internal/state"
 	"golang.org/x/sys/unix"
 )
 
@@ -66,5 +66,18 @@ func TestNamespaceSearchStaysInContainerCgroup(t *testing.T) {
 	cancel()
 	if _, err := findNamespaceProcess(ctx, root, ns.Ino); err != context.Canceled {
 		t.Fatalf("cancel error: %v", err)
+	}
+}
+
+func TestRepairTargetExited(t *testing.T) {
+	missingPID := ^uint32(0)
+	if !repairTargetExited(missingPID, fmt.Errorf("read target namespace: %w", os.ErrNotExist)) {
+		t.Fatal("missing process was not classified as an exited target")
+	}
+	if repairTargetExited(uint32(os.Getpid()), os.ErrNotExist) {
+		t.Fatal("live process with a missing path was classified as exited")
+	}
+	if repairTargetExited(missingPID, fmt.Errorf("other error")) {
+		t.Fatal("unrelated error was classified as an exited target")
 	}
 }

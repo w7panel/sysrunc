@@ -1,0 +1,30 @@
+# 通用验收模板：应用前设置目标 namespace、可用镜像及 StorageClass；持久化复测保留 PVC。
+apiVersion: v1
+kind: Pod
+metadata:
+  name: sysrunc-needrestart-isolated
+  namespace: default
+spec:
+  hostUsers: false
+  restartPolicy: Always
+  containers:
+    - name: ubuntu
+      image: registry.cdn.w7.cc/oowy/systemd:ubuntu-26.04
+      imagePullPolicy: IfNotPresent
+      command:
+        - /bin/sh
+        - -ec
+        - |
+          mkdir -p /etc/systemd/system
+          ln -sfn /dev/null /etc/systemd/system/netplan-configure.service
+          exec /sbin/init
+      securityContext:
+        appArmorProfile:
+          type: Unconfined
+        capabilities:
+          add:
+            - SYS_PTRACE
+      resources:
+        limits:
+          cpu: "2"
+          memory: 3Gi

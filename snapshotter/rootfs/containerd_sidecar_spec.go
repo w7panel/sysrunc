@@ -8,6 +8,7 @@ import (
 
 	containerdclient "github.com/containerd/containerd/v2/client"
 	"github.com/containerd/containerd/v2/pkg/namespaces"
+	"github.com/containerd/errdefs"
 	runtimespec "github.com/opencontainers/runtime-spec/specs-go"
 )
 
@@ -50,8 +51,28 @@ func (s *ContainerdSidecarSpecStore) loadOnce(ctx context.Context, client *conta
 	if err != nil {
 		return nil, fmt.Errorf("list containerd containers for sidecar spec lookup: %w", err)
 	}
-	specs := make([]*runtimespec.Spec, 0, len(containers))
+	candidates := make([]sidecarSpecCandidate, 0, len(containers))
 	for _, container := range containers {
+		task, err := container.Task(ctx, nil)
+		if errdefs.IsNotFound(err) {
+			// containerd can retain an exited sidecar container record after a
+			// nested K3s restart. Only the current task identifies the PVC mount.
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("read sidecar task: %w", err)
+		}
+		status, err := task.Status(ctx)
+		if errdefs.IsNotFound(err) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("read sidecar task status: %w", err)
+		}
+		if status.Status != containerdclient.Running {
+			candidates = append(candidates, sidecarSpecCandidate{status: status.Status})
+			continue
+		}
 		spec, err := container.Spec(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("read sidecar oci spec: %w", err)
@@ -59,7 +80,22 @@ func (s *ContainerdSidecarSpecStore) loadOnce(ctx context.Context, client *conta
 		if spec == nil {
 			return nil, ErrSidecarSpecMalformed
 		}
-		specs = append(specs, spec)
+		candidates = append(candidates, sidecarSpecCandidate{spec: spec, status: status.Status})
+	}
+	return activeSidecarSpec(candidates)
+}
+
+type sidecarSpecCandidate struct {
+	spec   *runtimespec.Spec
+	status containerdclient.ProcessStatus
+}
+
+func activeSidecarSpec(candidates []sidecarSpecCandidate) (*runtimespec.Spec, error) {
+	specs := make([]*runtimespec.Spec, 0, len(candidates))
+	for _, candidate := range candidates {
+		if candidate.status == containerdclient.Running {
+			specs = append(specs, candidate.spec)
+		}
 	}
 	return uniqueSidecarSpec(specs)
 }

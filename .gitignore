@@ -7,3 +7,10 @@
 /.gomodcache/
 /.tmp/
 *.log
+
+# 验收原始数据和现场配置不入库
+/skills/**/data/
+/skills/**/results/
+/skills/**/output/
+__pycache__/
+*.pyc

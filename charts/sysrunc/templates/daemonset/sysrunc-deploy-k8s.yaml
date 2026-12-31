@@ -1,4 +1,5 @@
 {{- $nested := eq (include "sysrunc.installMode" .) "nested" }}
+{{- $upstreamRuntime := .Values.ociAdapter.upstreamRuntimePath | default "" }}
 {{- $action := .Values.installer.action | default "install" }}
 {{- if not (has $action (list "install" "cleanup")) }}
 {{- fail "installer.action must be install or cleanup" }}
@@ -58,22 +59,6 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       containers:
-      {{- if eq $action "install" }}
-      - name: pod-cgroup
-        image: {{ printf "%s:%s" .Values.installer.image.repository (.Values.installer.image.tag | default (printf "v%s" .Chart.AppVersion)) | quote }}
-        imagePullPolicy: {{ .Values.installer.image.pullPolicy }}
-        command: ["/usr/local/bin/sysrunc-admission", "--pod-cgroup-controller"]
-        env:
-        - name: NODE_NAME
-          valueFrom:
-            fieldRef:
-              fieldPath: spec.nodeName
-        securityContext:
-          privileged: true
-        volumeMounts:
-        - name: host-cgroup
-          mountPath: /sys/fs/cgroup
-      {{- end }}
       - name: installer
         image: {{ printf "%s:%s" .Values.installer.image.repository (.Values.installer.image.tag | default (printf "v%s" .Chart.AppVersion)) | quote }}
         imagePullPolicy: {{ .Values.installer.image.pullPolicy }}
@@ -81,9 +66,22 @@ spec:
         env:
         - name: SYSRUNC_INSTALL_MODE
           value: {{ if $nested }}nested{{ else }}host{{ end }}
-        {{- if not $nested }}
+        - name: SYSRUNC_OCI_UPSTREAM_RUNTIME
+          value: {{ $upstreamRuntime | quote }}
         - name: SYSRUNC_SNAPSHOTTER_ENABLED
           value: {{ .Values.snapshotter.enabled | quote }}
+        {{- $fsConfig := list }}
+        {{- if and (not $nested) .Values.installer.seccompOriginMetrics }}
+          {{- $fsConfig = append $fsConfig "--seccomp-origin-metrics" }}
+        {{- end }}
+        {{- if and (not $nested) .Values.installer.shimProxy }}
+          {{- $fsConfig = append $fsConfig "--shim-proxy" }}
+        {{- end }}
+        {{- if $fsConfig }}
+        - name: SYSRUNC_FS_CONFIG
+          value: {{ join " " $fsConfig | quote }}
+        {{- end }}
+        {{- if not $nested }}
         - name: SYSRUNC_ADMISSION_ENABLED
           value: {{ .Values.admission.enabled | quote }}
         - name: SYSRUNC_ADMISSION_NAMESPACE
@@ -94,7 +92,12 @@ spec:
               fieldPath: spec.nodeName
         {{- end }}
         securityContext:
+        {{- if $nested }}
+          capabilities:
+            add: [SYS_ADMIN, SYS_PTRACE]
+        {{- else }}
           privileged: true
+        {{- end }}
         {{- if $nested }}
         readinessProbe:
           exec:
@@ -109,6 +112,13 @@ spec:
           periodSeconds: 5
           timeoutSeconds: 5
           failureThreshold: 120
+        {{- else }}
+        readinessProbe:
+          exec:
+            command: ["/bin/sh", "-c", "test -f /tmp/sysrunc-install-complete"]
+          periodSeconds: 5
+          timeoutSeconds: 5
+          failureThreshold: 120
         {{- end }}
         volumeMounts:
         - name: host
@@ -118,12 +128,6 @@ spec:
           mountPath: /dev/fuse
         {{- end }}
       volumes:
-        {{- if eq $action "install" }}
-        - name: host-cgroup
-          hostPath:
-            path: /sys/fs/cgroup
-            type: Directory
-        {{- end }}
         - name: host
           hostPath:
             path: /

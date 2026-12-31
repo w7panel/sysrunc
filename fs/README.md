@@ -1,51 +1,16 @@
 # Sysrunc FS
 
-Sysrunc FS is the filesystem emulation service used by the Kubernetes-focused
-Sysrunc runtime. It runs without a manager daemon. The runtime registers
-containers directly with FS; the snapshotter prepares persistent rootfs
-storage and FS installs special-directory mounts when the Pod opts in.
+FS 负责虚拟 `/proc`、`/sys` 以及相关 seccomp 通知。OCI adapter 通过版本化 IPC 注册容器、准备 FUSE 挂载并调用上游 OCI 运行时；snapshotter 负责持久 rootfs。普通运行时不启用 FS 时不添加 listener。
 
-Sysrunc FS provides file-system emulation capabilities to offer a more complete
-and secure "virtual-host" abstraction to the processes running inside Sysrunc
-containers.
+## 目录
 
-## Main Features
+- `cmd`：FS、broker、OCI wrapper/prep/hook 和运行时配置工具。
+- `internal`：容器生命周期、虚拟文件、挂载、恢复和 seccomp 实现。
+- `../pkg`：共享库和 IPC。
+- `../third_party/bazil`：保留上游模块名的 FUSE fork。
 
-As of today, Sysbox-fs supports the (partial) emulation of the following
-components:
+## 构建与验证
 
-* procfs & sysfs emulation: The goal here is to expose and emulate resources
-that are not yet namespaced by the Linux kernel, or that are only reachable
-within the initial user-namespace.
+根目录 `make build` 构建全部安装产物。在本目录运行 `go test ./...`；需要内核权限的集成测试通过 opt-in 环境变量启用，跳过不算通过。
 
-    Sysbox-fs achieves this by mounting a FUSE file-system over specific
-    sections of the `/proc` and `/sys` virtual file-systems, so that I/O
-    requests targeting those resources are handled by Sysbox-fs in user-space.
-
-* Syscall emulation: Sysbox-fs traps and emulate a small set of syscalls inside
-a system container. The main purpose here is to provide processes inside the
-system container with a more complete and consistent view of the resources
-that are reachable within a system container. We rely on the Linux kernel's
-seccomp BPF features to achieve this.
-
-    For example, inside a system container we trap the `mount` system call in
-    order to ensure that such mounts always result in the Sysbox-fs' emulated
-    procfs being mounted, rather than the kernel's procfs.
-
-    Another example is the `umount` syscall, which we trap to ensure that
-    Sysbox-fs' emulated components cannot be unmounted to expose the kernel's
-    version of the corresponding FS node.
-
-## Build & Usage
-
-Sysrunc FS is built through the Makefile targets exposed in the Sysrunc
-repository. Refer to its [README](../README.md) file for details.
-
-## Testing
-
-Sysbox-fs' repository incorporates unit-tests to verify the basic operation
-of its main packages. You can manually execute these unit-tests through the
-usual `go test ./...` instruction.
-
-For a more thorough verification of Sysbox-fs features, refer to the
-Kubernetes integration test in [INTEGRATION_218.md](../INTEGRATION_218.md).
+实际运行时、FS、systemd、Docker、恢复与持久化检查见[验收 skill](../skills/sysrunc-runtime-validation/SKILL.md)。原始测试结果保存在仓库外。

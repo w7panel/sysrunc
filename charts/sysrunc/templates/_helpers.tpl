@@ -106,13 +106,6 @@ ClusterRoleBinding name.
 {{- end }}
 
 {{/*
-RuntimeClass name.
-*/}}
-{{- define "sysrunc.runtimeClassName" -}}
-{{- .Values.runtimeClassName | default "sysrunc" }}
-{{- end }}
-
-{{/*
 Admission backend Deployment name.
 */}}
 {{- define "sysrunc.admissionName" -}}

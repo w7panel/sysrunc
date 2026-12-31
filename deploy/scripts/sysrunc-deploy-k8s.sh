@@ -17,7 +17,7 @@
 #
 
 #
-# Script to install or remove Sysrunc (CE) and Sysrunc-EE on a Kubernetes node.
+# Script to install or remove Sysrunc  on a Kubernetes node.
 # The script assumes it will run inside the sysrunc deploy daemonset container,
 # and that the host root is mounted at /host in the container. The script
 # requires full root privileges on the host (e.g., CAP_SYS_ADMIN + write access
@@ -30,13 +30,14 @@ set -o errexit
 set -o pipefail
 set -o nounset
 
-# The Sysrunc edition to install: Sysrunc (CE) or Sysrunc-EE.
-sysrunc_edition=""
+# 服务显示名称。
+sysrunc_edition="Sysrunc"
 # The Sysrunc version to install; append "-0" if it doesn't have a patch number.
 sysrunc_version=$(echo "$SYSRUNC_VERSION" | sed '/-[0-9]/!s/.*/&-0/')
 
 # Optional extra arguments for the Sysrunc systemd units.
 SYSRUNC_FS_CONFIG="${SYSRUNC_FS_CONFIG:-}"
+sysrunc_upstream_runtime="${SYSRUNC_OCI_UPSTREAM_RUNTIME:-}"
 SYSRUNC_ADMISSION_NAMESPACE="${SYSRUNC_ADMISSION_NAMESPACE:-${POD_NAMESPACE:-kube-system}}"
 SYSRUNC_ADMISSION_WEBHOOK_NAME="${SYSRUNC_ADMISSION_WEBHOOK_NAME:-sysrunc-webhook-mutator}"
 SYSRUNC_ADMISSION_CA_SECRET_NAME="${SYSRUNC_ADMISSION_CA_SECRET_NAME:-sysrunc-admission-webhook-ca}"
@@ -45,18 +46,12 @@ SYSRUNC_ADMISSION_LEASE_NAME="${SYSRUNC_ADMISSION_LEASE_NAME:-sysrunc-admission-
 
 # The daemonset Dockerfile places sysrunc artifacts here
 sysrunc_artifacts="/opt/sysrunc"
-crio_artifacts="/opt/crio-deploy"
 
 # The daemonset mounts the host root at /host.
 host_systemd="/host/lib/systemd/system"
-host_sysctl="/host/lib/sysctl.d"
 host_bin="/host/usr/bin"
-host_lib_mod="/host/usr/lib/modules-load.d"
 host_local_bin="/host/usr/local/bin"
 host_etc="/host/etc"
-host_os_release="/host/etc/os-release"
-host_crio_conf_file="${host_etc}/crio/crio.conf"
-host_crio_conf_file_backup="${host_crio_conf_file}.orig"
 host_containerd_conf_file="${host_etc}/containerd/config.toml"
 host_containerd_conf_file_backup="${host_containerd_conf_file}.orig"
 host_run="/host/run"
@@ -64,233 +59,84 @@ host_var_lib="/host/var/lib"
 host_k3s_containerd_conf_dir="${host_var_lib}/rancher/k3s/agent/etc/containerd"
 host_k3s_containerd_conf_template="${host_k3s_containerd_conf_dir}/config-v3.toml.tmpl"
 host_k3s_containerd_conf_template_backup="${host_k3s_containerd_conf_template}.orig"
+host_k3s_containerd_conf_template_absent="${host_k3s_containerd_conf_template_backup}.absent"
 host_var_lib_sysrunc_deploy_k8s="${host_var_lib}/sysrunc-deploy-k8s"
-
-# Current OS distro and kernel release
-os_distro_release=""
-os_kernel_release=""
-
-# System platform architecture
-sys_arch=""
+sysrunc_route_state="${host_var_lib_sysrunc_deploy_k8s}/runtime-routes.json"
+sysrunc_route_pending="${host_var_lib_sysrunc_deploy_k8s}/runtime-routes.pending.json"
 
 # Installation flags
 do_sysrunc_install="true"
 do_sysrunc_update="false"
-do_crio_install="false"  # only set to true if containerd does not support user-namespaces with alternative runtimes.
-do_kubelet_use_crio="false"
 sysrunc_install_in_progress="false"
 sysrunc_snapshotter_enabled="true"
-legacy_fs_migration_required="false"
-legacy_fs_cordoned="false"
-legacy_fs_migrated="false"
 fs_mounts_present="false"
-
-#
-# CRI-O Installation Functions
-#
-
-function deploy_crio_installer_service() {
-	echo "Deploying CRI-O installer agent on the host ($k8s_version) ..."
-
-	cp ${crio_artifacts}/bin/${k8s_version}/cri-o.${sys_arch}.tar.gz ${host_local_bin}/cri-o.${sys_arch}.tar.gz
-	cp ${crio_artifacts}/bin/${k8s_version}/crio-patched ${host_local_bin}/crio-patched
-	cp ${crio_artifacts}/bin/${k8s_version}/pinns-patched ${host_local_bin}/pinns-patched
-
-	cp ${crio_artifacts}/scripts/crio-installer.sh ${host_local_bin}/crio-installer.sh
-	cp ${crio_artifacts}/scripts/crio-extractor.sh ${host_local_bin}/crio-extractor.sh
-	cp ${crio_artifacts}/systemd/crio-installer.service ${host_systemd}/crio-installer.service
-
-	mkdir -p ${host_var_lib_sysrunc_deploy_k8s}
-	cp ${crio_artifacts}/config/etc_cni_net.d_200-loopback.conf ${host_var_lib_sysrunc_deploy_k8s}/etc_cni_net.d_200-loopback.conf
-	cp ${crio_artifacts}/config/etc_containers_registries.conf.d_000-shortnames.conf ${host_var_lib_sysrunc_deploy_k8s}/etc_containers_registries.conf.d_000-shortnames.conf
-	cp ${crio_artifacts}/config/etc_containers_storage.conf ${host_var_lib_sysrunc_deploy_k8s}/etc_containers_storage.conf
-	cp ${crio_artifacts}/config/etc_containers_registries.conf ${host_var_lib_sysrunc_deploy_k8s}/etc_containers_registries.conf
-	cp ${crio_artifacts}/config/etc_containers_registries.d_default.yaml ${host_var_lib_sysrunc_deploy_k8s}/etc_containers_registries.d_default.yaml
-	cp ${crio_artifacts}/config/etc_containers_policy.json ${host_var_lib_sysrunc_deploy_k8s}/etc_containers_policy.json
-
-	systemctl daemon-reload
-	echo "Running CRI-O installer agent on the host (may take several seconds) ..."
-	systemctl restart crio-installer.service
-}
-
-function remove_crio_installer_service() {
-	echo "Removing CRI-O installer agent from the host ..."
-	systemctl stop crio-installer.service
-	systemctl disable crio-installer.service
-	rm -f ${host_local_bin}/crio-installer.sh
-	rm -f ${host_local_bin}/crio-extractor.sh
-	rm -f ${host_systemd}/crio-installer.service
-
-	systemctl daemon-reload
-}
-
-function deploy_crio_removal_service() {
-	echo "Deploying CRI-O uninstaller ..."
-	cp ${crio_artifacts}/scripts/crio-removal.sh ${host_local_bin}/crio-removal.sh
-	cp ${crio_artifacts}/scripts/crio-extractor.sh ${host_local_bin}/crio-extractor.sh
-	cp ${crio_artifacts}/systemd/crio-removal.service ${host_systemd}/crio-removal.service
-
-	systemctl daemon-reload
-	systemctl restart crio-removal.service
-}
-
-function remove_crio_removal_service() {
-	echo "Removing the CRI-O uninstaller ..."
-	systemctl stop crio-removal.service
-	systemctl disable crio-removal.service
-	rm -f ${host_local_bin}/crio-removal.sh
-	rm -f ${host_local_bin}/crio-extractor.sh
-	rm -f ${host_systemd}/crio-removal.service
-
-	systemctl daemon-reload
-}
-
-function deploy_kubelet_config_service() {
-	echo "Deploying Kubelet config agent on the host ..."
-	mkdir -p ${host_var_lib_sysrunc_deploy_k8s}
-	cp ${crio_artifacts}/scripts/kubelet-config-helper.sh ${host_local_bin}/kubelet-config-helper.sh
-	cp ${crio_artifacts}/systemd/kubelet-config-helper.service ${host_systemd}/kubelet-config-helper.service
-	cp ${crio_artifacts}/config/crio-kubelet-options ${host_var_lib_sysrunc_deploy_k8s}/crio-kubelet-options
-
-	cp /usr/local/bin/crictl ${host_local_bin}/sysrunc-deploy-k8s-crictl
-
-	echo "Running Kubelet config agent on the host (will restart Kubelet and temporary bring down all pods on this node for ~1 min) ..."
-	systemctl daemon-reload
-	systemctl restart kubelet-config-helper.service
-}
-
-function remove_kubelet_config_service() {
-	echo "Stopping the Kubelet config agent on the host ..."
-	systemctl stop kubelet-config-helper.service
-	systemctl disable kubelet-config-helper.service
-
-	echo "Removing Kubelet config agent from the host ..."
-	rm -f ${host_local_bin}/kubelet-config-helper.sh
-	rm -f ${host_systemd}/kubelet-config-helper.service
-	rm -f ${host_local_bin}/sysrunc-deploy-k8s-crictl
-	systemctl daemon-reload
-}
-
-function deploy_kubelet_unconfig_service() {
-	echo "Deploying Kubelet unconfig agent on the host ..."
-
-	cp ${crio_artifacts}/scripts/kubelet-unconfig-helper.sh ${host_local_bin}/kubelet-unconfig-helper.sh
-	cp ${crio_artifacts}/systemd/kubelet-unconfig-helper.service ${host_systemd}/kubelet-unconfig-helper.service
-	cp /usr/local/bin/crictl ${host_local_bin}/sysrunc-deploy-k8s-crictl
-
-	echo "Running Kubelet unconfig agent on the host (will restart Kubelet and temporary bring down all pods on this node for ~1 min) ..."
-	systemctl daemon-reload
-	systemctl restart kubelet-unconfig-helper.service
-}
-
-function remove_kubelet_unconfig_service() {
-	echo "Stopping the Kubelet unconfig agent on the host ..."
-	systemctl stop kubelet-unconfig-helper.service
-	systemctl disable kubelet-unconfig-helper.service
-
-	echo "Removing Kubelet unconfig agent from the host ..."
-	rm -f ${host_local_bin}/kubelet-unconfig-helper.sh
-	rm -f ${host_systemd}/kubelet-unconfig-helper.service
-	rm -f ${host_local_bin}/sysrunc-deploy-k8s-crictl
-	systemctl daemon-reload
-}
-
-function config_crio() {
-	echo "Configuring CRI-O ..."
-
-	touch ${host_crio_conf_file}
-	if [ ! -f ${host_crio_conf_file_backup} ]; then
-		cp ${host_crio_conf_file} ${host_crio_conf_file_backup}
-	fi
-
-	# Disable selinux for now.
-	dasel put bool -f ${host_crio_conf_file} -p toml -m "crio.runtime.selinux" false
-
-	# Set capabilities to match default caps in containerd/docker
-	dasel put string -f ${host_crio_conf_file} -p toml -m 'crio.runtime.default_capabilities.[]' "CHOWN"
-	dasel put string -f ${host_crio_conf_file} -p toml -m 'crio.runtime.default_capabilities.[]' "DAC_OVERRIDE"
-	dasel put string -f ${host_crio_conf_file} -p toml -m 'crio.runtime.default_capabilities.[]' "FSETID"
-	dasel put string -f ${host_crio_conf_file} -p toml -m 'crio.runtime.default_capabilities.[]' "FOWNER"
-	dasel put string -f ${host_crio_conf_file} -p toml -m 'crio.runtime.default_capabilities.[]' "SETUID"
-	dasel put string -f ${host_crio_conf_file} -p toml -m 'crio.runtime.default_capabilities.[]' "SETGID"
-	dasel put string -f ${host_crio_conf_file} -p toml -m 'crio.runtime.default_capabilities.[]' "SETPCAP"
-	dasel put string -f ${host_crio_conf_file} -p toml -m 'crio.runtime.default_capabilities.[]' "SETFCAP"
-	dasel put string -f ${host_crio_conf_file} -p toml -m 'crio.runtime.default_capabilities.[]' "NET_BIND_SERVICE"
-	dasel put string -f ${host_crio_conf_file} -p toml -m 'crio.runtime.default_capabilities.[]' "KILL"
-	dasel put string -f ${host_crio_conf_file} -p toml -m 'crio.runtime.default_capabilities.[]' "AUDIT_WRITE"
-	dasel put string -f ${host_crio_conf_file} -p toml -m 'crio.runtime.default_capabilities.[]' "NET_RAW"
-	dasel put string -f ${host_crio_conf_file} -p toml -m 'crio.runtime.default_capabilities.[]' "SYS_CHROOT"
-	dasel put string -f ${host_crio_conf_file} -p toml -m 'crio.runtime.default_capabilities.[]' "MKNOD"
-
-	# Set the default runtime to crio-runc.
-	dasel put string -f ${host_crio_conf_file} -p toml -m "crio.runtime.default_runtime" "crio-runc"
-
-	# Add crio-runc runtime and its monitor-path.
-	dasel put object -f "${host_crio_conf_file}" -p toml -t string -t string -t string "crio.runtime.runtimes.crio-runc" \
-		"runtime_path=/usr/local/bin/crio-runc" "runtime_type=oci" "monitor_path=/usr/local/bin/crio-conmon"
-
-	# Create 'crio.image' table (required for 'pause_image' settings).
-	dasel put document -f ${host_crio_conf_file} -p toml -m '.crio.image'
-
-	# Create 'crio.network' table (required for 'network_dir' settings).
-	dasel put document -f ${host_crio_conf_file} -p toml -m '.crio.network'
-
-	# CRI-O puts a default limit of 1024 processes per pod; this is too small for
-	# Sysrunc pods, since these run sometimes complex software such as Docker,
-	# K8s, etc. Thus we increase this to 16K processes per pod. Since the max
-	# limit for Linux is 4M (see /proc/sys/kernel/pid_max), this allows up to
-	# ~256 Sysrunc containers each consuming 16K processes on a given host. It
-	# also constraints a malicious container executing a fork bomb to 16K
-	# processes, well below the kernel's max pid limit.
-	dasel put int -f ${host_crio_conf_file} -p toml -m "crio.runtime.pids_limit" 16384
-}
-
-function restart_crio() {
-	echo "Restarting CRI-O ..."
-	systemctl restart crio
-}
 
 #
 # Sysrunc Installation Functions
 #
 
 function get_artifacts_dir() {
-
-	local distro=$os_distro_release
-
-	if [[ "$distro" == "ubuntu-26.04" ]] ||
-		[[ "$distro" == "ubuntu-24.04" ]] ||
-		[[ "$distro" == "ubuntu-22.04" ]] ||
-		[[ "$distro" == "ubuntu-21.10" ]] ||
-		[[ "$distro" == "ubuntu-20.04" ]] ||
-		[[ "$distro" == "ubuntu-18.04" ]] ||
-		[[ "$distro" == "centos-9" ]] ||
-		[[ "$distro" =~ "debian" ]]; then
-		artifacts_dir="${sysrunc_artifacts}/bin/generic"
-	elif [[ "$distro" =~ "flatcar" ]]; then
-		local release=$(echo $distro | cut -d"-" -f2)
-		artifacts_dir="${sysrunc_artifacts}/bin/flatcar-${release}"
-	fi
-
-	echo $artifacts_dir
+	printf '%s/bin/generic\n' "$sysrunc_artifacts"
 }
 
 function copy_sysrunc_to_host() {
 
 	local artifacts_dir=$(get_artifacts_dir)
+	local name
+	validate_upstream_runtime
 
 	# Replace binaries atomically. A direct cp can fail with ETXTBSY while the
 	# current executable is mapped by a running Sysrunc service.
 	install_host_binary "${artifacts_dir}/sysrunc-fs" "${host_bin}/sysrunc-fs"
+	install_host_binary "${artifacts_dir}/sysrunc-fd-broker" "${host_bin}/sysrunc-fd-broker"
 	install_host_binary "${artifacts_dir}/sysrunc" "${host_bin}/sysrunc"
+	for name in sysrunc-runtime-config sysrunc-oci-runtime sysrunc-oci-prep sysrunc-oci-hook; do
+		install_host_binary "${artifacts_dir}/${name}" "${host_bin}/${name}"
+	done
+	if [[ "$sysrunc_upstream_runtime" == "${host_bin#/host}/sysrunc" && -s "$sysrunc_route_pending" ]]; then
+		nsenter -t 1 -m -p -r -- "$sysrunc_config_tool" --multi --config "$sysrunc_source_config" \
+			--upstream "$sysrunc_upstream_runtime" --state "${sysrunc_route_state#/host}" \
+			--format routes >"$sysrunc_route_pending.tmp" || die "cannot finalize packaged OCI runtime route"
+		mv "$sysrunc_route_pending.tmp" "$sysrunc_route_pending"
+	fi
+	if [[ -s "$sysrunc_route_pending" ]]; then
+		while IFS=$'\t' read -r wrapper upstream; do
+			[[ "$wrapper" == "${host_bin#/host}/sysrunc-oci-runtime-"* && "$upstream" == /* ]] || die "invalid OCI handler route"
+			install_host_binary "${artifacts_dir}/sysrunc-oci-runtime" "${host_etc%/etc}${wrapper}"
+			printf '%s\n' "$upstream" >"${host_etc%/etc}${wrapper}.runtime"
+   install -m 0600 "$sysrunc_route_pending" "${host_etc%/etc}${wrapper}.routes.tmp"
+   mv "${host_etc%/etc}${wrapper}.routes.tmp" "${host_etc%/etc}${wrapper}.routes"
+		done < <(jq -r '.routes[] | select(.wrapper != "") | [.wrapper, .upstream] | @tsv' "$sysrunc_route_pending")
+	fi
 	install_host_binary "${artifacts_dir}/sysrunc-admission" "${host_bin}/sysrunc-admission"
 	if [[ "${sysrunc_snapshotter_enabled}" == "true" ]]; then
 		install_host_binary "${artifacts_dir}/sysrunc-snapshotter" "${host_bin}/sysrunc-snapshotter"
+	fi
+	if [[ -n "${sysrunc_upstream_runtime}" ]]; then
+		printf '%s\n' "${sysrunc_upstream_runtime}" >"${host_bin}/sysrunc-oci-runtime.runtime"
+	else
+		rm -f "${host_bin}/sysrunc-oci-runtime.runtime"
 	fi
 
 	# Keep track of the sysrunc version installed on the host (upgrade purposes).
 	echo "${sysrunc_version}" >${host_var_lib_sysrunc_deploy_k8s}/sysrunc_installed_version
 	echo "${sysrunc_snapshotter_enabled}" >${host_var_lib_sysrunc_deploy_k8s}/sysrunc_snapshotter_enabled
+	printf '%s\n' "${sysrunc_upstream_runtime}" >"${host_var_lib_sysrunc_deploy_k8s}/sysrunc_oci_upstream_runtime"
+	printf '%s\n' "${sysrunc_source_config:-}" >"${host_var_lib_sysrunc_deploy_k8s}/containerd_config_path"
+}
+
+function validate_upstream_runtime() {
+	if [[ -n "${sysrunc_upstream_runtime}" ]]; then
+		[[ "${sysrunc_upstream_runtime}" == /* && "${sysrunc_upstream_runtime}" != *$'\n'* && "${sysrunc_upstream_runtime}" != *$'\r'* ]] ||
+			die "SYSRUNC_OCI_UPSTREAM_RUNTIME must be one absolute path"
+		if [[ "${sysrunc_upstream_runtime}" == "${host_bin#/host}/sysrunc" ]]; then
+			[[ -x "$(get_artifacts_dir)/sysrunc" ]] ||
+				die "packaged upstream runc is not executable"
+			return
+		fi
+		[[ -x "${host_etc%/etc}${sysrunc_upstream_runtime}" ]] ||
+			die "upstream OCI runtime is not executable on host: ${sysrunc_upstream_runtime}"
+	fi
 }
 
 function install_host_binary() {
@@ -303,29 +149,28 @@ function install_host_binary() {
 }
 
 function rm_sysrunc_from_host() {
+	# Existing containerd shims can still invoke their original wrapper after
+	# the CRI config is restored. Keep wrapper copies and their helpers until
+	# those containers are gone; a future install can replace them atomically.
+	local retain_oci_wrappers=false
+	[[ ! -s "$sysrunc_route_state" ]] || retain_oci_wrappers=true
 	rm -f "${host_bin}/sysrunc-fs"
+	rm -f "${host_bin}/sysrunc-fd-broker"
 	rm -f "${host_bin}/sysrunc"
+	rm -f "${host_bin}/sysrunc-runtime-config"
+	if [[ "$retain_oci_wrappers" == false ]]; then
+		rm -f "${host_bin}/sysrunc-oci-runtime" "${host_bin}/sysrunc-oci-prep" "${host_bin}/sysrunc-oci-hook" "${host_bin}/sysrunc-oci-runtime.runtime"
+	fi
 	rm -f "${host_bin}/sysrunc-snapshotter"
 	rm -f "${host_bin}/sysrunc-admission"
 
 	rm -f "${host_var_lib_sysrunc_deploy_k8s}/sysrunc_installed_version"
 	rm -f "${host_var_lib_sysrunc_deploy_k8s}/sysrunc_snapshotter_enabled"
+	rm -f "${host_var_lib_sysrunc_deploy_k8s}/sysrunc_oci_upstream_runtime"
+	rm -f "${host_var_lib_sysrunc_deploy_k8s}/sysrunc_default_runc_systemd"
+	rm -f "${host_var_lib_sysrunc_deploy_k8s}/sysrunc_default_runc_rootfs"
 }
 
-function copy_sysrunc_env_config_to_host() {
-	cp "${sysrunc_artifacts}/systemd/99-sysrunc-sysctl.conf" "${host_sysctl}/99-sysrunc-sysctl.conf"
-	cp "${sysrunc_artifacts}/systemd/50-sysrunc-mod.conf" "${host_lib_mod}/50-sysrunc-mod.conf"
-}
-
-function rm_conf_from_host() {
-	rm -f "${host_sysctl}/99-sysrunc-sysctl.conf"
-	rm -f "${host_lib_mod}/50-sysrunc-mod.conf"
-}
-
-function config_sysrunc_env() {
-	# Set the sysrunc edition in the FS unit.
-	sed -i "/^Environment=/ s|SYSRUNC_EDITION=.*|SYSRUNC_EDITION=${sysrunc_edition}|" ${sysrunc_artifacts}/systemd/sysrunc-fs.service
-}
 
 # Update Sysrunc's systemd unit files with the received configMap configuration
 # corresponding to the sysrunc-fs service.
@@ -340,9 +185,21 @@ function config_sysrunc() {
 	fi
 }
 
+function config_sysrunc_needrestart() {
+	# needrestart can restart services during an unrelated apt transaction.
+	# The broker owns live seccomp listener FDs, which cannot be recreated if
+	# that process is restarted independently of its containers.
+	mkdir -p "${host_etc}/needrestart/conf.d"
+	cat > "${host_etc}/needrestart/conf.d/sysrunc-fd-broker.conf" <<'EOF'
+# Preserve live seccomp listener FDs across unrelated package upgrades.
+$nrconf{override_rc}->{qr(^sysrunc-fd-broker\.service$)} = 0;
+EOF
+}
+
 function copy_sysrunc_config_to_host() {
 	cp "${sysrunc_artifacts}/systemd/sysrunc.service" "${host_systemd}/sysrunc.service"
 	cp "${sysrunc_artifacts}/systemd/sysrunc-fs.service" "${host_systemd}/sysrunc-fs.service"
+	cp "${sysrunc_artifacts}/systemd/sysrunc-fd-broker.service" "${host_systemd}/sysrunc-fd-broker.service"
 	if [[ "${sysrunc_snapshotter_enabled}" == "true" ]]; then
 		cp "${sysrunc_artifacts}/systemd/sysrunc-snapshotter.service" "${host_systemd}/sysrunc-snapshotter.service"
 	else
@@ -351,32 +208,34 @@ function copy_sysrunc_config_to_host() {
 	systemctl daemon-reload
 	systemctl enable sysrunc.service || true
 	systemctl enable sysrunc-fs.service || true
+	systemctl enable sysrunc-fd-broker.service || true
 	if [[ "${sysrunc_snapshotter_enabled}" == "true" ]]; then
 		systemctl enable sysrunc-snapshotter.service || true
 	fi
 }
 
 function rm_systemd_units_from_host() {
+	systemctl stop sysrunc-fd-broker.service || true
+	systemctl disable sysrunc-fd-broker.service || true
+	rm -f "${host_etc}/needrestart/conf.d/sysrunc-fd-broker.conf"
 	rm -f "${host_systemd}/sysrunc.service"
 	rm -f "${host_systemd}/sysrunc-fs.service"
+	rm -f "${host_systemd}/sysrunc-fd-broker.service"
 	rm -f "${host_systemd}/sysrunc-snapshotter.service"
 	systemctl daemon-reload
-}
-
-function apply_sysrunc_env_config() {
-	# Note: this requires CAP_SYS_ADMIN on the host
-	echo "Configuring host sysctls ..."
-	if command -v sysctl >/dev/null 2>&1; then
-		sysctl -p "${host_sysctl}/99-sysrunc-sysctl.conf" || true
-	else
-		echo "Warning: sysctl is unavailable in this installer environment; skipping host sysctl configuration"
-	fi
 }
 
 function start_sysrunc() {
 	echo "Starting $sysrunc_edition ..."
 	systemctl restart sysrunc
-	systemctl is-active --quiet sysrunc
+	systemctl is-active --quiet sysrunc || die "sysrunc wrapper did not start"
+	# The wrapper can remain active when a wanted component fails. Do not
+	# report an upgrade as successful or refresh Pods without a working FS.
+	systemctl is-active --quiet sysrunc-fd-broker.service || die "sysrunc FD broker did not start"
+	systemctl is-active --quiet sysrunc-fs.service || die "sysrunc-fs did not start"
+	if [[ "${sysrunc_snapshotter_enabled}" == "true" ]]; then
+		systemctl is-active --quiet sysrunc-snapshotter.service || die "sysrunc snapshotter did not start"
+	fi
 }
 
 function stop_sysrunc() {
@@ -413,27 +272,70 @@ EOF
 }
 
 function install_sysrunc() {
+	validate_upstream_runtime
 	# Sysrunc could potentially be already installed (during upgrades),
 	# so stop it first to ensure that copy instructions below can
 	# succeed.
-	if [[ "$legacy_fs_migrated" == "true" ]]; then
-		verify_legacy_fs_drained
-	fi
 	stop_sysrunc
 
 	echo "Installing $sysrunc_edition on host ..."
-	config_sysrunc_env
-	copy_sysrunc_env_config_to_host
-	apply_sysrunc_env_config
 	config_sysrunc
 	copy_sysrunc_config_to_host
 	copy_sysrunc_to_host
+	migrate_running_broker_fdstore
 	start_sysrunc
 }
 
+function active_fs_fd_broker() {
+	local broker_pid
+	systemctl is-active --quiet sysrunc-fd-broker.service || return 1
+	broker_pid=$(systemctl show sysrunc-fd-broker.service -p MainPID --value) || return 1
+	[[ "$broker_pid" =~ ^[1-9][0-9]*$ ]] || return 1
+	nsenter -t 1 -m -p -r -- test -S /run/sysrunc/fd-broker.sock
+}
+
+function fs_fd_broker_listener_count() {
+	local broker_pid
+	broker_pid=$(systemctl show sysrunc-fd-broker.service -p MainPID --value) || return 1
+	[[ "$broker_pid" =~ ^[1-9][0-9]*$ ]] || return 1
+	nsenter -t 1 -m -p -r -- sh -c '
+		count=0
+		for fd in "/proc/$1"/fd/*; do
+			if [ "$(readlink "$fd" 2>/dev/null)" = "anon_inode:seccomp notify" ]; then
+				count=$((count + 1))
+			fi
+		done
+		printf "%s\n" "$count"
+	' sh "$broker_pid"
+}
+
+function migrate_running_broker_fdstore() {
+	# The old broker remains active while the wrapper and FS are stopped.
+	# Copy its live listeners into the newly configured systemd FD store
+	# before restarting it with the new binary. Do not restart on a failed
+	# handoff: the old process still owns the listeners.
+	if ! systemctl is-active --quiet sysrunc-fd-broker.service; then
+		return
+	fi
+	local before after stored
+	before=$(fs_fd_broker_listener_count) || die "cannot count live FD broker listeners"
+	[[ "$before" =~ ^[0-9]+$ ]] || die "invalid FD broker listener count"
+	if (( before > 0 )); then
+		systemctl reload sysrunc-fd-broker.service || die "FD broker listener handoff failed"
+		stored=$(systemctl show sysrunc-fd-broker.service -p NFileDescriptorStore --value) ||
+			die "cannot inspect FD broker systemd store"
+		[[ "$stored" =~ ^[0-9]+$ ]] && (( stored >= before )) ||
+			die "FD broker systemd store retained ${stored} of ${before} listeners"
+	fi
+	systemctl restart sysrunc-fd-broker.service || die "FD broker restart failed"
+	systemctl is-active --quiet sysrunc-fd-broker.service || die "FD broker did not restart"
+	after=$(fs_fd_broker_listener_count) || die "cannot count restored FD broker listeners"
+	[[ "$after" == "$before" ]] ||
+		die "FD broker restored ${after} of ${before} listeners"
+}
+
 function precheck_fs_upgrade() {
-	local mounts pid args store preserve stored_fds checkpoint_pending=false checkpoint
-	legacy_fs_migration_required="false"
+	local mounts pid args store preserve stored_fds broker_listeners checkpoint_pending=false checkpoint broker_enabled=false
 	checkpoint="${host_run}/sysrunc/fs-restart.json"
 	if [[ -e "$checkpoint" ]]; then
 		stored_fds=$(systemctl show sysrunc-fs -p NFileDescriptorStore --value 2>/dev/null) ||
@@ -450,9 +352,13 @@ function precheck_fs_upgrade() {
 			case $? in
 				0) echo present; exit 0 ;;
 				1) ;;
-				# A zombie still has a /proc entry, but mountinfo is unreadable.
-				# Ignore it; it has no mount namespace to preserve.
-				*) [ ! -e "$file" ] || grep -q '^State:[[:space:]]*Z' "${file%/mountinfo}/status" 2>/dev/null || exit 1 ;;
+				# A zombie or a task whose mount namespace has already gone
+				# cannot retain a FUSE mount. Keep rejecting other read errors.
+				*) [ ! -e "$file" ] ||
+					grep -q '^State:[[:space:]]*Z' "${file%/mountinfo}/status" 2>/dev/null ||
+					{ [ -L "${file%/mountinfo}/ns/mnt" ] &&
+						[ ! -e "${file%/mountinfo}/ns/mnt" ] &&
+						[ ! -e "${file%/mountinfo}/root" ]; } || exit 1 ;;
 			esac
 		done
 		echo absent
@@ -475,100 +381,32 @@ function precheck_fs_upgrade() {
 	store=$(systemctl show sysrunc-fs -p FileDescriptorStoreMax --value) || die "cannot inspect sysrunc-fs FD store"
 	preserve=$(systemctl show sysrunc-fs -p FileDescriptorStorePreserve --value) || die "cannot inspect sysrunc-fs FD store"
 	stored_fds=$(systemctl show sysrunc-fs -p NFileDescriptorStore --value) || die "cannot inspect sysrunc-fs FD store"
+	nsenter -t 1 -m -p -r -- test -r "/proc/${pid}/environ" ||
+		die "cannot inspect running sysrunc-fs environment"
+	if nsenter -t 1 -m -p -r -- cat "/proc/${pid}/environ" |
+		tr '\0' '\n' | grep -qxF 'SYSRUNC_FD_BROKER_SOCKET=/run/sysrunc/fd-broker.sock'; then
+		active_fs_fd_broker ||
+			die "running sysrunc-fs expects FD broker but broker is unavailable; preserve existing Pods and mounts"
+		broker_enabled=true
+		if [[ "$stored_fds" == 0 ]]; then
+			broker_listeners=$(fs_fd_broker_listener_count) ||
+				die "cannot inspect FD broker listeners before FS upgrade"
+			[[ "$broker_listeners" =~ ^[1-9][0-9]*$ ]] ||
+				die "FD broker has no retained seccomp listeners; preserve existing Pods and mounts"
+		fi
+	fi
 	if [[ " $args" == *" --session-recovery "* && "$store" =~ ^[1-9][0-9]*$ &&
-		"$preserve" == yes && "$stored_fds" =~ ^[1-9][0-9]*$ ]]; then
+		"$preserve" == yes ]] &&
+		{ [[ "$stored_fds" =~ ^[1-9][0-9]*$ ]] || [[ "$broker_enabled" == true ]]; }; then
 		return
 	fi
-	legacy_fs_migration_required="true"
-}
-
-function restore_legacy_fs_node() {
-	if [[ "$legacy_fs_cordoned" == "true" ]]; then
-		kubectl uncordon "$NODE_NAME" || echo "ERROR: cannot uncordon $NODE_NAME" >&2
-	fi
-}
-
-function verify_legacy_fs_drained() {
-	local pods rows
-	pods=$(kubectl get pod -A -o json) || die "cannot verify Pods after legacy sysrunc-fs migration"
-	rows=$(jq -r --arg node "$NODE_NAME" '.items[] |
-		select(.spec.nodeName==$node and .spec.runtimeClassName=="sysrunc") |
-		.metadata.namespace + "/" + .metadata.name' <<< "$pods") ||
-		die "cannot inspect Pods after legacy sysrunc-fs migration"
-	[[ -z "$rows" ]] || die "sysrunc Pods remain during legacy sysrunc-fs migration: $rows"
-	precheck_fs_upgrade
-	[[ "$fs_mounts_present" == "false" ]] ||
-		die "Sysrunc FUSE mounts remain after Pod migration; old sysrunc-fs remains running"
-	systemctl is-active --quiet sysrunc-fs || die "old sysrunc-fs stopped during Pod migration"
-}
-
-function migrate_legacy_fs_pods() {
-	local pods rows namespace name uid owner owner_name owner_uid current remaining attempt unschedulable
-	local checkpoint="${host_run}/sysrunc/fs-restart.json"
-	pods=$(kubectl get pod -A -o json) || die "cannot list Pods before legacy sysrunc-fs migration"
-	rows=$(jq -r --arg node "$NODE_NAME" '.items[] |
-		select(.spec.nodeName==$node and .spec.runtimeClassName=="sysrunc") |
-		[.metadata.namespace, .metadata.name, .metadata.uid,
-		 (.metadata.ownerReferences // [] | map(select(.controller==true)) | .[0].kind // ""),
-		 (.metadata.ownerReferences // [] | map(select(.controller==true)) | .[0].name // ""),
-		 (.metadata.ownerReferences // [] | map(select(.controller==true)) | .[0].uid // "")] | @tsv' <<< "$pods") ||
-		die "cannot inspect Pods before legacy sysrunc-fs migration"
-	[[ -n "$rows" ]] ||
-		die "sysrunc-fs has mounts or a checkpoint but no host sysrunc Pods; refusing automatic migration"
-	while IFS=$'\t' read -r namespace name uid owner owner_name owner_uid; do
-		[[ -z "$name" ]] && continue
-		case "$owner" in
-			ReplicaSet|ReplicationController|StatefulSet|Job) ;;
-			*) die "sysrunc Pod $namespace/$name has no supported controller; migrate it manually" ;;
-		esac
-		[[ -n "$owner_name" && -n "$owner_uid" ]] ||
-			die "cannot verify controller of sysrunc Pod $namespace/$name"
-		current=$(kubectl get "$owner" "$owner_name" -n "$namespace" -o jsonpath='{.metadata.uid}') ||
-			die "cannot inspect controller of sysrunc Pod $namespace/$name"
-		[[ "$current" == "$owner_uid" ]] ||
-			die "controller of sysrunc Pod $namespace/$name is missing or replaced"
-	done <<< "$rows"
-	unschedulable=$(kubectl get node "$NODE_NAME" -o jsonpath='{.spec.unschedulable}') ||
-		die "cannot inspect scheduling state of $NODE_NAME"
-	if [[ "$unschedulable" != true ]]; then
-		kubectl cordon "$NODE_NAME" || die "cannot cordon $NODE_NAME before legacy sysrunc-fs migration"
-		legacy_fs_cordoned="true"
-		trap restore_legacy_fs_node EXIT
-	fi
-	while IFS=$'\t' read -r namespace name uid owner owner_name owner_uid; do
-		[[ -z "$name" ]] && continue
-		kubectl delete pod "$name" -n "$namespace" --wait=false ||
-			die "cannot delete legacy sysrunc Pod $namespace/$name"
-	done <<< "$rows"
-	for ((attempt=0; attempt<120; attempt++)); do
-		remaining="false"
-		while IFS=$'\t' read -r namespace name uid owner owner_name owner_uid; do
-			[[ -z "$name" ]] && continue
-			current=$(kubectl get pod "$name" -n "$namespace" --ignore-not-found -o jsonpath='{.metadata.uid}') ||
-				die "cannot confirm deletion of legacy sysrunc Pod $namespace/$name"
-			[[ "$current" != "$uid" ]] || remaining="true"
-		done <<< "$rows"
-		[[ "$remaining" == "false" ]] && break
-		sleep 1
-	done
-	[[ "$remaining" == "false" ]] || die "legacy sysrunc Pods did not terminate; old sysrunc-fs remains running"
-	verify_legacy_fs_drained
-	if [[ -e "$checkpoint" ]]; then
-		mkdir -p "$host_var_lib_sysrunc_deploy_k8s"
-		local backup
-		backup=$(mktemp -d "${host_var_lib_sysrunc_deploy_k8s}/fs-legacy-checkpoint.XXXXXXXX") ||
-			die "cannot preserve old sysrunc-fs checkpoint"
-		mv "$checkpoint" "$backup/" || die "cannot preserve old sysrunc-fs checkpoint"
-	fi
-	legacy_fs_migration_required="false"
-	legacy_fs_migrated="true"
+	die "running sysrunc-fs cannot preserve active sessions; recover or drain its workloads before upgrading"
 }
 
 function remove_sysrunc() {
 	echo "Removing $sysrunc_edition from host ..."
 	stop_sysrunc
 	rm_systemd_units_from_host
-	rm_conf_from_host
 	rm_sysrunc_from_host
 }
 
@@ -597,93 +435,72 @@ function install_sysrunc_deps() {
 	remove_sysrunc_installer_helper
 }
 
-function remove_sysrunc_deps() {
-	# Shared host packages are left in place for other workloads.
-	true
-}
-
-function config_crio_for_sysrunc() {
-	echo "Adding Sysrunc to CRI-O config ..."
-
-	if [ ! -f ${host_crio_conf_file_backup} ]; then
-		cp ${host_crio_conf_file} ${host_crio_conf_file_backup}
-	fi
-
-	# overlayfs with metacopy=on improves startup time of CRI-O rootless containers significantly
-	if ! dasel -n get string -f "${host_crio_conf_file}" -p toml -s 'crio.storage_option' | grep -q "metacopy=on"; then
-		dasel put string -f "${host_crio_conf_file}" -p toml -m 'crio.storage_driver' "overlay"
-		dasel put string -f "${host_crio_conf_file}" -p toml -m 'crio.storage_option.[]' "overlay.mountopt=metacopy=on"
-	fi
-
-	local runtime_path="${host_bin#/host}/sysrunc"
-	dasel put object -f "${host_crio_conf_file}" -p toml -t string -t string -t string "crio.runtime.runtimes.sysrunc" \
-		"runtime_path=${runtime_path}" "runtime_type=oci" "monitor_path=/usr/local/bin/crio-conmon"
-	dasel put string -f "${host_crio_conf_file}" -p toml "crio.runtime.runtimes.sysrunc.allowed_annotations.[0]" \
-		"io.kubernetes.cri-o.userns-mode"
-
-}
-
-function unconfig_crio_for_sysrunc() {
-	echo "Removing Sysrunc from CRI-O config ..."
-
-	# Note: dasel does not yet have a proper delete command, so we need the "sed" below.
-	dasel put document -f "${host_crio_conf_file}" -p toml '.crio.runtime.runtimes.sysrunc' ''
-	sed -i "s/\[crio.runtime.runtimes.sysrunc\]//g" "${host_crio_conf_file}"
-}
-
 #
 # Containerd Configuration Functions
 #
 
-function config_containerd_runtime() {
-	local runtime_name=$1 runtime_path=$2
-	local cri_v1="plugins.io\\.containerd\\.grpc\\.v1\\.cri.containerd.runtimes.${runtime_name}"
-	local cri_v2="plugins.io\\.containerd\\.cri\\.v1\\.runtime.containerd.runtimes.${runtime_name}"
+function prepare_source_runtime() {
+	runtime_precheck
+	mkdir -p "$host_var_lib_sysrunc_deploy_k8s"
+	local tool="$host_var_lib_sysrunc_deploy_k8s/sysrunc-runtime-config"
+	install_host_binary "$(get_artifacts_dir)/sysrunc-runtime-config" "$tool"
+	sysrunc_config_tool="${tool#/host}"
+	local config=""
+	if is_k3s_runtime; then
+		config="${host_k3s_containerd_conf_dir#/host}/config.toml"
+	fi
+	sysrunc_source_config=$(nsenter -t 1 -m -p -r -- "$sysrunc_config_tool" --config "$config" --format path) || die "cannot identify target containerd"
+	if ! is_k3s_runtime; then
+		host_containerd_conf_file="${host_etc%/etc}$sysrunc_source_config"
+		host_containerd_conf_file_backup="$host_containerd_conf_file.orig"
+	fi
+	local requested_upstream="$sysrunc_upstream_runtime"
+	# 显式选择随包 runc 的首次安装：先验证暂存文件，正式复制仍走安装流程。
+	if [[ "$requested_upstream" == "${host_bin#/host}/sysrunc" && ! -e "$host_bin/sysrunc" ]]; then
+		install_host_binary "$(get_artifacts_dir)/sysrunc" "$host_var_lib_sysrunc_deploy_k8s/sysrunc"
+		sysrunc_upstream_runtime="${host_var_lib_sysrunc_deploy_k8s#/host}/sysrunc"
+	fi
+	nsenter -t 1 -m -p -r -- "$sysrunc_config_tool" --multi --config "$sysrunc_source_config" \
+		--upstream "$sysrunc_upstream_runtime" --state "${sysrunc_route_state#/host}" \
+		--format routes >"$sysrunc_route_pending" || die "cannot resolve OCI handlers"
+	sysrunc_upstream_runtime=$(jq -er '.defaultHandler as $default | .routes[] | select(.handler == $default) | .upstream' "$sysrunc_route_pending") || die "default OCI handler unavailable"
+	if [[ "$requested_upstream" == "${host_bin#/host}/sysrunc" ]]; then
+		sysrunc_upstream_runtime="$requested_upstream"
+	fi
+}
 
-	for cri_path in "${cri_v1}" "${cri_v2}"; do
-		dasel put string -f "${host_containerd_conf_file}" -p toml -s "${cri_path}.runtime_type" -v "io.containerd.runc.v2"
-		dasel put string -f "${host_containerd_conf_file}" -p toml -s "${cri_path}.options.BinaryName" -v "${runtime_path}"
-		dasel put bool -f "${host_containerd_conf_file}" -p toml -s "${cri_path}.options.SystemdCgroup" -v true
-		dasel delete -f "${host_containerd_conf_file}" -p toml -s "${cri_path}.pod_annotations" >/dev/null 2>&1 || true
-		local annotation
-		local index=0
-		for annotation in sysrunc.io/rootfs-rw-layer sysrunc.io/rootfs-specialmounts sysrunc.io/fs sysrunc.io/ticker; do
-			dasel put string -f "${host_containerd_conf_file}" -p toml -s "${cri_path}.pod_annotations.[${index}]" -v "${annotation}"
-			index=$((index + 1))
-		done
-		if [[ "${sysrunc_snapshotter_enabled}" == "true" ]]; then
-			dasel put string -f "${host_containerd_conf_file}" -p toml -s "${cri_path}.snapshotter" -v "sysrunc"
-		else
-			dasel delete -f "${host_containerd_conf_file}" -p toml -s "${cri_path}.snapshotter" >/dev/null 2>&1 || true
-		fi
-	done
+function render_runtime_config() {
+	local socket=""
+	[[ "$sysrunc_snapshotter_enabled" != true ]] || socket=/run/sysrunc-snapshotter.sock
+	nsenter -t 1 -m -p -r -- "$sysrunc_config_tool" --config "$sysrunc_source_config" \
+		--multi --upstream "$sysrunc_upstream_runtime" --state "${sysrunc_route_pending#/host}" \
+		--wrapper "${host_bin#/host}/sysrunc-oci-runtime" \
+		--snapshotter-socket "$socket" "$@"
 }
 
 function config_containerd_for_sysrunc() {
-	echo "Adding Sysrunc to containerd config ..."
-	if [ ! -f "${host_containerd_conf_file_backup}" ]; then
-		cp "${host_containerd_conf_file}" "${host_containerd_conf_file_backup}"
-	fi
-	config_containerd_runtime "sysrunc" "${host_bin#/host}/sysrunc"
-	if [[ "${sysrunc_snapshotter_enabled}" == "true" ]]; then
-		dasel put string -f "${host_containerd_conf_file}" -p toml -s "proxy_plugins.sysrunc.type" -v "snapshot"
-		dasel put string -f "${host_containerd_conf_file}" -p toml -s "proxy_plugins.sysrunc.address" -v "/run/sysrunc-snapshotter.sock"
-		dasel delete -f "${host_containerd_conf_file}" -p toml -s "proxy_plugins.sysrunc.capabilities" >/dev/null 2>&1 || true
-		dasel put string -f "${host_containerd_conf_file}" -p toml -m "proxy_plugins.sysrunc.capabilities.[]" "remap-ids"
-	else
-		dasel delete -f "${host_containerd_conf_file}" -p toml -s "proxy_plugins.sysrunc" >/dev/null 2>&1 || true
-	fi
+	[[ -f "$host_containerd_conf_file_backup" ]] || cp "$host_containerd_conf_file" "$host_containerd_conf_file_backup"
+	render_runtime_config --format config >"$host_containerd_conf_file.tmp" || die "cannot render containerd config"
+	chmod --reference="$host_containerd_conf_file" "$host_containerd_conf_file.tmp"
+	mv "$host_containerd_conf_file.tmp" "$host_containerd_conf_file"
+	mv "$sysrunc_route_pending" "$sysrunc_route_state"
 	systemctl restart containerd
 }
 
 function unconfig_containerd_for_sysrunc() {
-	echo "Removing Sysrunc from containerd config ..."
-	if [ -f "${host_containerd_conf_file}" ]; then
-		dasel delete -f "${host_containerd_conf_file}" -p toml -s "plugins.io\\.containerd\\.grpc\\.v1\\.cri.containerd.runtimes.sysrunc" >/dev/null 2>&1 || true
-		dasel delete -f "${host_containerd_conf_file}" -p toml -s "plugins.io\\.containerd\\.cri\\.v1\\.runtime.containerd.runtimes.sysrunc" >/dev/null 2>&1 || true
-		dasel delete -f "${host_containerd_conf_file}" -p toml -s "proxy_plugins.sysrunc" >/dev/null 2>&1 || true
+	if [[ -s "$sysrunc_route_state" ]]; then
+		local tool="${host_var_lib_sysrunc_deploy_k8s#/host}/sysrunc-runtime-config"
+		local config="$(cat "$host_var_lib_sysrunc_deploy_k8s/containerd_config_path")"
+		[[ "$config" == /* ]] || die "invalid saved containerd config path"
+		host_containerd_conf_file="${host_etc%/etc}${config}"
+		nsenter -t 1 -m -p -r -- "$tool" --multi --config "$config" --state "${sysrunc_route_state#/host}" \
+			--format restore >"$host_containerd_conf_file.tmp" || die "cannot restore OCI handlers"
+		chmod --reference="$host_containerd_conf_file" "$host_containerd_conf_file.tmp"
+		mv "$host_containerd_conf_file.tmp" "$host_containerd_conf_file"
 		systemctl restart containerd
+		return
 	fi
+	die "OCI route state is missing; refusing to guess containerd cleanup"
 }
 
 #
@@ -709,70 +526,6 @@ function restart_k3s() {
 	systemctl restart "${service_name}"
 }
 
-function write_default_k3s_containerd_template() {
-	local snapshotter_config=""
-	local proxy_config=""
-	if [[ "${sysrunc_snapshotter_enabled}" == "true" ]]; then
-		snapshotter_config='  snapshotter = "sysrunc"'
-		proxy_config='[proxy_plugins."sysrunc"]
-  type = "snapshot"
-  address = "/run/sysrunc-snapshotter.sock"
-  capabilities = ["remap-ids"]
-'
-	fi
-
-	cat >"${host_k3s_containerd_conf_template}" <<EOF
-version = 3
-imports = ["/var/lib/rancher/k3s/agent/etc/containerd/config-v3.toml.d/*.toml"]
-root = "/var/lib/rancher/k3s/agent/containerd"
-state = "/run/k3s/containerd"
-
-${proxy_config}
-
-[grpc]
-  address = "/run/k3s/containerd/containerd.sock"
-
-[plugins.'io.containerd.internal.v1.opt']
-  path = "/var/lib/rancher/k3s/agent/containerd"
-
-[plugins.'io.containerd.grpc.v1.cri']
-  stream_server_address = "127.0.0.1"
-  stream_server_port = "10010"
-
-[plugins.'io.containerd.cri.v1.runtime']
-  enable_selinux = false
-  enable_unprivileged_ports = true
-  enable_unprivileged_icmp = true
-  device_ownership_from_security_context = false
-
-[plugins.'io.containerd.cri.v1.images']
-  snapshotter = "overlayfs"
-  disable_snapshot_annotations = false
-  use_local_image_pull = true
-
-[plugins.'io.containerd.cri.v1.images'.pinned_images]
-  sandbox = "rancher/mirrored-pause:3.6"
-
-[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.runc]
-  runtime_type = "io.containerd.runc.v2"
-
-[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.runc.options]
-  SystemdCgroup = true
-
-[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.sysrunc]
-  runtime_type = "io.containerd.runc.v2"
-  pod_annotations = ["sysrunc.io/rootfs-rw-layer", "sysrunc.io/rootfs-specialmounts", "sysrunc.io/fs", "sysrunc.io/ticker"]
-${snapshotter_config}
-
-[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.sysrunc.options]
-  SystemdCgroup = true
-  BinaryName = "${host_bin#/host}/sysrunc"
-
-[plugins.'io.containerd.cri.v1.images'.registry]
-  config_path = "/var/lib/rancher/k3s/agent/etc/containerd/certs.d"
-EOF
-}
-
 function config_k3s_containerd_for_sysrunc() {
 	echo "Adding Sysrunc to K3s containerd config ..."
 	mkdir -p "${host_k3s_containerd_conf_dir}"
@@ -780,37 +533,32 @@ function config_k3s_containerd_for_sysrunc() {
 	if [[ -f "${host_k3s_containerd_conf_template}" ]]; then
 		config_before=$(sed '/^[[:space:]]*$/d' "${host_k3s_containerd_conf_template}" | sha256sum | cut -c1-64)
 	fi
+	local staged_template
+	staged_template=$(mktemp "${host_k3s_containerd_conf_template}.XXXXXX") || die "cannot stage K3s containerd template"
+	if ! (
+		render_runtime_config --format config >"${staged_template}" || exit 1
+	); then
+		rm -f "${staged_template}"
+		die "K3s containerd template validation failed"
+	fi
+	if [[ -n "${config_before}" ]] && [[ "${config_before}" == "$(sed '/^[[:space:]]*$/d' "${staged_template}" | sha256sum | cut -c1-64)" ]]; then
+		rm -f "${staged_template}"
+		mv "$sysrunc_route_pending" "$sysrunc_route_state"
+		echo "K3s containerd config unchanged; no K3s restart needed."
+		return 0
+	fi
 	if [ -f "${host_k3s_containerd_conf_template}" ] && [ ! -f "${host_k3s_containerd_conf_template_backup}" ]; then
 		cp "${host_k3s_containerd_conf_template}" "${host_k3s_containerd_conf_template_backup}"
+	elif [ ! -f "${host_k3s_containerd_conf_template}" ]; then
+		: >"${host_k3s_containerd_conf_template_absent}"
 	fi
-	if [ ! -f "${host_k3s_containerd_conf_template}" ]; then
-		write_default_k3s_containerd_template
+	if [ -f "${host_k3s_containerd_conf_template}" ]; then
+		chmod --reference="${host_k3s_containerd_conf_template}" "${staged_template}"
 	else
-		# Replace only sections owned by Sysrunc. Existing Sysbox handlers stay intact.
-		sed -i '/runtimes.sysrunc.options]/,/^$/d; /runtimes.sysrunc]/,/^$/d; /^\[proxy_plugins\."sysrunc"\]/,/^$/d' "${host_k3s_containerd_conf_template}"
-		local snapshotter_config=""
-		if [[ "${sysrunc_snapshotter_enabled}" == "true" ]]; then
-			snapshotter_config='  snapshotter = "sysrunc"'
-			cat >>"${host_k3s_containerd_conf_template}" <<EOF
-
-[proxy_plugins."sysrunc"]
-  type = "snapshot"
-  address = "/run/sysrunc-snapshotter.sock"
-  capabilities = ["remap-ids"]
-EOF
-		fi
-		cat >>"${host_k3s_containerd_conf_template}" <<EOF
-
-[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.sysrunc]
-  runtime_type = "io.containerd.runc.v2"
-  pod_annotations = ["sysrunc.io/rootfs-rw-layer", "sysrunc.io/rootfs-specialmounts", "sysrunc.io/fs", "sysrunc.io/ticker"]
-${snapshotter_config}
-
-[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.sysrunc.options]
-  SystemdCgroup = true
-  BinaryName = "${host_bin#/host}/sysrunc"
-EOF
+		chmod 0644 "${staged_template}"
 	fi
+	mv "${staged_template}" "${host_k3s_containerd_conf_template}"
+	mv "$sysrunc_route_pending" "$sysrunc_route_state"
 	if [[ "$config_before" != "$(sed '/^[[:space:]]*$/d' "${host_k3s_containerd_conf_template}" | sha256sum | cut -c1-64)" ]]; then
 		restart_k3s
 	else
@@ -819,9 +567,27 @@ EOF
 }
 
 function unconfig_k3s_containerd_for_sysrunc() {
+	if [[ -s "$sysrunc_route_state" ]]; then
+		if [[ -f "$host_k3s_containerd_conf_template_backup" ]]; then
+			cp -p "$host_k3s_containerd_conf_template_backup" "$host_k3s_containerd_conf_template"
+		elif [[ -f "$host_k3s_containerd_conf_template_absent" ]]; then
+			rm -f "$host_k3s_containerd_conf_template"
+		else
+			die "original K3s containerd template state missing"
+		fi
+		restart_k3s
+		rm -f "$host_k3s_containerd_conf_template_backup" "$host_k3s_containerd_conf_template_absent"
+		return
+	fi
+	local config_before=""
+	if [[ -f "${host_k3s_containerd_conf_template}" ]]; then
+		config_before=$(sed '/^[[:space:]]*$/d' "${host_k3s_containerd_conf_template}" | sha256sum | cut -c1-64)
+	fi
 	echo "Removing Sysrunc from K3s containerd config ..."
 	if [ -f "${host_k3s_containerd_conf_template}" ] && grep -q "runtimes.sysrunc]" "${host_k3s_containerd_conf_template}"; then
-		sed -i '/runtimes.sysrunc.options]/,/^$/d; /runtimes.sysrunc]/,/^$/d; /^\[proxy_plugins\."sysrunc"\]/,/^$/d' "${host_k3s_containerd_conf_template}"
+		sed -i '/runtimes.sysrunc.options]/,/^$/d; /runtimes.sysrunc]/,/^$/d; /^\[proxy_plugins\."sysrunc"\]/,/^$/d; /^\[proxy_plugins\.sysrunc\]/,/^$/d; /runtime_platforms.sysrunc]/,/^$/d' "${host_k3s_containerd_conf_template}"
+	fi
+	if [[ -f "${host_k3s_containerd_conf_template}" ]] && [[ "$config_before" != "$(sed '/^[[:space:]]*$/d' "${host_k3s_containerd_conf_template}" | sha256sum | cut -c1-64)" ]]; then
 		restart_k3s
 	fi
 }
@@ -837,7 +603,7 @@ function die() {
 }
 
 function print_usage() {
-	echo "Usage: $0 [ce|ee] [install|cleanup] [--snapshotter-enabled=true|false]"
+	echo "Usage: $0 [install|cleanup] [--snapshotter-enabled=true|false]"
 }
 
 function parse_bool_arg() {
@@ -850,16 +616,6 @@ function parse_bool_arg() {
 		die "invalid $1 value: $2"
 		;;
 	esac
-}
-
-function get_k8s_version() {
-	local version=$(kubectl get node $NODE_NAME -o jsonpath='{.status.nodeInfo.kubeletVersion}' | awk -F "." '{print $1 "." $2}')
-
-	if [ "$?" -ne 0 ]; then
-		die "invalid Kubernetes version"
-	fi
-
-	echo "$version"
 }
 
 function get_container_runtime() {
@@ -877,135 +633,6 @@ function get_container_runtime() {
 	else
 		echo "$runtime" | awk -F '[:]' '{print $1}'
 	fi
-}
-
-function get_host_distro() {
-	local distro_name=$(grep -w "^ID" "$host_os_release" | cut -d "=" -f2 | tr -d '"')
-	local version_id=$(grep -w "^VERSION_ID" "$host_os_release" | cut -d "=" -f2 | tr -d '"')
-	echo "${distro_name}-${version_id}"
-}
-
-function get_sys_arch() {
-	local uname_m=$(uname -m)
-
-	if [[ "$uname_m" == "x86_64" ]]; then
-		sys_arch=amd64
-	elif [[ "$uname_m" == "aarch64" ]]; then
-		sys_arch=arm64
-	elif [[ "$uname_m" == "arm" ]]; then
-		sys_arch=armhf
-	elif [[ "$uname_m" == "armel" ]]; then
-		sys_arch=armel
-	fi
-
-	echo "${sys_arch}"
-}
-
-function host_flatcar_distro() {
-	local distro=$(get_host_distro)
-	echo $distro | grep -q "flatcar"
-}
-
-function get_host_kernel() {
-	uname -r
-}
-
-function is_supported_distro() {
-
-	local distro=$os_distro_release
-
-	if [[ "$distro" == "ubuntu-24.04" ]] ||
-		[[ "$distro" == "ubuntu-22.04" ]] ||
-		[[ "$distro" == "ubuntu-21.10" ]] ||
-		[[ "$distro" == "ubuntu-20.04" ]] ||
-		[[ "$distro" == "ubuntu-18.04" ]] ||
-		[[ "$distro" == "centos-9" ]] ||
-		[[ "$distro" =~ "debian" ]] ||
-		[[ "$distro" =~ "flatcar" ]]; then
-		return
-	fi
-
-	false
-}
-
-function is_supported_kernel() {
-
-	local kversion=$(echo $os_kernel_release | cut -d "." -f1-2)
-
-	# Ubuntu distro is supported starting with kernel 5.3+.
-	if [[ "$os_distro_release" =~ "ubuntu" ]]; then
-		if semver_lt $kversion 5.3; then
-			echo "Unsupported kernel version $kversion for Ubuntu distribution (< 5.3)."
-			return 1
-		fi
-
-		return 0
-	fi
-
-	# For all other distros, Sysrunc requires 5.5+.
-	if semver_lt $kversion 5.5; then
-		echo "Unsupported kernel version $kversion for $os_distro_release distribution (< 5.5)."
-		return 1
-	fi
-
-	return 0
-}
-
-function is_supported_arch() {
-	if [[ "$sys_arch" == "amd64" ]] || [[ "$sys_arch" == "arm64" ]]; then
-		return
-	fi
-
-	false
-}
-
-function is_supported_k8s_version() {
-
-	local ver=$k8s_version
-
-	if [[ "$ver" == "v1.32" ]] ||
-		[[ "$ver" == "v1.33" ]] ||
-		[[ "$ver" == "v1.34" ]] ||
-		[[ "$ver" == "v1.35" ]] ||
-		[[ "$ver" == "v1.36" ]] ||
-		[[ "$ver" == "v1.37" ]] ; then
-		return
-	fi
-
-	if [[ "$ver" == "v1.19" ]] ||
-		[[ "$ver" == "v1.20" ]] ||
-		[[ "$ver" == "v1.21" ]] ||
-		[[ "$ver" == "v1.22" ]] ||
-		[[ "$ver" == "v1.23" ]] ||
-		[[ "$ver" == "v1.24" ]] ||
-		[[ "$ver" == "v1.25" ]] ||
-		[[ "$ver" == "v1.26" ]] ||
-		[[ "$ver" == "v1.27" ]] ||
-		[[ "$ver" == "v1.28" ]] ||
-		[[ "$ver" == "v1.29" ]] ||
-		[[ "$ver" == "v1.30" ]] ||
-		[[ "$ver" == "v1.31" ]] ; then
-		echo "Unsupported kubernetes version: $ver (EOL release)."
-	fi
-
-	false
-}
-
-function is_kernel_upgraded() {
-	local cur_kernel=$os_kernel_release
-
-	if [ ! -f ${host_var_lib_sysrunc_deploy_k8s}/os_kernel_release ]; then
-		false
-		return
-	fi
-
-	local prev_kernel=$(cat ${host_var_lib_sysrunc_deploy_k8s}/os_kernel_release)
-	if [[ ${cur_kernel} == ${prev_kernel} ]]; then
-		false
-		return
-	fi
-
-	true
 }
 
 function is_sysrunc_upgraded() {
@@ -1038,9 +665,9 @@ function is_sysrunc_upgraded() {
 # A same-version image can contain a rebuilt runtime. Compare the packaged
 # artifacts with the binaries actually installed on this node.
 function is_sysrunc_artifact_changed() {
-	local artifacts_dir name source installed source_hash installed_hash
+	local artifacts_dir name source installed source_hash installed_hash changed=false
 	artifacts_dir=$(get_artifacts_dir)
-	local names=(sysrunc sysrunc-fs sysrunc-admission)
+	local names=(sysrunc-runtime-config sysrunc sysrunc-fs sysrunc-fd-broker sysrunc-admission sysrunc-oci-runtime sysrunc-oci-prep sysrunc-oci-hook)
 	if [[ "${sysrunc_snapshotter_enabled}" == "true" ]]; then
 		names+=(sysrunc-snapshotter)
 	fi
@@ -1050,24 +677,77 @@ function is_sysrunc_artifact_changed() {
 		[[ -f "$source" ]] || die "missing Sysrunc artifact: $source"
 		if [[ ! -f "$installed" ]]; then
 			echo "Sysrunc artifact $name is not installed; updating."
-			return 0
+			changed=true
+		else
+			source_hash=$(sha256sum "$source" | cut -c1-64)
+			installed_hash=$(sha256sum "$installed" | cut -c1-64)
+			if [[ "$source_hash" != "$installed_hash" ]]; then
+				echo "Sysrunc artifact $name changed; updating."
+				changed=true
+			else
+				continue
+			fi
 		fi
-		source_hash=$(sha256sum "$source" | cut -c1-64)
-		installed_hash=$(sha256sum "$installed" | cut -c1-64)
+
+	done
+	[[ "$changed" == true ]]
+}
+
+# A same-version image can also change only its systemd units. Compare the
+# rendered files, since the installed FS and parent units contain settings
+# applied by config_sysrunc.
+function is_sysrunc_unit_changed() {
+	local render_dir name source_hash installed_hash changed=false
+	local -a names=(sysrunc.service sysrunc-fs.service sysrunc-fd-broker.service)
+	render_dir=$(mktemp -d) || die "cannot prepare Sysrunc unit comparison"
+	mkdir -p "$render_dir/systemd" || die "cannot prepare Sysrunc unit comparison"
+	for name in "${names[@]}" sysrunc-snapshotter.service; do
+		cp "${sysrunc_artifacts}/systemd/${name}" "$render_dir/systemd/${name}" ||
+			die "cannot render Sysrunc unit ${name}"
+	done
+	local sysrunc_artifacts="$render_dir"
+	config_sysrunc || die "cannot render Sysrunc units"
+	if [[ "${sysrunc_snapshotter_enabled}" == "true" ]]; then
+		names+=(sysrunc-snapshotter.service)
+	elif [[ -e "${host_systemd}/sysrunc-snapshotter.service" ]]; then
+		changed=true
+	fi
+	for name in "${names[@]}"; do
+		if [[ ! -f "${host_systemd}/$name" ]]; then
+			echo "Sysrunc unit $name is not installed; updating."
+			changed=true
+			continue
+		fi
+		source_hash=$(sha256sum "$render_dir/systemd/$name" | cut -c1-64) ||
+			die "cannot hash packaged Sysrunc unit $name"
+		installed_hash=$(sha256sum "${host_systemd}/$name" | cut -c1-64) ||
+			die "cannot hash installed Sysrunc unit $name"
 		if [[ "$source_hash" != "$installed_hash" ]]; then
-			echo "Sysrunc artifact $name changed; updating."
-			return 0
+			echo "Sysrunc unit $name changed; updating."
+			changed=true
 		fi
 	done
-	return 1
+	rm -rf -- "$render_dir"
+	[[ "$changed" == true ]]
 }
 
 # Check if the sysrunc operational config has changed.
 function is_sysrunc_config_changed() {
+	if [[ ! -s "$sysrunc_route_state" ]] ||
+		[[ "$(sha256sum "$sysrunc_route_state" | cut -c1-64)" != "$(sha256sum "$sysrunc_route_pending" | cut -c1-64)" ]]; then
+		echo "Sysrunc OCI handler routes changed"
+		return 0
+	fi
+	local wrapper upstream
+	while IFS=$'\t' read -r wrapper upstream; do
+		if [[ ! -x "${host_etc%/etc}${wrapper}" ]] || [[ "$(cat "${host_etc%/etc}${wrapper}.runtime" 2>/dev/null)" != "$upstream" ]]; then
+			echo "Sysrunc OCI handler wrapper changed: $wrapper"
+			return 0
+		fi
+	done < <(jq -r '.routes[] | select(.wrapper != "") | [.wrapper, .upstream] | @tsv' "$sysrunc_route_state")
 	local sysrunc_fs_config=""
 	local sysrunc_snapshotter_config="true"
-	local sysrunc_sysctl_config=""
-	local sysrunc_mod_config=""
+	local sysrunc_upstream_runtime_config=""
 
 	# Check if there are sysrunc config changes.
 
@@ -1077,25 +757,25 @@ function is_sysrunc_config_changed() {
 	if [ -f ${host_var_lib_sysrunc_deploy_k8s}/sysrunc_snapshotter_enabled ]; then
 		sysrunc_snapshotter_config=$(cat ${host_var_lib_sysrunc_deploy_k8s}/sysrunc_snapshotter_enabled)
 	fi
+	if [ -f ${host_var_lib_sysrunc_deploy_k8s}/sysrunc_oci_upstream_runtime ]; then
+		sysrunc_upstream_runtime_config=$(cat ${host_var_lib_sysrunc_deploy_k8s}/sysrunc_oci_upstream_runtime)
+	fi
+
 
 	if [ "$sysrunc_fs_config" != "$SYSRUNC_FS_CONFIG" ] || \
-		[ "$sysrunc_snapshotter_config" != "$sysrunc_snapshotter_enabled" ]; then
-		echo "Sysrunc operational settings have changed -- sysrunc-fs: ${SYSRUNC_FS_CONFIG}, snapshotter-enabled: ${sysrunc_snapshotter_enabled}"
+		[ "$sysrunc_snapshotter_config" != "$sysrunc_snapshotter_enabled" ] || \
+		[ "$sysrunc_upstream_runtime_config" != "$sysrunc_upstream_runtime" ]; then
+		echo "Sysrunc operational settings have changed -- sysrunc-fs: ${SYSRUNC_FS_CONFIG}, snapshotter-enabled: ${sysrunc_snapshotter_enabled}, upstream-runtime: ${sysrunc_upstream_runtime}"
 		return 0
 	fi
-
-	# Check if there are sysrunc-env config changes.
-
-	if [ -f ${host_sysctl}/99-sysrunc-sysctl.conf ]; then
-		sysrunc_sysctl_config=$(cat ${host_sysctl}/99-sysrunc-sysctl.conf)
-	fi
-	if [ -f ${host_lib_mod}/50-sysrunc-mod.conf ]; then
-		sysrunc_mod_config=$(cat ${host_lib_mod}/50-sysrunc-mod.conf)
-	fi
-
-	if [ "$sysrunc_sysctl_config" != "$(cat ${sysrunc_artifacts}/systemd/99-sysrunc-sysctl.conf)" ] || \
-		[ "$sysrunc_mod_config" != "$(cat ${sysrunc_artifacts}/systemd/50-sysrunc-mod.conf)" ]; then
-		echo "Sysrunc env settings have changed."
+	if [[ -n "${sysrunc_upstream_runtime}" ]]; then
+		if [[ ! -f "${host_bin}/sysrunc-oci-runtime.runtime" ]] ||
+			[[ "$(cat "${host_bin}/sysrunc-oci-runtime.runtime")" != "${sysrunc_upstream_runtime}" ]]; then
+			echo "Sysrunc OCI runtime selection file changed"
+			return 0
+		fi
+	elif [[ -e "${host_bin}/sysrunc-oci-runtime.runtime" ]]; then
+		echo "Sysrunc OCI runtime selection file remains after switching to the bundled runtime"
 		return 0
 	fi
 
@@ -1114,80 +794,57 @@ function rm_label_from_node() {
 	kubectl label node "$NODE_NAME" "${label}-"
 }
 
-function is_containerd_with_userns() {
+function clear_adapter_node_labels() {
+	local label labels
+	labels=$(kubectl get node "$NODE_NAME" -o json | jq -r '(.metadata.labels // {}) | keys[] | select(startswith("sysrunc.io/dispatch-"))') || die "cannot list adapter node labels"
+	while IFS= read -r label; do
+		[[ -z "$label" ]] || kubectl label node "$NODE_NAME" "${label}-"
+	done <<< "$labels"
+}
 
-	# containerd 2.0 introduces support for user-namespaces, but versions 2.0.1
-	# through 2.0.4 have a bug that prevents user-namespaced pods with alternative
-	# runtimes (like Sysrunc) from working properly. The bug causes the pod sandbox
-	# to use the alternative runtime, but containers within the sandbox still use
-	# the default runc runtime.
-
-	local runtime_version=$(kubectl get node $NODE_NAME -o jsonpath='{.status.nodeInfo.containerRuntimeVersion}')
-
-	# Check if it's containerd
-	if ! echo "$runtime_version" | grep -q "containerd://"; then
-		return 1
+function publish_adapter_node_labels() {
+	[[ -s "$sysrunc_route_state" ]] || die "OCI route state missing"
+	local handler wrapper suffix routes label existing default_handler
+	local -A desired=()
+	local -a changes=()
+	default_handler=$(jq -r '.defaultHandler' "$sysrunc_route_state") || die "cannot read default OCI handler"
+	routes=$(jq -r '.routes[] | select(.eligible == true) | [.handler, .wrapper] | @tsv' "$sysrunc_route_state") || die "cannot read OCI handler routes"
+	while IFS=$'\t' read -r handler wrapper; do
+		[[ -n "$handler" ]] || continue
+		suffix=$(printf '%s' "$handler" | sha256sum | cut -c1-12)
+		[[ "$suffix" =~ ^[0-9a-f]{12}$ ]] || die "invalid OCI handler route suffix"
+		desired["sysrunc.io/dispatch-${suffix}"]=ready
+		if [[ "$handler" == "$default_handler" ]]; then
+			desired[sysrunc.io/dispatch-default]=ready
+		fi
+	done <<< "$routes"
+	existing=$(kubectl get node "$NODE_NAME" -o json | jq -r '(.metadata.labels // {}) | keys[] | select(startswith("sysrunc.io/dispatch-"))') || die "cannot list adapter node labels"
+	for label in "${!desired[@]}"; do
+		changes+=("${label}=ready")
+	done
+	while IFS= read -r label; do
+		[[ -z "$label" || -n "${desired[$label]:-}" ]] || changes+=("${label}-")
+	done <<< "$existing"
+	# 保留有效能力标签，并在同一次节点更新中移除失效路由。
+	# 先清空再发布会让重启后的 kubelet 以 NodeAffinity 拒绝已有 Pod。
+	if (( ${#changes[@]} > 0 )); then
+		kubectl label node "$NODE_NAME" --overwrite "${changes[@]}" || die "cannot publish adapter node labels"
 	fi
-
-	# Extract version number (e.g., "containerd://2.0.4" -> "2.0.4")
-	local version=$(echo "$runtime_version" | sed 's/containerd:\/\///' | sed -E 's/^([0-9]+(\.[0-9]+){0,2}).*/\1/')
-
-	echo "Detected containerd version $version."
-
-	# Check if version >= 2.0.0
-	version_compare "$version" "2.0.0"
-	local cmp_result=$?
-	if [[ ! $cmp_result =~ ^[01]$ ]]; then
-		echo "containerd version $version does not support user-namespaces (requires >= 2.0.0)."
-		return 1
-	fi
-
-	# Exclude buggy versions 2.0.1 through 2.0.4 (inclusive)
-	version_compare "$version" "2.0.1"
-	local cmp_ge_201=$?
-	version_compare "2.0.4" "$version"
-	local cmp_204_ge=$?
-
-	if [[ $cmp_ge_201 =~ ^[01]$ ]] && [[ $cmp_204_ge =~ ^[01]$ ]]; then
-		echo "containerd version $version does not support user-namespaces with alternative runtimes (buggy versions 2.0.1 -> 2.0.4)."
-		return 1
-	fi
-
-	return 0
 }
 
 function runtime_precheck() {
-	do_crio_install="false"
-	do_kubelet_use_crio="false"
-
-	# env var SYSRUNC_USE_CRIO=true|yes forces CRI-O installation
-	# (may be set via ConfigMap for testing purposes).
-	if is_k3s_runtime; then
-		echo "Will use K3s containerd as the container runtime for Sysrunc."
-
-	elif [[ "${SYSRUNC_USE_CRIO:-}" =~ ^([Tt][Rr][Uu][Ee]|[Yy][Ee][Ss])$ ]]; then
-		if ! systemctl is-active --quiet crio; then
-			do_crio_install="true"
-			do_kubelet_use_crio="true"
-			echo "Will install CRI-O as container runtime for Sysrunc (SYSRUNC_USE_CRIO=${SYSRUNC_USE_CRIO})."
-		fi
-
-	elif is_containerd_with_userns; then
-		echo "Will use containerd as the container runtime for Sysrunc (containerd version supports user-namespaces)."
-
-	else
-		if ! systemctl is-active --quiet crio; then
-			do_crio_install="true"
-			do_kubelet_use_crio="true"
-			echo "Will install CRI-O as container runtime for Sysrunc (containerd version does NOT support user-namespaces)."
-		fi
-	fi
+	case "$k8s_runtime" in
+		containerd|k3s|k3s-agent) ;;
+		*) die "unsupported node runtime: $k8s_runtime; containerd or K3s is required" ;;
+	esac
 }
 
 function install_precheck() {
 
-	# check if we need to install CRI-O or not
+	# Validate the existing runtime without replacing it.
 	runtime_precheck
+	# Install this guard even when the runtime binaries and units are unchanged.
+	config_sysrunc_needrestart
 
 	if systemctl is-active --quiet sysrunc; then
 		do_sysrunc_install="false"
@@ -1197,190 +854,26 @@ function install_precheck() {
 		sysrunc_install_in_progress="true"
 	fi
 
-	# Update if the same-version image contains rebuilt binaries, too.
-	if is_kernel_upgraded || is_sysrunc_upgraded || is_sysrunc_config_changed || is_sysrunc_artifact_changed; then
+	# 更新安装产物并恢复已有挂载，不自动重建或迁移 Pod。
+	if is_sysrunc_config_changed; then
+		do_sysrunc_update="true"
+	fi
+	if is_sysrunc_artifact_changed; then
+		do_sysrunc_update="true"
+	fi
+	if is_sysrunc_unit_changed; then
+		do_sysrunc_update="true"
+	fi
+	if is_sysrunc_upgraded; then
 		do_sysrunc_update="true"
 	fi
 }
 
-# Compare two versions in SemVer format.
-#
-# Examples:  (1.0.1, 1.0.1) = 0
-#            (1.0.1, 1.0.2) = 2
-#            (1.0.1, 1.0.0) = 1
-#            (1, 1.0) = 0
-#            (3.0.4.10, 3.0.4.2) = 1
-#            (5.0.0-22, 5.0.0-22) = 0
-#            (5.0.0-22, 5.0.0-21) = 1
-#            (5.0.0-21, 5.0.0-22) = 2
-#
-function version_compare() {
-
-	if [[ $1 == $2 ]]; then
-		return 0
-	fi
-
-	local IFS='.|-'
-	local i ver1=($1) ver2=($2)
-
-	# Fill empty fields in ver1 with zeros.
-	for ((i = ${#ver1[@]}; i < ${#ver2[@]}; i++)); do
-		ver1[i]=0
-	done
-
-	for ((i = 0; i < ${#ver1[@]}; i++)); do
-		if [[ -z ${ver2[i]} ]]; then
-			# Fill empty fields in ver2 with zeros.
-			ver2[i]=0
-		fi
-		if ((10#${ver1[i]} > 10#${ver2[i]})); then
-			return 1
-		fi
-		if ((10#${ver1[i]} < 10#${ver2[i]})); then
-			return 2
-		fi
-	done
-
-	return 0
-}
-
-# Compare semantic versions; takes two semantic version numbers of the form
-# x.y.z (or x.y), and returns 0 if the first is less than the
-# second, and 1 otherwise.
-function semver_lt() {
-	version_compare $1 $2
-	if [ "$?" -eq "2" ]; then
-		return 0
-	else
-		return 1
-	fi
-}
-
-# Compare semantic versions; takes two semantic version numbers of the form
-# x.y.z (or x.y), and returns 0 if the first is greater than or equal to the
-# second, and 1 otherwise.
-function semver_ge() {
-	version_compare $1 $2
-	if [ "$?" -ne "2" ]; then
-		return 0
-	else
-		return 1
-	fi
-}
-
-function do_edition_adjustments() {
-	local edition_tag=$1
-
-	# Set the Sysrunc edition name being installed.
-	if [[ ${edition_tag} == "ce" ]]; then
-		sysrunc_edition="Sysrunc"
-	elif [[ ${edition_tag} == "ee" ]]; then
-		sysrunc_edition="Sysrunc-EE"
-	else
-		print_usage
-		die "invalid sysrunc edition value: $edition_tag"
-	fi
-}
-
-# Function holds all the adjustments that need to be carried out to meet
-# distro-specific requirements. For example, in Flatcar's case these special
-# requirements are a consequence of its particular partition scheme (read-only
-# /usr). For readability and maintainability purposes, we opted by placing this
-# adjustment logic away from the natural location where each file component is
-# utilized, so we must keep this point in mind if the files being edited here
-# were to be modified prior to the invocation of this routine.
-function do_distro_adjustments() {
-
-	local distro=$(get_host_distro)
-	if [[ ! ${distro} =~ "flatcar" ]]; then
-		return
-	fi
-
-	# Ensure that Flatcar installation proceeds only in Sysrunc-EE case.
-	if [[ ${sysrunc_edition} != "Sysrunc-EE" ]]; then
-		die "Flatcar OS distribution is only supported on Sysrunc Enterprise-Edition. Exiting ..."
-	fi
-
-	# Adjust global vars.
-	host_bin="/host/opt/bin"
-	host_local_bin="/host/opt/local/bin"
-	host_systemd="/host/etc/systemd/system"
-	host_sysctl="/host/opt/lib/sysctl.d"
-	host_lib_mod="/host/opt/lib/modules-load.d"
-
-	# Ensure that required folders are already present.
-	mkdir -p ${host_bin} ${host_local_bin} ${host_systemd} ${host_sysctl} ${host_lib_mod}
-
-	# Adjust crio helper scripts and services.
-	sed -i 's@/usr/local/bin/crio@/opt/local/bin/crio@g' ${crio_artifacts}/systemd/crio-installer.service
-	sed -i '/Type=oneshot/a Environment=PATH=/opt/local/bin:/sbin:/bin:/usr/sbin:/usr/bin' ${crio_artifacts}/systemd/crio-removal.service
-	sed -i 's@/usr/local/bin/crio@/opt/local/bin/crio@g' ${crio_artifacts}/systemd/crio-removal.service
-
-	# Adjust kubelet helper scripts and services.
-	sed -i '/^ExecStart=/ s@/usr/local/bin@/opt/local/bin@' ${crio_artifacts}/systemd/kubelet-config-helper.service
-	sed -i '/^ExecStart=/ s@/usr/local/bin@/opt/local/bin@' ${crio_artifacts}/systemd/kubelet-unconfig-helper.service
-	sed -i '/^crictl_bin/ s@/usr/local/bin@/opt/local/bin@' ${crio_artifacts}/scripts/kubelet-config-helper.sh
-	sed -i '/^crictl_bin/ s@/usr/local/bin@/opt/local/bin@' ${crio_artifacts}/scripts/kubelet-unconfig-helper.sh
-
-	# Adjust sysrunc helper scripts and services.
-	sed -i '/^ExecStart=/ s@/usr/bin/sysrunc-fs@/opt/bin/sysrunc-fs@' ${sysrunc_artifacts}/systemd/sysrunc-fs.service
-	sed -i '/Type=notify/a Environment=PATH=/opt/bin:/sbin:/bin:/usr/sbin:/usr/bin' ${sysrunc_artifacts}/systemd/sysrunc-fs.service
-	sed -i '/^ExecStart=/ s@/usr/bin@/opt/bin@g' ${sysrunc_artifacts}/systemd/sysrunc.service
-	sed -i '/^ExecStart=/ s@/usr/local/bin@/opt/local/bin@g' ${sysrunc_artifacts}/systemd/sysrunc-installer-helper.service
-	sed -i '/^ExecStart=/ s@/usr/local/bin@/opt/local/bin@g' ${sysrunc_artifacts}/systemd/sysrunc-removal-helper.service
-
-	# Sysctl adjustments.
-	sed -i '/^kernel.unprivileged_userns_clone/ s/^#*/# /' ${sysrunc_artifacts}/systemd/99-sysrunc-sysctl.conf
-}
-
-# determines if running on a GKE cluster by checking metadata endpoint
-function check_is_gke() {
-	# GKE nodes will respond with an HTTP 200 for this URL and Metadata-Flavor header.
-	# Other clouds, URLs, etc. will throw a 404 error. If curl cannot connect the code will be 000.
-	is_cluster=$(curl -s -o /dev/null \
-	 		-w "%{http_code}" \
-	   		--connect-timeout 1 \
-	     		-H "Metadata-Flavor: Google" \
-	       		169.254.169.254/computeMetadata/v1/instance/attributes/cluster-name)
-	if [ $is_cluster -ne 200 ]; then
-		false
-		return
-	fi
-	true
-}
-
-# Fixes an issue with crio network bridge on GKE not working.
-# Also adds correct path to k8s binaries on GKE nodes in /home/kubernetes/bin
-function config_crio_for_gke() {
-	rm -rf ${host_etc}/cni/net.d/100-crio-bridge.conf
-	dasel put string -f ${host_crio_conf_file} -p toml -m 'crio.network.plugin_dirs.[]' "/opt/cni/bin/"
-	dasel put string -f ${host_crio_conf_file} -p toml -m 'crio.network.plugin_dirs.[]' "/home/kubernetes/bin"
-}
-
-# Delete all sysrunc pods in the node to ensure that the newly installed/updated sysrunc runtime
-# is used. This is needed because the sysrunc pods are not automatically restarted when the sysrunc
-# runtime is updated, and these may not work correctly otherwise. Similarly, this routine is also
-# needed after sysrunc removal to ensure that the sysrunc pods are not left running.
-function delete_sysrunc_pods() {
-
-	# Turn off errexit in these steps as we don't want to interrupt the installation/update
-	# process if any of the pods fail to be deleted for any reason.
-	set +e
-
-	echo "Deleting all the preexisting sysrunc pods in the node..."
-	kubectl get pod -A -o json | jq -r --arg node "$NODE_NAME" '.items[] |
-		select(.spec.runtimeClassName=="sysrunc" and .spec.nodeName==$node) | "\(.metadata.name) \(.metadata.namespace)"' | \
-        while read name namespace; do \
-                echo "Deleting sysrunc pod ${name} from namespace ${namespace}..."; \
-				kubectl delete pod/${name} -n ${namespace} --grace-period=1 --wait=false; \
-        done
-
-	set -e
-}
 
 function cleanup_sysrunc_admission_resources() {
 	echo "Cleaning up sysrunc-admission runtime-owned Kubernetes resources..."
 	kubectl delete mutatingwebhookconfiguration "${SYSRUNC_ADMISSION_WEBHOOK_NAME}" --ignore-not-found
+	kubectl delete validatingwebhookconfiguration "${SYSRUNC_ADMISSION_WEBHOOK_NAME}-security" --ignore-not-found
 	kubectl delete secret -n "${SYSRUNC_ADMISSION_NAMESPACE}" "${SYSRUNC_ADMISSION_CA_SECRET_NAME}" "${SYSRUNC_ADMISSION_TLS_SECRET_NAME}" --ignore-not-found
 	kubectl delete lease.coordination.k8s.io -n "${SYSRUNC_ADMISSION_NAMESPACE}" "${SYSRUNC_ADMISSION_LEASE_NAME}" --ignore-not-found
 }
@@ -1390,264 +883,84 @@ function cleanup_sysrunc_admission_resources() {
 #
 
 function main() {
-
-	euid=$(id -u)
-	if [[ $euid -ne 0 ]]; then
-		die "This script must be run as root"
-	fi
-
-	os_distro_release=$(get_host_distro)
-	# The installer runs in its own mount namespace, so container-local
-	# systemctl may only report that it is running in a chroot. Always target
-	# the host's PID 1 when managing host services.
+	[[ $(id -u) == 0 ]] || die "This script must run as root"
+	# 始终操作宿主 PID 1 的 systemd。
 	systemctl() {
 		nsenter -t 1 -m -u -i -n -p -- /proc/1/root/usr/bin/systemctl "$@"
 	}
-	if ! is_supported_distro; then
-		echo "Warning: Sysrunc is not officially supported on this host's distro ($os_distro_release)".
-	fi
-
-	os_kernel_release=$(get_host_kernel)
-	if ! is_supported_kernel; then
-		die "Sysrunc is not supported on this host's kernel release ($os_kernel_release)".
-	fi
-
-	sys_arch=$(get_sys_arch)
-	if ! is_supported_arch; then
-		die "Sysrunc is not supported on this platform architecture ($sys_arch)".
-	fi
-
-	k8s_version=$(get_k8s_version)
-	if ! is_supported_k8s_version; then
-		die "Sysrunc is not supported on this Kubernetes version ($k8s_version)".
-	fi
-
-	k8s_runtime=$(get_container_runtime)
-	if [[ $k8s_runtime == "" ]]; then
-		die "Failed to detect K8s node runtime."
-	elif [ "$k8s_runtime" == "cri-o" ]; then
-		k8s_runtime="crio"
-	fi
-
-	echo "Detected Kubernetes version $k8s_version"
-
-	local edition_tag=${1:-}
-	if [ -z "$edition_tag" ]; then
-		print_usage
-		die "invalid arguments"
-	fi
-
-	# Adjust env-vars associated to the Sysrunc product edition being (un)installed.
-	do_edition_adjustments $edition_tag
-
-	local action=${2:-}
-	if [ -z "$action" ]; then
-		print_usage
-		die "invalid arguments"
-	fi
-	shift 2
+	local action=${1:-}
+	case "$action" in install|cleanup) ;; *) print_usage; die "invalid action: $action" ;; esac
+	shift
 	while [[ $# -gt 0 ]]; do
 		case "$1" in
-		--snapshotter-enabled=*)
-			sysrunc_snapshotter_enabled=$(parse_bool_arg "--snapshotter-enabled" "${1#*=}")
-			;;
-		*)
-			print_usage
-			die "invalid argument: $1"
-			;;
+			--snapshotter-enabled=*) sysrunc_snapshotter_enabled=$(parse_bool_arg "--snapshotter-enabled" "${1#*=}") ;;
+			*) print_usage; die "invalid argument: $1" ;;
 		esac
 		shift
 	done
-
-	# Perform distro-specific adjustments.
-	do_distro_adjustments
-
-	local crio_restart_pending=false
-
+	k8s_runtime=$(get_container_runtime)
+	runtime_precheck
+	mkdir -p "$host_var_lib_sysrunc_deploy_k8s" "$host_bin" "$host_local_bin" "$host_systemd"
 	case "$action" in
 	install)
+		prepare_source_runtime
 		install_precheck
-		if [[ "$do_sysrunc_install" == "true" ]] ||
-			[[ "$do_sysrunc_update" == "true" ]]; then
+		if [[ "$do_sysrunc_install" == true || "$do_sysrunc_update" == true ]]; then
 			precheck_fs_upgrade
-			if [[ "$legacy_fs_migration_required" == "true" ]]; then
-				migrate_legacy_fs_pods
-			fi
-		fi
-		mkdir -p ${host_var_lib_sysrunc_deploy_k8s}
-
-		# Install CRI-O (if necessary)
-		if [[ "$do_crio_install" == "true" ]]; then
-			add_label_to_node "crio-runtime=installing"
-			deploy_crio_installer_service
-			remove_crio_installer_service
-			config_crio
-			# if running on GKE patch the CRI-O config
-			if $(check_is_gke); then
-				echo "Configuring CRI-O for GKE"
-				config_crio_for_gke
-			fi
-			crio_restart_pending=true
-			echo "yes" >${host_var_lib_sysrunc_deploy_k8s}/crio_installed
-		fi
-
-		# Install or update Sysrunc
-		if [[ "$do_sysrunc_install" == "true" ]] ||
-			[[ "$do_sysrunc_update" == "true" ]]; then
 			add_label_to_node "sysrunc-runtime=installing"
 			install_sysrunc_deps
 		fi
-
-		# Dependencies may install the profile; reconcile it even on same-version installs.
 		config_sysrunc_apparmor
-
-		if [[ "$do_sysrunc_install" == "true" ]] ||
-			[[ "$do_sysrunc_update" == "true" ]]; then
+		if [[ "$do_sysrunc_install" == true || "$do_sysrunc_update" == true ]]; then
 			install_sysrunc
-			# Adjust the active container runtime to account for Sysrunc presence.
 			if is_k3s_runtime; then
 				config_k3s_containerd_for_sysrunc
-			elif [[ "$do_crio_install" == "true" ]]; then
-				config_crio_for_sysrunc
-				crio_restart_pending=true
-			elif is_containerd_with_userns; then
+			else
 				config_containerd_for_sysrunc
 			fi
-			echo "yes" >${host_var_lib_sysrunc_deploy_k8s}/sysrunc_installed
-			echo "$os_kernel_release" >${host_var_lib_sysrunc_deploy_k8s}/os_kernel_release
+			echo yes >"$host_var_lib_sysrunc_deploy_k8s/sysrunc_installed"
 		fi
-
-		if [[ "$crio_restart_pending" == "true" ]]; then
-			restart_crio
-		fi
-
-		# Switch the K8s runtime to CRI-O (if necessary)
-		#
-		# Note: this will configure the Kubelet to use CRI-O and restart it,
-		# thereby killing all pods on the K8s node (including this daemonset).
-		# The K8s control plane will then re-create the pods, but this time
-		# with CRI-O. The operation can take up to 1 minute.
-		if [[ "$do_kubelet_use_crio" == "true" ]]; then
-			if [[ "$k8s_runtime" != "crio" ]]; then
-				echo "yes" >${host_var_lib_sysrunc_deploy_k8s}/kubelet_reconfigured
-				deploy_kubelet_config_service
-			fi
-
-			# Kubelet config service cleanup
-			if [ -f ${host_var_lib_sysrunc_deploy_k8s}/kubelet_reconfigured ]; then
-				remove_kubelet_config_service
-				rm -f ${host_var_lib_sysrunc_deploy_k8s}/kubelet_reconfigured
-				echo "Kubelet reconfig completed."
-			fi
-
-			add_label_to_node "crio-runtime=running"
-		fi
-
-		# Remove all the sysrunc pods in the node to ensure that the newly installed/updated
-		# sysrunc binaries are used. No action will be taken if this daemonset is being updated
-		# with no changes to the sysrunc runtime or any of its dependencies.
-		if [[ "$do_sysrunc_install" == "true" ]] ||
-			[[ "$do_sysrunc_update" == "true" ]] ||
-			[[ "$sysrunc_install_in_progress" == "true" ]]; then
-			delete_sysrunc_pods
-		fi
-
+        # 既有 Pod 和旧 wrapper 保留；新建 Pod 才采用新的默认入口路由。
+		publish_adapter_node_labels
 		add_label_to_node "sysrunc-runtime=running"
-		if [[ "$legacy_fs_cordoned" == "true" ]]; then
-			kubectl uncordon "$NODE_NAME"
-			legacy_fs_cordoned="false"
-		fi
-
-		if [[ "$do_sysrunc_install" == "true" ]] || [[ "$sysrunc_install_in_progress" == "true" ]]; then
-			if [[ "$do_kubelet_use_crio" == "true" ]]; then
-				echo "The k8s runtime on this node is CRI-O + Sysrunc."
-			else
-				echo "The k8s runtime on this node is containerd + Sysrunc."
-			fi
-			echo "$sysrunc_edition installation completed (version $sysrunc_version)."
-
-		elif [[ "$do_sysrunc_update" == "true" ]]; then
-			echo "$sysrunc_edition update completed (version $sysrunc_version)."
-		fi
 		;;
-
 	cleanup)
-		mkdir -p ${host_var_lib_sysrunc_deploy_k8s}
+		if [[ -s "$sysrunc_route_state" ]]; then
+			local active_pods
+			active_pods=$(kubectl get pods -A --field-selector "spec.nodeName=$NODE_NAME" -o json) || die "cannot list node Pods before cleanup"
+			printf '%s\n' "$active_pods" |
+				jq -e '[.items[] | select(.status.phase != "Succeeded" and .status.phase != "Failed") | (.metadata.annotations // {}) | keys[] | select(startswith("sysrunc.io/"))] | length == 0' >/dev/null ||
+				die "active Sysrunc-annotated Pods must be removed before cleanup"
+			if [[ "$(cat "$host_var_lib_sysrunc_deploy_k8s/sysrunc_snapshotter_enabled" 2>/dev/null)" == true ]]; then
+				printf '%s\n' "$active_pods" |
+					jq -e '[.items[] | select(.status.phase != "Succeeded" and .status.phase != "Failed") | select(.metadata.labels["app.kubernetes.io/component"] != "installer")] | length == 0' >/dev/null ||
+					die "drain node Pods before removing the shared Sysrunc snapshotter"
+			fi
+		fi
 		if [[ "${SYSRUNC_ADMISSION_ENABLED:-false}" == "true" ]]; then
 			cleanup_sysrunc_admission_resources
 		fi
 
-		# Switch the K8s runtime away from CRI-O (but only if this daemonset installed CRI-O previously)
-		if [ -f ${host_var_lib_sysrunc_deploy_k8s}/crio_installed ] && [[ "$k8s_runtime" == "crio" ]]; then
-			add_label_to_node "crio-runtime=removing"
-
-			# Note: this will restart kubelet with the prior runtime (not
-			# CRI-O), thereby killing all pods (including this daemonset)
-			echo "yes" >${host_var_lib_sysrunc_deploy_k8s}/kubelet_reconfigured
-			deploy_kubelet_unconfig_service
-		fi
-
-		if [ -f ${host_var_lib_sysrunc_deploy_k8s}/kubelet_reconfigured ]; then
-			remove_kubelet_unconfig_service
-			rm -f ${host_var_lib_sysrunc_deploy_k8s}/kubelet_reconfigured
-			echo "Kubelet reconfig completed."
-		fi
-
-		# Uninstall Sysrunc
-		if [ -f ${host_var_lib_sysrunc_deploy_k8s}/sysrunc_installed ]; then
+		if [[ -f "$host_var_lib_sysrunc_deploy_k8s/sysrunc_installed" ]]; then
 			add_label_to_node "sysrunc-runtime=removing"
-			if [ -f ${host_var_lib_sysrunc_deploy_k8s}/crio_installed ]; then
-				unconfig_crio_for_sysrunc
-				crio_restart_pending=true
-			elif is_k3s_runtime; then
+			clear_adapter_node_labels
+			if is_k3s_runtime; then
 				unconfig_k3s_containerd_for_sysrunc
 			else
 				unconfig_containerd_for_sysrunc
 			fi
 			remove_sysrunc
-			remove_sysrunc_deps
-			rm -f ${host_var_lib_sysrunc_deploy_k8s}/sysrunc_installed
-			rm -f ${host_var_lib_sysrunc_deploy_k8s}/os_kernel_release
 			rm_label_from_node "sysrunc-runtime"
-			echo "$sysrunc_edition removal completed."
 		fi
-
-		# Uninstall CRI-O
-		if [ -f ${host_var_lib_sysrunc_deploy_k8s}/crio_installed ]; then
-			deploy_crio_removal_service
-			remove_crio_removal_service
-			crio_restart_pending=false
-			rm -f ${host_var_lib_sysrunc_deploy_k8s}/crio_installed
-			rm_label_from_node "crio-runtime"
-			echo "CRI-O removal completed."
-		fi
-
-		rm -rf ${host_var_lib_sysrunc_deploy_k8s}
-
-		if [[ "$crio_restart_pending" == "true" ]]; then
-			restart_crio
-		fi
-
-		# Remove all the sysrunc pods in the node to ensure that no sysrunc pods are
-		# left behind in an inconsistent state.
-		delete_sysrunc_pods
-		;;
-
-	*)
-		echo invalid arguments
-		print_usage
+		rm -rf "$host_var_lib_sysrunc_deploy_k8s"
 		;;
 	esac
-
-	# This script will be called as a daemonset. Do not return, otherwise the
-	# daemonset will restart and rexecute the script
 	echo "Done."
-	if [[ "$action" == "cleanup" ]]; then
-		# The host cleanup DaemonSet stays alive, but must become Ready only
-		# after the node-level removal and pod deletion have completed.
+	if [[ "$action" == cleanup ]]; then
 		touch /tmp/sysrunc-cleanup-complete
+	else
+		touch /tmp/sysrunc-install-complete
 	fi
-
 	sleep infinity
 }
 

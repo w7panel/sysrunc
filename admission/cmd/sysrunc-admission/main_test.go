@@ -131,10 +131,11 @@ func TestBootstrapTLSWithClient_doesNotEnsureLifecycleBeforeLeaderPath(t *testin
 
 	// When
 	runtime := bootstrapTLSWithClients(admission.LifecycleClients{
-		Secrets:                       client.CoreV1().Secrets(config.Namespace),
-		Leases:                        client.CoordinationV1().Leases(config.Namespace),
-		LeaseClient:                   client.CoordinationV1(),
-		MutatingWebhookConfigurations: client.AdmissionregistrationV1().MutatingWebhookConfigurations(),
+		Secrets:                         client.CoreV1().Secrets(config.Namespace),
+		Leases:                          client.CoordinationV1().Leases(config.Namespace),
+		LeaseClient:                     client.CoordinationV1(),
+		MutatingWebhookConfigurations:   client.AdmissionregistrationV1().MutatingWebhookConfigurations(),
+		ValidatingWebhookConfigurations: client.AdmissionregistrationV1().ValidatingWebhookConfigurations(),
 	}, config)
 
 	// Then

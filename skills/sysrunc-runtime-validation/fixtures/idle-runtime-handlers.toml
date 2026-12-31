@@ -1,0 +1,26 @@
+# 隔离环境的直接运行时对照模板；先替换实际 binary 路径。
+# 安装器会代理兼容 handler；须在隔离对照节点确认这些配置仍为 direct。
+# 测试结束删除此 drop-in，并再次重启 K3s 确认 handler 消失。
+[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.runc-direct-idle]
+  runtime_type = "io.containerd.runc.v2"
+  snapshotter = "sysrunc"
+
+[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.runc-direct-idle.options]
+  BinaryName = "/path/to/runc"
+  SystemdCgroup = true
+
+[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.crun-direct-idle]
+  runtime_type = "io.containerd.runc.v2"
+  snapshotter = "sysrunc"
+
+[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.crun-direct-idle.options]
+  BinaryName = "/path/to/crun"
+  SystemdCgroup = true
+
+[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.youki-direct-idle]
+  runtime_type = "io.containerd.runc.v2"
+  snapshotter = "sysrunc"
+
+[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.youki-direct-idle.options]
+  BinaryName = "/path/to/youki"
+  SystemdCgroup = true

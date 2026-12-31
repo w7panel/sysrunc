@@ -10,6 +10,11 @@ enter_pid_ns="${SYSRUNC_INNER_ENTER_PID_NS:-false}"
 config_template="${K3S_CONTAINERD_CONFIG_TEMPLATE:-/var/lib/rancher/k3s/agent/etc/containerd/config-v3.toml.tmpl}"
 fs_mountpoint="${SYSRUNC_INNER_FS_MOUNTPOINT:-/var/lib/sysruncfs-inner}"
 snapshotter_socket="${SYSRUNC_INNER_SNAPSHOTTER_SOCKET:-/run/sysrunc/sysrunc-snapshotter.sock}"
+snapshotter_enabled="${SYSRUNC_SNAPSHOTTER_ENABLED:-true}"
+snapshotter_config_socket=$snapshotter_socket
+if [ "$snapshotter_enabled" = false ]; then
+	snapshotter_config_socket=
+fi
 broker_socket="${SYSRUNC_INNER_FD_BROKER_SOCKET:-/run/sysrunc/fd-broker.sock}"
 snapshotter_root="${SYSRUNC_INNER_SNAPSHOTTER_ROOT:-/var/lib/rancher/k3s/agent/containerd/io.containerd.snapshotter.v1.sysrunc}"
 containerd_socket="${K3S_CONTAINERD_SOCKET:-/run/k3s/containerd/containerd.sock}"
@@ -144,9 +149,6 @@ stop_daemon() {
 		for proc in /proc/[0-9]*; do
 			[ -e "$proc/exe" ] || continue
 			[ "$(basename "$(readlink "$proc/exe" 2>/dev/null || true)" | sed "s/ (deleted)$//")" = "$3" ] || continue
-			# The broker uses the same executable but must outlive an FS
-			# manager replacement.
-			if [ "$3" = sysrunc-fs ] && tr "\000" " " <"$proc/cmdline" | grep -Fq -- --fd-broker; then continue; fi
 			[ "$(readlink "$proc/ns/mnt" 2>/dev/null || true)" = "$target_mnt" ] || continue
 			[ "$(readlink "$proc/ns/net" 2>/dev/null || true)" = "$target_net" ] || continue
 			kill "${proc##*/}" 2>/dev/null || true
@@ -161,8 +163,7 @@ stop_broker() {
 		target_net=$(readlink /proc/1/ns/net)
 		for proc in /proc/[0-9]*; do
 			[ -e "$proc/exe" ] || continue
-			[ "$(basename "$(readlink "$proc/exe" 2>/dev/null || true)" | sed "s/ (deleted)$//")" = sysrunc-fs ] || continue
-			tr "\000" " " <"$proc/cmdline" | grep -Fq -- --fd-broker || continue
+			[ "$(basename "$(readlink "$proc/exe" 2>/dev/null || true)" | sed "s/ (deleted)$//")" = sysrunc-fd-broker ] || continue
 			[ "$(readlink "$proc/ns/mnt" 2>/dev/null || true)" = "$target_mnt" ] || continue
 			[ "$(readlink "$proc/ns/net" 2>/dev/null || true)" = "$target_net" ] || continue
 			kill "${proc##*/}" 2>/dev/null || true
@@ -185,6 +186,13 @@ if [ "${1:-}" = "--stop-daemons" ]; then
 	' "$daemon_cgroup"
 	exit 0
 fi
+
+runtime_binary=$bin_dir/sysrunc-oci-runtime
+route_state=/var/lib/rancher/k3s/sysrunc-inner/runtime-routes.json
+route_pending=/var/lib/rancher/k3s/sysrunc-inner/runtime-routes.pending.json
+upstream_runtime=${SYSRUNC_OCI_UPSTREAM_RUNTIME:-}
+[ -n "$upstream_runtime" ] || die "source runtime must be resolved before staging the release"
+[ "$(cat "$bin_dir/sysrunc-oci-runtime.runtime" 2>/dev/null)" = "$upstream_runtime" ] || die "OCI adapter runtime selection is missing from release"
 
 snapshotter_is_live() {
 	# The socket and snapshotter RPC remain valid when the agent Pod is
@@ -232,9 +240,29 @@ wait_for_snapshotter() {
 	die "timed out waiting for $snapshotter_socket"
 }
 
-for binary in sysrunc sysrunc-fs sysrunc-snapshotter rsync fusermount3 fuse-overlayfs; do
+for binary in sysrunc sysrunc-fs sysrunc-snapshotter sysrunc-oci-shim rsync fusermount3 fuse-overlayfs; do
 	[ -x "$bin_dir/$binary" ] || die "inner K3s Sysrunc binary is missing: $bin_dir/$binary"
 done
+# The native shim remains at /bin. The experimental launcher is selected
+# through the inner containerd PATH only while the outer FS socket is mounted
+# into this K3s container. Refuse to overwrite an unrelated local shim.
+local_shim="$host_root/usr/local/bin/containerd-shim-runc-v2"
+if [ -S /run/sysrunc/shim-proxy/proxy.sock ]; then
+	if [ -e "$local_shim" ] || [ -L "$local_shim" ]; then
+		case "$(readlink "$local_shim" 2>/dev/null || true)" in
+			/var/lib/rancher/k3s/sysrunc-inner/releases/*/bin/generic/sysrunc-oci-shim|/bin/containerd-shim-runc-v2) ;;
+			*) die "refusing to replace an unrelated containerd shim at $local_shim" ;;
+		esac
+	fi
+	mkdir -p "$host_root/usr/local/bin"
+	ln -sfn "$bin_dir/sysrunc-oci-shim" "$local_shim"
+elif [ -L "$local_shim" ]; then
+	case "$(readlink "$local_shim")" in
+		/var/lib/rancher/k3s/sysrunc-inner/releases/*/bin/generic/sysrunc-oci-shim) rm -f "$local_shim" ;;
+	esac
+fi
+# 标记属于安装目录，不通过 Pod 环境变量选择 FS 模式。
+printf 'view-only\n' >"$bin_dir/sysrunc-oci-prep.view-only"
 [ -c /dev/fuse ] || die "inner K3s Sysrunc requires a /dev/fuse device"
 
 # The rancher/k3s image keeps its iptables and modprobe helpers under
@@ -339,91 +367,34 @@ ln -sf "$bin_dir/rsync" "$host_root/usr/bin/rsync"
 ln -sf "$bin_dir/mount.fuse3" "$host_root/usr/bin/mount.fuse3"
 
 run_in_runtime_ns mkdir -p /run/sysrunc "$fs_mountpoint" "$snapshotter_root" "$(dirname "$config_template")" "$log_dir"
-# The outer PoC node can reserve a large fraction of its disk. Keep the inner
-# kubelet's eviction threshold below the usable space so the nested runtime
-# test is not evicted before runc is exercised.
-mkdir -p /var/lib/rancher/k3s/agent/etc/kubelet.conf.d
-cat >/var/lib/rancher/k3s/agent/etc/kubelet.conf.d/99-sysrunc-inner-eviction.conf <<EOF
-apiVersion: kubelet.config.k8s.io/v1beta1
-kind: KubeletConfiguration
-evictionHard:
-  nodefs.available: 1Gi
-  imagefs.available: 1Gi
-evictionMinimumReclaim:
-  nodefs.available: 1Gi
-  imagefs.available: 1Gi
-EOF
-# rancher/k3s images expose only PRETTY_NAME in /etc/os-release. Sysrunc needs
-# an ID to select the generic kernel-header path.
-if ! grep -q '^ID=' "$host_root/etc/os-release" 2>/dev/null; then
-	mkdir -p "$host_root/usr/lib"
-	echo 'ID=k3s' >"$host_root/usr/lib/os-release"
-fi
 rm -f "$bin_dir/sysrunc-nested" "$bin_dir/sysrunc.real"
-cat >"$config_template" <<EOF
-# Managed by Sysrunc nested runtime. Remove only after the L1 Sysrunc chart is uninstalled.
-version = 3
-imports = ["/var/lib/rancher/k3s/agent/etc/containerd/config-v3.toml.d/*.toml"]
-root = "/var/lib/rancher/k3s/agent/containerd"
-state = "/run/k3s/containerd"
-
-[proxy_plugins."sysrunc"]
-  type = "snapshot"
-  address = "$snapshotter_socket"
-  capabilities = ["remap-ids"]
-
-[grpc]
-  address = "/run/k3s/containerd/containerd.sock"
-
-[plugins.'io.containerd.internal.v1.opt']
-  path = "/var/lib/rancher/k3s/agent/containerd"
-
-[plugins.'io.containerd.grpc.v1.cri']
-  stream_server_address = "127.0.0.1"
-  stream_server_port = "10010"
-
-[plugins.'io.containerd.cri.v1.runtime']
-  enable_selinux = false
-
-{{- if or .NodeConfig.AgentConfig.CNIBinDir .NodeConfig.AgentConfig.CNIConfDir }}
-[plugins.'io.containerd.cri.v1.runtime'.cni]
-  {{ with .NodeConfig.AgentConfig.CNIBinDir }}bin_dirs = [{{ printf "%q" . }}]{{ end }}
-  {{ with .NodeConfig.AgentConfig.CNIConfDir }}conf_dir = {{ printf "%q" . }}{{ end }}
-{{ end }}
-
-[plugins.'io.containerd.cri.v1.images']
-  snapshotter = "overlayfs"
-  sandbox_image = "$pause_image"
-  disable_snapshot_annotations = false
-  use_local_image_pull = true
-
-# CRI uses this mapping to report the sysrunc snapshotter filesystem path in
-# writable-layer stats. Without it, fresh K3s nodes return an empty mountpoint.
-[plugins.'io.containerd.cri.v1.images'.runtime_platforms.sysrunc]
-  snapshotter = "sysrunc"
-
-[plugins.'io.containerd.cri.v1.images'.pinned_images]
-  sandbox = "$pause_image"
-
-[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.runc]
-  runtime_type = "io.containerd.runc.v2"
-  snapshotter = "overlayfs"
-
-[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.runc.options]
-  SystemdCgroup = false
-
-[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.sysrunc]
-  runtime_type = "io.containerd.runc.v2"
-  snapshotter = "sysrunc"
-  pod_annotations = ["sysrunc.io/rootfs-rw-layer", "sysrunc.io/rootfs-specialmounts", "sysrunc.io/fs", "sysrunc.io/ticker"]
-
-[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.sysrunc.options]
-  SystemdCgroup = false
-  BinaryName = "$bin_dir/sysrunc"
-
-[plugins.'io.containerd.cri.v1.images'.registry]
-  config_path = "/var/lib/rancher/k3s/agent/etc/containerd/certs.d"
+"$bin_dir/sysrunc-runtime-config" --multi --config /var/lib/rancher/k3s/agent/etc/containerd/config.toml \
+  --upstream "$upstream_runtime" --wrapper "$runtime_binary" --state "$route_state" \
+  --format routes >"$route_pending" || die "cannot resolve inner OCI handlers"
+wrapper_rows=$("$bin_dir/sysrunc-runtime-config" --multi --config /var/lib/rancher/k3s/agent/etc/containerd/config.toml \
+  --upstream "$upstream_runtime" --wrapper "$runtime_binary" --state "$route_pending" --format wrappers) ||
+  die "cannot list inner OCI wrappers"
+while IFS="$(printf '\t')" read -r wrapper upstream; do
+  case "$wrapper" in "$runtime_binary"-dispatch-[0-9a-f]*) ;; *) die "invalid inner OCI wrapper path" ;; esac
+  cp "$runtime_binary" "$wrapper.tmp"
+  chmod 0755 "$wrapper.tmp"
+  mv "$wrapper.tmp" "$wrapper"
+  printf '%s\n' "$upstream" >"$wrapper.runtime"
+  cp "$route_pending" "$wrapper.routes.tmp"
+  chmod 0600 "$wrapper.routes.tmp"
+  mv "$wrapper.routes.tmp" "$wrapper.routes"
+done <<EOF
+$wrapper_rows
 EOF
+"$bin_dir/sysrunc-runtime-config" --multi --config /var/lib/rancher/k3s/agent/etc/containerd/config.toml \
+  --upstream "$upstream_runtime" --wrapper "$runtime_binary" --snapshotter-socket "$snapshotter_config_socket" \
+  --state "$route_pending" --inner --format config >"$config_template.tmp" || die "cannot render inner OCI handlers"
+mv "$route_pending" "$route_state"
+mv "$config_template.tmp" "$config_template"
+if [ -S /run/sysrunc/shim-proxy/proxy.sock ]; then
+	printf '\n# Sysrunc host shim proxy enabled.\n' >>"$config_template"
+fi
+
 
 # The Chart agent first prepares the filesystem and template, then restarts
 # K3s. Until that restart, containerd cannot serve the new proxy snapshotter.
@@ -435,36 +406,25 @@ managed_pids=
 managed_sockets=
 start_full_daemons="${SYSRUNC_INNER_START_DAEMONS:-true}"
 if [ "$start_full_daemons" = "true" ]; then
-	if ! socket_is_live "$broker_socket"; then
-		if daemon_is_live /run/sysrunc/sysfs.sock /run/sysrunc/sysfs.pid sysrunc-fs; then
-			die "FD broker disappeared while FS is live; restart CKM K3s before replacing the broker"
-		fi
-		runtime_shell 'rm -f "$1"' "$broker_socket"
-		start_runtime_daemon "$bin_dir/sysrunc-fs" --fd-broker "$broker_socket" >"$log_dir/sysrunc-fd-broker.log" 2>&1 &
-		pid=$!
-		managed_pids="$managed_pids $pid"
-		managed_sockets="$managed_sockets $broker_socket"
-		wait_for_socket "$pid" "$broker_socket" "$log_dir/sysrunc-fd-broker.log"
-	fi
 	if ! daemon_is_live /run/sysrunc/sysfs.sock /run/sysrunc/sysfs.pid sysrunc-fs; then
 		stop_daemon /run/sysrunc/sysfs.sock /run/sysrunc/sysfs.pid sysrunc-fs
 	fi
 fi
-if ! snapshotter_is_live; then
+if [ "$snapshotter_enabled" = true ] && ! snapshotter_is_live; then
 	stop_daemon "$snapshotter_socket" /run/sysrunc/sysrunc-snapshotter.pid sysrunc-snapshotter
 fi
 if ! daemon_is_live /run/sysrunc/sysfs.sock /run/sysrunc/sysfs.pid sysrunc-fs; then
 	if [ "$start_full_daemons" != "true" ]; then
 		:
 	else
-	SYSRUNC_FD_BROKER_SOCKET="$broker_socket" start_runtime_daemon "$bin_dir/sysrunc-fs" --session-recovery --mountpoint "$fs_mountpoint" >"$log_dir/sysrunc-fs.log" 2>&1 &
+	start_runtime_daemon "$bin_dir/sysrunc-fs" --view-only --session-recovery --mountpoint "$fs_mountpoint" >"$log_dir/sysrunc-fs.log" 2>&1 &
 	pid=$!
 	managed_pids="$managed_pids $pid"
 	managed_sockets="$managed_sockets /run/sysrunc/sysfs.sock"
 	wait_for_socket "$pid" /run/sysrunc/sysfs.sock "$log_dir/sysrunc-fs.log"
 	fi
 fi
-if ! snapshotter_is_live; then
+if [ "$snapshotter_enabled" = true ] && ! snapshotter_is_live; then
 	start_snapshotter() {
 		# Replace the launcher shell with the real process. This is important
 		# when containerd is still booting: the pidfile is written before the
@@ -524,7 +484,9 @@ if [ "${SYSRUNC_INNER_KEEPALIVE:-false}" = "true" ]; then
 			kill -0 "$pid" 2>/dev/null || health_ok=false
 		done
 		daemon_is_live /run/sysrunc/sysfs.sock /run/sysrunc/sysfs.pid sysrunc-fs || health_ok=false
-		snapshotter_is_live || health_ok=false
+		if [ "$snapshotter_enabled" = true ]; then
+			snapshotter_is_live || health_ok=false
+		fi
 		if [ "$health_ok" = true ]; then
 			health_failures=0
 		else

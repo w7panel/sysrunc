@@ -2,7 +2,9 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
+	"sync"
 	"testing"
 )
 
@@ -27,5 +29,35 @@ func TestRecoveryRetriesPolicyRefreshAfterMountReplacement(t *testing.T) {
 	}
 	if len(r.pendingMounts) != 0 {
 		t.Fatalf("completed refresh still pending: %v", r.pendingMounts)
+	}
+}
+
+func TestRecoveryPolicyRefreshAcrossContainers(t *testing.T) {
+	r := &recoveryRunner{}
+	retry := errors.New("retry")
+	var wg sync.WaitGroup
+	for i := 0; i < 32; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			id := fmt.Sprintf("container-%d", i)
+			path := fmt.Sprintf("/proc/%d", i)
+			if err := r.refreshMountPolicy(id, []string{path}, func(string, []string) error { return retry }); !errors.Is(err, retry) {
+				t.Errorf("%s first refresh: %v", id, err)
+				return
+			}
+			if err := r.refreshMountPolicy(id, nil, func(_ string, paths []string) error {
+				if !reflect.DeepEqual(paths, []string{path}) {
+					t.Errorf("%s retried paths = %v", id, paths)
+				}
+				return nil
+			}); err != nil {
+				t.Errorf("%s retry: %v", id, err)
+			}
+		}(i)
+	}
+	wg.Wait()
+	if len(r.pendingMounts) != 0 {
+		t.Fatalf("completed refreshes still pending: %v", r.pendingMounts)
 	}
 }

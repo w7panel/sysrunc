@@ -1,4 +1,4 @@
-.PHONY: build test chart package-chart build-image push-zpk full check-release ensure-zpk
+.PHONY: build build-oci-adapter test chart package-chart build-image push-zpk full check-release ensure-zpk
 
 BIN_DIR := dist/bin/generic
 CHART_DIR := charts/sysrunc
@@ -17,20 +17,27 @@ ZPK_BIN ?= $(shell command -v zpk 2>/dev/null || printf '%s/dist/tools/zpk' "$(C
 ZPK_DOWNLOAD_URL ?= https://github.com/w7panel/w7panel-zpk/releases/download/latest/zpk_linux_amd64
 ZPK_PROXY_URL ?= https://gh-proxy.org/$(ZPK_DOWNLOAD_URL)
 
-build:
+build: build-oci-adapter
 	mkdir -p $(BIN_DIR)
-	rm -f $(BIN_DIR)/sysbox-runc $(BIN_DIR)/sysbox-runc-lite
-	cd runc && go build -tags seccomp -ldflags '-linkmode external -extldflags -static -X main.version=$(VERSION) -X main.gitCommit=$(COMMIT)' -o ../$(BIN_DIR)/sysrunc .
+	go build -tags seccomp -ldflags '-linkmode external -extldflags -static' -o $(BIN_DIR)/sysrunc github.com/opencontainers/runc
 	cd fs && go build -ldflags '-linkmode external -extldflags -static -X main.version=$(VERSION) -X main.commitId=$(COMMIT)' -o ../$(BIN_DIR)/sysrunc-fs ./cmd/sysrunc-fs
+	cd fs && go build -ldflags '-linkmode external -extldflags -static' -o ../$(BIN_DIR)/sysrunc-fd-broker ./cmd/sysrunc-fd-broker
 	cd admission && go build -ldflags '-X main.version=$(VERSION) -X main.revision=$(COMMIT)' -o ../$(BIN_DIR)/sysrunc-admission ./cmd/sysrunc-admission
 	cd snapshotter && CGO_ENABLED=0 go build -ldflags '-X github.com/w7panel/sysrunc/snapshotter/cmd/sysrunc-snapshotter/version.Version=$(VERSION) -X github.com/w7panel/sysrunc/snapshotter/cmd/sysrunc-snapshotter/version.Revision=$(COMMIT)' -o ../$(BIN_DIR)/sysrunc-snapshotter ./cmd/sysrunc-snapshotter
 
+# 适配器工具均由 FS 模块构建；上游运行时在调用时选择。
+build-oci-adapter:
+	mkdir -p $(BIN_DIR)
+	cd fs && CGO_ENABLED=0 go build -trimpath -o ../$(BIN_DIR)/sysrunc-runtime-config ./cmd/sysrunc-runtime-config
+	cd fs && CGO_ENABLED=0 go build -trimpath -o ../$(BIN_DIR)/sysrunc-oci-runtime ./cmd/sysrunc-oci-runtime
+	cd fs && CGO_ENABLED=0 go build -trimpath -o ../$(BIN_DIR)/sysrunc-oci-prep ./cmd/sysrunc-oci-prep
+	cd fs && CGO_ENABLED=0 go build -trimpath -o ../$(BIN_DIR)/sysrunc-oci-hook ./cmd/sysrunc-oci-hook
+	cd fs && CGO_ENABLED=0 go build -trimpath -o ../$(BIN_DIR)/sysrunc-oci-shim ./cmd/sysrunc-oci-shim
+
 test:
-	cd ipc && go test ./...
-	cd admission && go test ./...
-	cd snapshotter && go test ./...
-	cd fs && go test ./...
-	cd runc && go test ./...
+	@for module in admission fs snapshotter pkg/*; do \
+		[ ! -f "$$module/go.mod" ] || (cd "$$module" && go test ./...) || exit; \
+	done
 
 chart:
 	helm lint $(CHART_DIR) --set installMode=host

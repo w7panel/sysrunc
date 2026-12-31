@@ -9,11 +9,12 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/w7panel/sysrunc/admission/admission"
-	"github.com/w7panel/sysrunc/admission/podcgroup"
-	containerdUtils "github.com/w7panel/sysrunc/libs/containerdUtils"
+	containerdUtils "github.com/w7panel/sysrunc/pkg/containerdUtils"
+	"k8s.io/client-go/kubernetes"
 	admissionregistrationv1client "k8s.io/client-go/kubernetes/typed/admissionregistration/v1"
 	coordinationv1client "k8s.io/client-go/kubernetes/typed/coordination/v1"
 	corev1client "k8s.io/client-go/kubernetes/typed/core/v1"
@@ -56,15 +57,14 @@ type serveConfig struct {
 }
 
 func main() {
+	systemContainerRequireRBAC := flag.Bool("system-container-require-rbac", false, "require use permission on sysrunc.io/systemcontainers for explicit system containers")
+	rootfsOnly := flag.Bool("rootfs-only", false, "reject FS requests in an inner K3s; permit rootfs")
 	showVersion := flag.Bool("version", false, "print version and exit")
 	addr := flag.String("addr", ":9443", "https listen address")
 	tlsCert := flag.String("tls-cert", "", "tls certificate path")
 	tlsKey := flag.String("tls-key", "", "tls key path")
 	bootstrapWebhook := flag.Bool("bootstrap-webhook", false, "bootstrap webhook certificates and Kubernetes webhook configuration")
 	allowInsecureHTTP := flag.Bool("allow-insecure-http", false, "allow plaintext HTTP without TLS; development only")
-	podCgroupController := flag.Bool("pod-cgroup-controller", false, "manage pod cgroup CPU and memory limits for sysrunc FS pods")
-	podCgroupRoot := flag.String("pod-cgroup-root", "/sys/fs/cgroup", "host cgroup filesystem root")
-	podCgroupNode := flag.String("pod-cgroup-node", os.Getenv("NODE_NAME"), "node name for pod cgroup management")
 	containerdConfigDir := flag.String("containerd-config-dir", "", "containerd config directory used to detect sandbox image")
 	namespace := flag.String("namespace", defaultNamespace(), "namespace for webhook-owned runtime resources")
 	serviceName := flag.String("service-name", "sysrunc-admission", "Kubernetes Service name for webhook callbacks")
@@ -82,35 +82,23 @@ func main() {
 		fmt.Printf("sysrunc-admission %s %s\n", version, revision)
 		return
 	}
-	if *podCgroupController {
-		if *podCgroupNode == "" {
-			log.Fatal("pod-cgroup-node or NODE_NAME is required")
-		}
-		config, err := rest.InClusterConfig()
-		if err != nil {
-			log.Fatal(err)
-		}
-		client, err := corev1client.NewForConfig(config)
-		if err != nil {
-			log.Fatal(err)
-		}
-		if err := podcgroup.Run(context.Background(), client, *podCgroupNode, *podCgroupRoot); err != nil {
-			log.Fatal(err)
-		}
-		return
-	}
-
 	sandboxImage, err := sandboxImageFromConfig(*containerdConfigDir)
 	if err != nil {
 		log.Fatal(err)
 	}
-	mutatorConfig := admission.Config{SandboxImage: sandboxImage}
+	mutatorConfig := admission.Config{SandboxImage: sandboxImage, SystemContainerRequireRBAC: *systemContainerRequireRBAC, RootfsOnly: *rootfsOnly}
 	if inCluster, err := rest.InClusterConfig(); err == nil {
 		coreClient, err := corev1client.NewForConfig(inCluster)
 		if err != nil {
 			log.Fatal(err)
 		}
 		mutatorConfig.PVCs = coreClient
+		routeClient, err := kubernetes.NewForConfig(inCluster)
+		if err != nil {
+			log.Fatal(err)
+		}
+		mutatorConfig.Authorization = routeClient.AuthorizationV1()
+		mutatorConfig.Routes = &admission.RouteResolver{Client: routeClient}
 	}
 	mutator := admission.NewMutator(mutatorConfig)
 	server := admission.NewServer(mutator)
@@ -187,10 +175,17 @@ func defaultNamespace() string {
 }
 
 func sandboxImageFromConfig(containerdConfigDir string) (string, error) {
-	if containerdConfigDir == "" {
-		return containerdUtils.GetSandboxImage()
+	if containerdConfigDir != "" {
+		return containerdUtils.GetSandboxImageFromDir(containerdConfigDir)
 	}
-	return containerdUtils.GetSandboxImageFromDir(containerdConfigDir)
+	for _, dir := range []string{"/host/var/lib/rancher/k3s/agent/etc/containerd", "/host/etc/containerd"} {
+		if _, err := os.Stat(filepath.Join(dir, "config.toml")); err == nil {
+			return containerdUtils.GetSandboxImageFromDir(dir)
+		} else if !os.IsNotExist(err) {
+			return "", err
+		}
+	}
+	return containerdUtils.GetSandboxImage()
 }
 
 func leaderIdentity(override string) (string, error) {
@@ -261,10 +256,11 @@ func inClusterLifecycleClients(namespace string) (admission.LifecycleClients, er
 		return admission.LifecycleClients{}, err
 	}
 	return admission.LifecycleClients{
-		Secrets:                       coreClient.Secrets(namespace),
-		Leases:                        coordinationClient.Leases(namespace),
-		LeaseClient:                   coordinationClient,
-		MutatingWebhookConfigurations: admissionregistrationClient.MutatingWebhookConfigurations(),
+		Secrets:                         coreClient.Secrets(namespace),
+		Leases:                          coordinationClient.Leases(namespace),
+		LeaseClient:                     coordinationClient,
+		MutatingWebhookConfigurations:   admissionregistrationClient.MutatingWebhookConfigurations(),
+		ValidatingWebhookConfigurations: admissionregistrationClient.ValidatingWebhookConfigurations(),
 	}, nil
 }
 

@@ -1,0 +1,50 @@
+# 通用验收模板：应用前设置目标 namespace、可用镜像及 StorageClass；持久化复测保留 PVC。
+# 外层 K3s 开启 FS 并使用 hostUsers:false；内层只启用 rootfs，省略 hostUsers，避免嵌套 UID 映射。
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: sysrunc-inner-rootfs
+  namespace: default
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sysrunc-inner-rootfs
+  namespace: default
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: sysrunc-inner-rootfs
+  template:
+    metadata:
+      labels:
+        app: sysrunc-inner-rootfs
+      annotations:
+        sysrunc.io/rootfs-rw-layer: '[{"name":"app","volumeName":"rootfs","path":"rootfs/sysrunc-inner-rootfs"}]'
+    spec:
+      restartPolicy: Always
+      containers:
+        - name: app
+          image: busybox:1.36
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              mkdir -p /root
+              exec sleep 360000
+          readinessProbe:
+            exec:
+              command: ["/bin/sh", "-ec", "test -d /root && test -r /proc/cpuinfo"]
+      volumes:
+        - name: rootfs
+          persistentVolumeClaim:
+            claimName: sysrunc-inner-rootfs

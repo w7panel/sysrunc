@@ -18,12 +18,14 @@ import (
 	systemd "github.com/coreos/go-systemd/daemon"
 	"github.com/moby/sys/mountinfo"
 	"github.com/sirupsen/logrus"
-	"github.com/w7panel/sysrunc/fs/domain"
-	"github.com/w7panel/sysrunc/fs/fuse"
-	"github.com/w7panel/sysrunc/fs/recovery"
-	"github.com/w7panel/sysrunc/fs/state"
-	"github.com/w7panel/sysrunc/fs/worker"
-	libutils "github.com/w7panel/sysrunc/libs/utils"
+	"github.com/w7panel/sysrunc/fs/internal/domain"
+	"github.com/w7panel/sysrunc/fs/internal/fuse"
+	"github.com/w7panel/sysrunc/fs/internal/handler/implementations"
+	"github.com/w7panel/sysrunc/fs/internal/recovery"
+	"github.com/w7panel/sysrunc/fs/internal/seccomp"
+	"github.com/w7panel/sysrunc/fs/internal/state"
+	"github.com/w7panel/sysrunc/fs/internal/worker"
+	libutils "github.com/w7panel/sysrunc/pkg/utils"
 	"golang.org/x/sys/unix"
 )
 
@@ -37,16 +39,24 @@ const recoveryMetricsSocket = "/run/sysrunc/recovery-metrics.sock"
 const recoveryMetricsTextfile = "/run/sysrunc-metrics/sysrunc-fs.prom"
 
 func readFSRestart(primary, legacy string, brokerRecovery bool) (*state.RestartState, error) {
-	saved, err := state.ReadRestart(primary, brokerRecovery)
+	read := func(path string) (*state.RestartState, error) {
+		if brokerRecovery {
+			return state.ReadRestartForBroker(path)
+		}
+		return state.ReadRestart(path)
+	}
+	saved, err := read(primary)
 	if err != nil || saved != nil {
 		return saved, err
 	}
-	return state.ReadRestart(legacy, brokerRecovery)
+	return read(legacy)
 }
 
 type recoveryRunner struct {
-	workers *worker.Supervisor
-	events  interface {
+	viewOnly     bool
+	workers      *worker.Supervisor
+	notifMetrics func() seccomp.NotificationMetrics
+	events       interface {
 		Read() (recovery.Fault, error)
 		Close() error
 	}
@@ -55,12 +65,16 @@ type recoveryRunner struct {
 	recordsMu                                       sync.RWMutex
 	records                                         map[uint32][]state.RestartContainer
 	restored                                        []state.RestartContainer
-	repairMu                                        sync.Mutex
+	repairMu                                        sync.RWMutex
+	containerRepair                                 sync.Map
+	pendingMu                                       sync.Mutex
+	silentMu                                        sync.Mutex
 	statsMu                                         sync.Mutex
 	repaired                                        sync.Map
 	silentDone                                      map[string]map[uint64]bool
 	pendingMounts                                   map[string][]string
 	attempts, succeeded, failed, stale, skipped     uint64
+	stopped                                         uint64
 	faultEvents, frequentFaults, droppedFaultEvents uint64
 	duration                                        time.Duration
 	durationCount                                   uint64
@@ -123,13 +137,60 @@ const (
 	repairUnchanged
 	repairReplaced
 	repairUnsupported
+	repairProgress
 )
 
-func prepareRecovery(css domain.ContainerStateServiceIface, fss *fuse.FuseServerService, root string, listenerCount int) (*recoveryRunner, error) {
-	brokerRecovery := os.Getenv("SYSRUNC_FD_BROKER_SOCKET") != ""
+const maxNestedRepairPasses = 16
+
+func (r *recoveryRunner) repairNested(ctx context.Context, pid uint32, c state.RestartContainer, devices []uint32) repairResult {
+	for range maxNestedRepairPasses {
+		result := r.repair(ctx, pid, c, devices)
+		if result != repairProgress {
+			return result
+		}
+	}
+	return repairFailed
+}
+
+func repairTargetExited(pid uint32, err error) bool {
+	if !errors.Is(err, os.ErrNotExist) {
+		return false
+	}
+	_, probeErr := state.ProcessStartTime(pid)
+	return errors.Is(probeErr, os.ErrNotExist)
+}
+
+func prepareRecovery(css domain.ContainerStateServiceIface, fss *fuse.FuseServerService, root string, listenerCount int, mode ...bool) (*recoveryRunner, error) {
+	viewOnly := len(mode) > 0 && mode[0]
+	brokerRecovery := os.Getenv("SYSRUNC_FD_BROKER_SOCKET") != "" || viewOnly
 	saved, err := readFSRestart(fsRestartFile, legacyFSRestartFile, brokerRecovery)
 	if err != nil {
 		return nil, err
+	}
+	if saved != nil && saved.ViewOnly != viewOnly {
+		live, err := hasLiveCheckpointContainers(saved)
+		if err != nil {
+			return nil, err
+		}
+		if live || listenerCount != 0 {
+			return nil, fmt.Errorf("FS checkpoint mode differs from daemon mode; preserve existing sessions")
+		}
+		// 模式升级只允许发生在旧会话全部退出之后；未知挂载仍由后续扫描拒绝。
+		saved = nil
+	}
+	if saved != nil && brokerRecovery {
+		boot, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
+		if err != nil {
+			return nil, err
+		}
+		discard, err := discardStaleBrokerCheckpoint(saved, string(bytes.TrimSpace(boot)), listenerCount)
+		if err != nil {
+			return nil, err
+		}
+		if discard {
+			logrus.Info("discarding FS checkpoint from a previous K3s boot namespace")
+			saved = nil
+		}
 	}
 	if saved != nil && !saved.Clean {
 		live, err := hasLiveCheckpointContainers(saved)
@@ -142,7 +203,7 @@ func prepareRecovery(css domain.ContainerStateServiceIface, fss *fuse.FuseServer
 			// none of its container sessions can be adopted here.
 			logrus.Info("discarding FS checkpoint from a previous K3s PID namespace")
 			saved = nil
-		} else if listenerCount == 0 {
+		} else if listenerCount == 0 && !viewOnly {
 			return nil, fmt.Errorf("FS crash checkpoint has containers but the FD broker retained no listeners")
 		}
 		if saved != nil {
@@ -168,7 +229,7 @@ func prepareRecovery(css domain.ContainerStateServiceIface, fss *fuse.FuseServer
 			}
 		}
 	}
-	r := &recoveryRunner{css: css, root: root, records: make(map[uint32][]state.RestartContainer), faultCounts: make(map[faultProcess]int)}
+	r := &recoveryRunner{viewOnly: viewOnly, css: css, root: root, records: make(map[uint32][]state.RestartContainer), faultCounts: make(map[faultProcess]int)}
 	var devices []uint32
 	if saved != nil {
 		r.restored = append([]state.RestartContainer(nil), saved.Containers...)
@@ -197,13 +258,27 @@ func prepareRecovery(css domain.ContainerStateServiceIface, fss *fuse.FuseServer
 			err = state.RestoreRestart(css, saved)
 		}
 	} else {
-		err = state.SaveRestart(css, fss.StateContainer, fsRestartFile, root, false)
+		err = state.SaveRestartWithMode(css, fss.StateContainer, fsRestartFile, root, false, viewOnly)
 	}
 	if err != nil {
 		r.events.Close()
 		return nil, err
 	}
 	return r, nil
+}
+
+func discardStaleBrokerCheckpoint(saved *state.RestartState, bootID string, listenerCount int) (bool, error) {
+	if saved.BootID == bootID {
+		return false, nil
+	}
+	live, err := hasLiveCheckpointContainers(saved)
+	if err != nil {
+		return false, err
+	}
+	if live || listenerCount != 0 {
+		return false, fmt.Errorf("FS checkpoint has a different boot ID with live processes or retained listeners")
+	}
+	return true, nil
 }
 
 func hasLiveCheckpointContainers(saved *state.RestartState) (bool, error) {
@@ -247,12 +322,6 @@ func detachCrashedHostMounts(root string, saved *state.RestartState) error {
 			if mount.FSType != "fuse" || mount.Source != "sysruncfs" || !known {
 				return fmt.Errorf("refusing to detach unrecognized mount at %s", path)
 			}
-			if err := unix.Unmount(path, unix.MNT_DETACH); err != nil {
-				return fmt.Errorf("detach crashed FUSE host mount %s: %w", path, err)
-			}
-		}
-		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-			return fmt.Errorf("remove crashed FUSE mountpoint %s: %w", path, err)
 		}
 	}
 	entries, err := os.ReadDir(root)
@@ -267,16 +336,49 @@ func detachCrashedHostMounts(root string, saved *state.RestartState) error {
 		if len(byPath[path]) > 0 {
 			return fmt.Errorf("uncheckpointed FUSE mount at %s", path)
 		}
-		if !entry.IsDir() || os.Remove(path) != nil {
+		if !entry.IsDir() {
 			return fmt.Errorf("uncheckpointed nonempty FUSE path at %s", path)
+		}
+		contents, err := os.ReadDir(path)
+		if err != nil || len(contents) != 0 {
+			return fmt.Errorf("uncheckpointed nonempty FUSE path at %s: %v", path, err)
+		}
+	}
+	// Keep all known mounts intact until every checkpoint and unknown path has
+	// passed validation. A stale uncheckpointed mount must not cause a partial
+	// detach before startup refuses recovery.
+	for _, entry := range entries {
+		path := filepath.Join(root, entry.Name())
+		if knownPaths[path] {
+			continue
+		}
+		if err := os.Remove(path); err != nil {
+			return fmt.Errorf("remove uncheckpointed empty FUSE path %s: %w", path, err)
+		}
+	}
+	for _, container := range saved.Containers {
+		path := filepath.Join(root, container.ID)
+		for range byPath[path] {
+			if err := unix.Unmount(path, unix.MNT_DETACH); err != nil {
+				return fmt.Errorf("detach crashed FUSE host mount %s: %w", path, err)
+			}
+		}
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("remove crashed FUSE mountpoint %s: %w", path, err)
 		}
 	}
 	return nil
 }
 
 func (r *recoveryRunner) repair(ctx context.Context, pid uint32, c state.RestartContainer, deviceNums []uint32) repairResult {
-	r.repairMu.Lock()
-	defer r.repairMu.Unlock()
+	// A checkpoint or shutdown must see a stable mount tree, but unrelated
+	// containers can repair their independent mount namespaces concurrently.
+	r.repairMu.RLock()
+	defer r.repairMu.RUnlock()
+	lock, _ := r.containerRepair.LoadOrStore(c.ID, &sync.Mutex{})
+	containerLock := lock.(*sync.Mutex)
+	containerLock.Lock()
+	defer containerLock.Unlock()
 	current := r.css.ContainerLookupById(c.ID)
 	if ctx.Err() != nil || current == nil || current.InitPid() != c.PID {
 		return repairFailed
@@ -311,11 +413,18 @@ func (r *recoveryRunner) repair(ctx context.Context, pid uint32, c state.Restart
 		if refreshErr := r.refreshMountPolicy(c.ID, paths, func(id string, paths []string) error {
 			return state.RefreshRecoveredMounts(r.css, id, paths)
 		}); refreshErr != nil {
-			err = fmt.Errorf("repair error: %v; refresh mount policy: %w", err, refreshErr)
+			err = errors.Join(err, fmt.Errorf("refresh mount policy: %w", refreshErr))
 		}
 	}
 	if err != nil {
-		if errors.Is(err, syscall.ESRCH) {
+		if errors.Is(err, worker.ErrTaskStopped) {
+			r.statsMu.Lock()
+			r.stopped++
+			r.statsMu.Unlock()
+			logrus.WithField("container", c.ID).WithField("pid", pid).Info("FUSE repair target stopped during recovery")
+			return repairFailed
+		}
+		if errors.Is(err, syscall.ESRCH) || repairTargetExited(pid, err) {
 			r.statsMu.Lock()
 			r.stale++
 			r.statsMu.Unlock()
@@ -325,6 +434,10 @@ func (r *recoveryRunner) repair(ctx context.Context, pid uint32, c state.Restart
 			r.statsMu.Lock()
 			r.skipped++
 			r.statsMu.Unlock()
+			if len(paths) > 0 {
+				logrus.WithField("container", c.ID).WithField("pid", pid).WithField("paths", len(paths)).Info("partial FUSE recovery; retrying parent mounts")
+				return repairProgress
+			}
 			logrus.WithError(err).WithField("container", c.ID).WithField("pid", pid).Warn("FUSE recovery skipped unsupported namespace")
 			return repairUnsupported
 		}
@@ -350,11 +463,16 @@ func (r *recoveryRunner) repair(ctx context.Context, pid uint32, c state.Restart
 // Keep replaced paths until the policy parser accepts them: a later mount
 // scan cannot rediscover a path whose disconnected mount was already replaced.
 func (r *recoveryRunner) refreshMountPolicy(id string, paths []string, refresh func(string, []string) error) error {
+	r.pendingMu.Lock()
 	pending := append(r.pendingMounts[id], paths...)
+	r.pendingMu.Unlock()
 	if len(pending) == 0 {
 		return nil
 	}
-	if err := refresh(id, pending); err != nil {
+	err := refresh(id, pending)
+	r.pendingMu.Lock()
+	defer r.pendingMu.Unlock()
+	if err != nil {
 		if r.pendingMounts == nil {
 			r.pendingMounts = make(map[string][]string)
 		}
@@ -400,12 +518,16 @@ func (r *recoveryRunner) forgetRecords(dead map[string]bool) {
 		}
 	}
 	r.recordsMu.Unlock()
+	r.silentMu.Lock()
+	defer r.silentMu.Unlock()
 	for id := range dead {
 		delete(r.silentDone, id)
 	}
 }
 
 func (r *recoveryRunner) pruneSilentNamespaces(id string, namespaces map[uint64]uint32) {
+	r.silentMu.Lock()
+	defer r.silentMu.Unlock()
 	for namespace := range r.silentDone[id] {
 		if _, alive := namespaces[namespace]; !alive {
 			delete(r.silentDone[id], namespace)
@@ -456,6 +578,7 @@ func (r *recoveryRunner) run(ctx context.Context) error {
 		active := make(map[faultMount]bool)
 		complete := true
 		candidates := 0
+		var live []state.RestartContainer
 		for _, c := range r.checkpointContainers() {
 			start, err := state.ProcessStartTime(c.PID)
 			if r.css.ContainerLookupById(c.ID) == nil || err != nil || start != c.StartTime {
@@ -463,19 +586,45 @@ func (r *recoveryRunner) run(ctx context.Context) error {
 				continue
 			}
 			candidates++
-			namespaces, err := r.repairSilentNamespaces(ctx, c)
-			if err != nil {
+			live = append(live, c)
+		}
+		type scanResult struct {
+			container  state.RestartContainer
+			namespaces map[uint64]uint32
+			err        error
+		}
+		results := make(chan scanResult, len(live))
+		jobs := make(chan state.RestartContainer)
+		var scanWorkers sync.WaitGroup
+		for i := 0; i < min(4, len(live)); i++ {
+			scanWorkers.Add(1)
+			go func() {
+				defer scanWorkers.Done()
+				for c := range jobs {
+					// Repair the application's namespace first; service mount
+					// namespaces are discovered and repaired afterward.
+					r.repairNested(ctx, c.PID, c, c.Devices)
+					namespaces, err := r.repairSilentNamespaces(ctx, c)
+					results <- scanResult{c, namespaces, err}
+				}
+			}()
+		}
+		for _, c := range live {
+			jobs <- c
+		}
+		close(jobs)
+		scanWorkers.Wait()
+		close(results)
+		for result := range results {
+			if result.err != nil {
 				complete = false
-			} else {
-				for namespace := range namespaces {
-					for _, device := range c.Devices {
-						active[faultMount{namespace, device}] = true
-					}
+				continue
+			}
+			for namespace := range result.namespaces {
+				for _, device := range result.container.Devices {
+					active[faultMount{namespace, device}] = true
 				}
 			}
-			// Only checkpointed, disconnected devices are eligible. Inspect
-			// mount metadata directly rather than block on a FUSE stat.
-			r.repair(ctx, c.PID, c, c.Devices)
 		}
 		r.forgetRecords(dead)
 		r.pruneRepaired(active, complete)
@@ -483,7 +632,7 @@ func (r *recoveryRunner) run(ctx context.Context) error {
 		r.fallbackScanDuration += time.Since(scanStarted)
 		r.fallbackScanCount++
 		r.fallbackScanCandidates = candidates
-		logrus.WithFields(logrus.Fields{"attempts": r.attempts, "successes": r.succeeded, "failures": r.failed, "old_fd_events": r.stale, "unsupported": r.skipped, "scan_candidates": candidates, "scan_duration_ms": time.Since(scanStarted).Milliseconds()}).Info("FUSE recovery counters")
+		logrus.WithFields(logrus.Fields{"attempts": r.attempts, "successes": r.succeeded, "failures": r.failed, "old_fd_events": r.stale, "unsupported": r.skipped, "stopped_tasks": r.stopped, "scan_candidates": candidates, "scan_duration_ms": time.Since(scanStarted).Milliseconds()}).Info("FUSE recovery counters")
 		r.statsMu.Unlock()
 	}()
 	err := r.runEvents(ctx, r.handleFault)
@@ -579,7 +728,7 @@ func (r *recoveryRunner) handleFault(ctx context.Context, fault recovery.Fault) 
 			continue
 		}
 		// The helper pins and revalidates the namespace and mounts before mutation.
-		result := r.repair(ctx, pid, c, []uint32{fault.Device})
+		result := r.repairNested(ctx, pid, c, c.Devices)
 		if result == repairReplaced || result == repairUnchanged && len(owners) == 1 {
 			r.repaired.Store(key, struct{}{})
 			break
@@ -605,10 +754,14 @@ func (r *recoveryRunner) repairSilentNamespaces(ctx context.Context, c state.Res
 	r.pruneSilentNamespaces(c.ID, namespaces)
 	for namespace, pid := range namespaces {
 		if namespace != outer.Ino {
-			if r.silentDone[c.ID][namespace] {
+			r.silentMu.Lock()
+			done := r.silentDone[c.ID][namespace]
+			r.silentMu.Unlock()
+			if done {
 				continue
 			}
-			if r.repair(ctx, pid, c, c.Devices) != repairFailed {
+			if r.repairNested(ctx, pid, c, c.Devices) != repairFailed {
+				r.silentMu.Lock()
 				if r.silentDone == nil {
 					r.silentDone = make(map[string]map[uint64]bool)
 				}
@@ -616,6 +769,7 @@ func (r *recoveryRunner) repairSilentNamespaces(ctx context.Context, c state.Res
 					r.silentDone[c.ID] = make(map[uint64]bool)
 				}
 				r.silentDone[c.ID][namespace] = true
+				r.silentMu.Unlock()
 			}
 		}
 	}
@@ -633,7 +787,7 @@ func (r *recoveryRunner) metrics(w http.ResponseWriter, req *http.Request) {
 
 func (r *recoveryRunner) writeMetrics(w io.Writer) {
 	r.statsMu.Lock()
-	values := [8]uint64{r.attempts, r.succeeded, r.failed, r.stale, r.skipped, r.faultEvents, r.frequentFaults, r.droppedFaultEvents}
+	values := [9]uint64{r.attempts, r.succeeded, r.failed, r.stale, r.skipped, r.stopped, r.faultEvents, r.frequentFaults, r.droppedFaultEvents}
 	duration := r.duration
 	durationCount := r.durationCount
 	durationBuckets := r.durationBuckets
@@ -643,7 +797,7 @@ func (r *recoveryRunner) writeMetrics(w io.Writer) {
 	r.statsMu.Unlock()
 	for i, name := range [...]string{
 		"recovery_attempts", "recovery_successes", "recovery_failures", "recovery_old_fd_events",
-		"recovery_unsupported", "recovery_fault_events", "recovery_frequent_fault_processes", "recovery_dropped_fault_events",
+		"recovery_unsupported", "recovery_stopped_tasks", "recovery_fault_events", "recovery_frequent_fault_processes", "recovery_dropped_fault_events",
 	} {
 		fmt.Fprintf(w, "sysrunc_fs_%s_total %d\n", name, values[i])
 	}
@@ -659,6 +813,37 @@ func (r *recoveryRunner) writeMetrics(w io.Writer) {
 	fmt.Fprintf(w, "sysrunc_fs_fallback_scan_duration_seconds_count %d\n", fallbackScanCount)
 	fmt.Fprintln(w, "# TYPE sysrunc_fs_fallback_scan_candidates gauge")
 	fmt.Fprintf(w, "sysrunc_fs_fallback_scan_candidates %d\n", fallbackScanCandidates)
+	if r.notifMetrics != nil {
+		notif := r.notifMetrics()
+		fmt.Fprintf(w, "sysrunc_fs_sysinfo_passthrough_total %d\n", notif.SysinfoPassthrough)
+		fmt.Fprintf(w, "sysrunc_fs_sysinfo_worker_requests_total %d\n", notif.SysinfoWorkerCalls)
+		fmt.Fprintf(w, "sysrunc_fs_sysinfo_cache_hits_total %d\n", notif.SysinfoCache.Hits)
+		fmt.Fprintf(w, "sysrunc_fs_sysinfo_cache_misses_total %d\n", notif.SysinfoCache.Misses)
+		fmt.Fprintf(w, "sysrunc_fs_sysinfo_cache_bypasses_total %d\n", notif.SysinfoCache.Bypasses)
+		fmt.Fprintf(w, "sysrunc_fs_sysinfo_cache_entries %d\n", notif.SysinfoCache.Entries)
+		fmt.Fprintf(w, "sysrunc_fs_seccomp_notification_waiting %d\n", notif.Waiting)
+		fmt.Fprintf(w, "sysrunc_fs_seccomp_notification_in_flight %d\n", notif.InFlight)
+		fmt.Fprintf(w, "sysrunc_fs_seccomp_notification_max_waiting %d\n", notif.MaxWaiting)
+		fmt.Fprintf(w, "sysrunc_fs_seccomp_notification_rejected_total %d\n", notif.Rejected)
+		fmt.Fprintln(w, "# TYPE sysrunc_fs_seccomp_notification_slot_wait_seconds histogram")
+		for i, bound := range seccomp.NotificationWaitBounds {
+			fmt.Fprintf(w, "sysrunc_fs_seccomp_notification_slot_wait_seconds_bucket{le=\"%g\"} %d\n", bound.Seconds(), notif.WaitBuckets[i])
+		}
+		fmt.Fprintf(w, "sysrunc_fs_seccomp_notification_slot_wait_seconds_bucket{le=\"+Inf\"} %d\n", notif.Scheduled)
+		fmt.Fprintf(w, "sysrunc_fs_seccomp_notification_slot_wait_seconds_sum %.9f\n", float64(notif.WaitNanos)/float64(time.Second))
+		fmt.Fprintf(w, "sysrunc_fs_seccomp_notification_slot_wait_seconds_count %d\n", notif.Scheduled)
+		fmt.Fprintf(w, "sysrunc_fs_seccomp_notification_slot_wait_seconds_max %.9f\n", float64(notif.MaxWaitNanos)/float64(time.Second))
+		if notif.OriginEnabled {
+			for i, origin := range seccomp.NotifyOriginNames() {
+				fmt.Fprintf(w, "sysrunc_fs_seccomp_notification_origin_total{origin=%q} %d\n", origin, notif.OriginCounts[i])
+			}
+		}
+	}
+	cache := implementations.DynamicViewCacheStats()
+	fmt.Fprintf(w, "sysrunc_fs_view_cache_hits_total %d\n", cache.Hits)
+	fmt.Fprintf(w, "sysrunc_fs_view_cache_misses_total %d\n", cache.Misses)
+	fmt.Fprintf(w, "sysrunc_fs_view_cache_bypasses_total %d\n", cache.Bypasses)
+	fmt.Fprintf(w, "sysrunc_fs_view_cache_entries %d\n", cache.Entries)
 }
 
 func (r *recoveryRunner) writeMetricsTextfile(path string) error {
@@ -695,7 +880,7 @@ func (r *recoveryRunner) checkpointCrash(fss *fuse.FuseServerService) error {
 	if r.workers != nil {
 		ticker = r.workers.TickerEnabled
 	}
-	return state.SaveRestart(r.css, fss.StateContainer, fsRestartFile, r.root, false, ticker)
+	return state.SaveRestartWithMode(r.css, fss.StateContainer, fsRestartFile, r.root, false, r.viewOnly, ticker)
 }
 
 func (r *recoveryRunner) exportMetrics(ctx context.Context, path string) {
@@ -742,10 +927,14 @@ func runRecoverable(r *recoveryRunner, ipc domain.IpcServiceIface, fss *fuse.Fus
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	checkpointDone := make(chan struct{})
-	if os.Getenv("SYSRUNC_FD_BROKER_SOCKET") != "" {
+	if os.Getenv("SYSRUNC_FD_BROKER_SOCKET") != "" || r.viewOnly {
 		go func() {
 			defer close(checkpointDone)
-			interval := time.NewTicker(time.Second)
+			period := time.Second
+			if r.viewOnly {
+				period = 15 * time.Second
+			}
+			interval := time.NewTicker(period)
 			defer interval.Stop()
 			for {
 				select {
@@ -808,7 +997,7 @@ func runRecoverable(r *recoveryRunner, ipc domain.IpcServiceIface, fss *fuse.Fus
 	if r.workers != nil {
 		ticker = r.workers.TickerEnabled
 	}
-	if err := state.SaveRestart(r.css, fss.StateContainer, fsRestartFile, r.root, true, ticker); err != nil {
+	if err := state.SaveRestartWithMode(r.css, fss.StateContainer, fsRestartFile, r.root, true, r.viewOnly, ticker); err != nil {
 		return err
 	}
 	if err := fss.DetachForRestart(); err != nil {

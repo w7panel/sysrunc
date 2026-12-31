@@ -4,7 +4,8 @@
 [Unit]
 Description=Sysrunc container runtime
 Documentation=https://github.com/w7panel/sysrunc
-BindsTo=sysrunc-fs.service
+# Keep the wrapper active while FS restarts after an unclean exit.
+Wants=sysrunc-fs.service
 After=sysrunc-fs.service sysrunc-snapshotter.service
 
 # Must start before Docker/containerd to ensure "docker --restart" works

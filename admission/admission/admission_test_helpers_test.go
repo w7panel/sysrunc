@@ -4,6 +4,9 @@ import (
 	"encoding/json"
 	"testing"
 
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+
 	admissionv1 "k8s.io/api/admission/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -35,19 +38,15 @@ func admissionTestResource(resource string) metav1.GroupVersionResource {
 	return metav1.GroupVersionResource{Group: "apps", Version: "v1", Resource: resource}
 }
 
-func assertAdmissionDenied(t *testing.T, raw []byte, expectedMessage string) {
-	t.Helper()
-	var review admissionv1.AdmissionReview
-	require.NoError(t, json.Unmarshal(raw, &review))
-	require.NotNil(t, review.Response)
-	require.False(t, review.Response.Allowed)
-	require.Contains(t, review.Response.Result.Message, expectedMessage)
-}
-
 func assertAdmissionAllowed(t *testing.T, raw []byte) {
 	t.Helper()
 	var review admissionv1.AdmissionReview
 	require.NoError(t, json.Unmarshal(raw, &review))
 	require.NotNil(t, review.Response)
 	require.True(t, review.Response.Allowed)
+}
+
+// 使用真实 Deployment 模板结构，避免将 Pod 错当作 workload。
+func deploymentFromPod(pod *corev1.Pod) *appsv1.Deployment {
+	return &appsv1.Deployment{ObjectMeta: pod.ObjectMeta, Spec: appsv1.DeploymentSpec{Template: corev1.PodTemplateSpec{ObjectMeta: pod.ObjectMeta, Spec: pod.Spec}}}
 }
