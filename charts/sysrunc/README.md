@@ -5,10 +5,9 @@ installer and admission backend.
 
 ## Publish
 
-Push a matching `v<version>` Git tag to publish the installer image to GHCR
-and attach the chart package to the GitHub Release. The package is written to
-`dist/charts/`. To publish a new version, update `Chart.yaml` first; its
-`version` and `appVersion` must match the Git tag.
+推送 `v<version>` Git tag 会触发 GHCR 镜像和 GitHub Release Chart 发布。
+Chart 包输出到 `dist/charts/`，CI 按 tag 版本覆盖包内的 `version` 与
+`appVersion`。
 
 `make full` 仍用于单独的 ZPK 和 CCR 发布流程。它先构建并推送镜像，
 再使用 ZPK v2 CLI 拉取 `w7panel-sysrunc` 应用、更新 Helm 内容并发布到
@@ -19,8 +18,11 @@ and attach the chart package to the GitHub Release. The package is written to
 带 `https://gh-proxy.org/` 前缀的地址下载。可通过 `ZPK_BIN` 指定其他路径。
 `VERSION` 默认取 `Chart.yaml` 的版本；指定 `make full VERSION=0.1.14`
 时，Helm 打包使用 `--version` 和 `--app-version` 覆盖两项版本，镜像标签为
-`v0.1.14`，无需为了这条发布命令修改源 Chart。GitHub tag 发布流程仍按
-上文要求核对源 Chart 版本。
+`v0.1.14`。镜像和 ZPK 发布成功后，默认把当前分支推送到 `origin`，创建并
+推送注释 tag `v0.1.14`；tag 会触发上面的 GitHub Release 流程。自动打 tag
+要求工作区干净、版本为 `x.y.z`，且本地和远端均没有同名 tag。需要只发布
+镜像与 ZPK 时传入 `PUBLISH_GIT_TAG=false`。发布失败不会打 tag；若发布成功
+但 Git 推送失败，检查并单独补推，不要直接重跑整条发布命令。
 
 Use the Helm release name `w7panel-sysrunc` in both the outer cluster and
 each CKM inner cluster. The installer DaemonSet is named

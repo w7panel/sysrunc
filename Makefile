@@ -1,4 +1,4 @@
-.PHONY: build build-oci-adapter test chart package-chart build-image push-zpk full check-release ensure-zpk
+.PHONY: build build-oci-adapter test chart package-chart build-image push-zpk full check-release check-git-tag publish-git-tag ensure-zpk
 
 BIN_DIR := dist/bin/generic
 CHART_DIR := charts/sysrunc
@@ -7,6 +7,7 @@ CHART_VERSION := $(shell sed -n 's/^version:[[:space:]]*//p' $(CHART_DIR)/Chart.
 CHART_OUTPUT := dist/charts
 VERSION ?= $(CHART_VERSION)
 CHART_PACKAGE := $(CHART_OUTPUT)/$(CHART_NAME)-$(VERSION).tgz
+PUBLISH_GIT_TAG ?= true
 COMMIT := $(shell git rev-parse --short HEAD)
 IMAGE_REPO ?= ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc
 IMAGE_TAG ?= v$(VERSION)
@@ -50,6 +51,13 @@ check-release:
 	@for tool in helm docker curl; do command -v "$$tool" >/dev/null || { echo "Missing $$tool" >&2; exit 2; }; done
 	@test -n "$${ZPK_DOCKER_PASSWORD:-$${ZPK_IDC_PASSWORD:-$${PASSWORD:-}}}" || { echo 'Set ZPK_DOCKER_PASSWORD, ZPK_IDC_PASSWORD or PASSWORD' >&2; exit 2; }
 
+check-git-tag:
+	@case "$(PUBLISH_GIT_TAG)" in true|false) ;; *) echo 'PUBLISH_GIT_TAG must be true or false' >&2; exit 2;; esac
+	@if test "$(PUBLISH_GIT_TAG)" = true; then bash scripts/release-git-tag.sh check "$(VERSION)"; fi
+
+publish-git-tag:
+	@if test "$(PUBLISH_GIT_TAG)" = true; then bash scripts/release-git-tag.sh publish "$(VERSION)"; fi
+
 ensure-zpk:
 	@set -eu; if ! test -x "$(ZPK_BIN)"; then \
 		mkdir -p "$(dir $(ZPK_BIN))"; \
@@ -81,4 +89,4 @@ push-zpk: ensure-zpk
 	"$(ZPK_BIN)" app push --path="$$publish_dir/app" --publish
 
 .NOTPARALLEL: full
-full: check-release ensure-zpk package-chart build-image push-zpk
+full: check-release check-git-tag ensure-zpk package-chart build-image push-zpk publish-git-tag

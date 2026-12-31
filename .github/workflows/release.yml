@@ -38,9 +38,6 @@ jobs:
             echo "Expected a tag like v0.1.7" >&2
             exit 1
           }
-          version="${RELEASE_TAG#v}"
-          test "$(sed -n 's/^version: *//p' charts/sysrunc/Chart.yaml)" = "$version"
-          test "$(sed -n 's/^appVersion: *"\{0,1\}\([^" ]*\).*/\1/p' charts/sysrunc/Chart.yaml)" = "$version"
 
       - name: Test
         shell: bash
@@ -58,7 +55,7 @@ jobs:
           version: v3.17.3
 
       - name: Validate and package Helm chart
-        run: make package-chart
+        run: make package-chart VERSION="${RELEASE_TAG#v}"
 
       - uses: docker/setup-buildx-action@v3
 
