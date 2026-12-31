@@ -107,7 +107,7 @@ func TestHookRegistersThenMountsAfterOCIProcessStarts(t *testing.T) {
 	}
 }
 
-func TestHookRecoversOptedInK3sShimBeforeFSRegistration(t *testing.T) {
+func TestHookRecoversOptedInK3sShimAfterCreate(t *testing.T) {
 	bundle := t.TempDir()
 	spec := specs.Spec{
 		Annotations: map[string]string{
@@ -140,8 +140,29 @@ func TestHookRecoversOptedInK3sShimBeforeFSRegistration(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if got := fmt.Sprint(calls); got != "[recover pre-register register]" {
+	if got := fmt.Sprint(calls); got != "[pre-register register]" {
 		t.Fatalf("hook order = %s", got)
+	}
+	if err := runWithOps(bytes.NewReader(state), fsOps{
+		recoverShim: func(_ *specs.Spec, _ int) error { calls = append(calls, "recover"); return nil },
+	}, "--recover-shim"); err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(calls); got != "[pre-register register recover]" {
+		t.Fatalf("hook order = %s", got)
+	}
+	delete(spec.Annotations, "sysrunc.io/inner-shim-proxy")
+	data, err = json.Marshal(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bundle, "config.json"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := runWithOps(bytes.NewReader(state), fsOps{
+		recoverShim: func(_ *specs.Spec, _ int) error { t.Fatal("unopted container recovered"); return nil },
+	}, "--recover-shim"); err == nil {
+		t.Fatal("unopted container accepted shim recovery")
 	}
 }
 

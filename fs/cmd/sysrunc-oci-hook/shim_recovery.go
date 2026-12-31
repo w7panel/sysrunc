@@ -18,9 +18,8 @@ const (
 	nativeShim       = "/bin/containerd-shim-runc-v2"
 )
 
-// The OCI prestart hook runs after runc has mounted the container root but
-// before K3s can start containerd. This repairs the persisted inner shim entry
-// even when the old installer cannot start a Pod to repair itself.
+// Called after runc create has pivoted into the final root, while init is
+// still paused before start. The persisted release is visible at this point.
 func recoverInnerShim(_ *specs.Spec, pid int) error {
 	root, err := unix.Open("/proc/"+strconv.Itoa(pid)+"/root", unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {

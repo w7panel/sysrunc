@@ -40,3 +40,14 @@
 在链接已存在时仅重启隔离外层的 `k3s-server` 容器，再新建的内层 FS Pod PID 1 为 `Seccomp: 0`，14 个 FUSE 子挂载和限额视图正常。这证明代理路径可用，但需要额外重启才恢复，不能作为冷重建通过。临时 FS Pod 已删除；外层 Pod Ready，原 PVC UID 未变。此次重启后，内层 admission、metrics-server 和一个 cert-manager webhook 因健康探针超时仍未 Ready，故本轮整体验收也未通过。
 
 负载在同一隔离实例中再次出现峰值：实时恢复指标的三个连续 10 秒窗口分别有 30,377、33,289、30,692 次通知，FS 主进程使用 1,273、1,289、1,209 个 CPU tick（`CLK_TCK=100`），128 个处理槽满载且有等待，拒绝增量为 0。另一个 10 秒窗口的来源增量为 `outer=30,753`、`inner_pod=16`。低谷的 30 秒窗口为 `outer=917`、`inner_pod=52`，FS 主进程 84 tick。先前内核探针已将峰值调用者定位到外层 `/bin/k3s init`；其内部触发高频 `sysinfo` 的原因仍未证实。结论已补充到对应 TAPD 需求，原始指标保存在仓库外。
+
+## 冷重建时序修复与复验
+
+上游 runc `v1.3.7` 在 `prepareRootfs` 中于 `pivot_root` 之前执行 `prestart`。因此原 hook 通过 `/proc/<init-pid>/root` 恢复链接时，尚不能保证读到最终容器根目录。先尝试从该进程的 mount namespace 定位 OCI `bundle/rootfs`，发布实验镜像 `v0.1.13-inner-shim-recovery-20261231-3`（digest `sha256:e191844956cd55b75a851189540a53eeb3b76a9fa67ab5ce80b7e43f3ce35490`），宿主 revision 176。整 Pod 冷重建后链接直到容器启动约 25 秒后才出现；新建内层 FS Pod 为 `Seccomp: 2`。这次尝试**未通过**，没有作为最终方案保留。
+
+最终将恢复动作移到 OCI adapter 的 `runc create` 返回后、`runc start` 前。此时 init 已切换到最终 rootfs、仍暂停，adapter 调用显式 `--recover-shim` hook；只对带 `inner-shim-proxy` 注解的 `k3s-server` 执行。恢复失败会使 create 返回错误，避免 K3s 以错误入口启动。原有 socket、发布标记、可执行文件及受管链接校验仍生效。`make test`、内层安装 Bats、Chart lint/render 和 `git diff --check` 通过。
+
+- 按 Makefile 和 Dockerfile 构建并推送实验镜像 `ccr.ccs.tencentyun.com/afan-public/w7panel-sysrunc-experiment:v0.1.13-inner-shim-recovery-20261231-4`，远端 digest `sha256:5db5feb26261183473f78e35f4f96ea57f983948df01c2d524781da673570fe3`。宿主隔离测试安装 release 为 revision 177，installer 输出 `Done.`，宿主 hook 与 adapter 哈希均和构建件一致，FS、broker、snapshotter active。更新前恢复预检扫描 4 个宿主 checkpoint 容器和 565 个活跃 mount namespace，`problems=[]`。
+- 删除隔离外层 Pod 内的受管 shim 链接，将具名 Deployment 缩至 0，等旧 Pod 完全退出再恢复至 1。新 Pod `3/3 Ready`；链接修改时间与容器启动同秒，启动后即时检查已存在，未靠安装器在约 25 秒后补链。PVC UID 仍为原值。
+- 重建后新建内层 FS Pod 的 PID 1 `Seccomp: 0`，真实 OCI 无 listener 和 notify 规则；`/proc/meminfo` 为 `524288 kB`，CPU online 为 `0`，有 14 个 `sysruncfs` 子挂载。真实外层 OCI listener 为 `/run/sysrunc/sysfs-seccomp.sock`，notify 规则仅 `sysinfo`。内层 rootfs Pod 读回原有持久标记；新建 cert-manager CSI 证书卷 Pod Ready，`tls.crt`、`tls.key` 非空，进程 `Seccomp: 0`、14 个 FUSE 子挂载；临时 CSI Pod 已删除。
+- 冷重建后的 30 秒稳定窗口中，21 个非 Job 内层 Pod 均 Ready，重启数未增加；外层 3 个容器 Ready、重启数为 0。同期宿主 FS 主进程消耗 85 CPU tick（`CLK_TCK=100`，约单核 2.8%），通知增量为 `outer=921`、`inner_pod=48`。另一个 120 秒内核探针对外层 `k3s init` 仅记录约 105 次 `sysinfo`，没有重现高峰；用户栈因 Go 程序展开不完整，不能据此认定调用源。此前间歇性高峰是否消失仍未证实。内层 API 在节点 IP 切换后曾对 `kubectl exec` 返回旧 kubelet 证书地址的 TLS 错误；本次容器内核状态通过内层 `crictl exec` 直接验收。

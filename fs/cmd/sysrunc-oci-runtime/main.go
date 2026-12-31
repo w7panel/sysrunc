@@ -16,6 +16,7 @@ import (
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
 	"github.com/w7panel/sysrunc/fs/internal/oci"
+	"github.com/w7panel/sysrunc/fs/internal/shimproxy"
 	"golang.org/x/sys/unix"
 )
 
@@ -390,6 +391,23 @@ func createAndMount(runtimePath string, args []string, createAt int, spec *specs
 	}
 	if err := oci.Mount(spec, id, state.Pid); err != nil {
 		return fmt.Errorf("mount FS before OCI start: %w", err)
+	}
+	if spec.Annotations[shimproxy.Annotation] == "true" &&
+		spec.Annotations["io.kubernetes.cri.container-name"] == "k3s-server" {
+		hook := os.Getenv("SYSRUNC_OCI_HOOK")
+		if hook == "" {
+			self, err := os.Executable()
+			if err != nil {
+				return err
+			}
+			hook = filepath.Join(filepath.Dir(self), "sysrunc-oci-hook")
+		}
+		cmd := exec.Command(hook, "--recover-shim")
+		cmd.Stdin = bytes.NewReader(stateData)
+		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+		if err := cmd.Run(); err != nil {
+			return fmt.Errorf("recover inner K3s shim before OCI start: %w", err)
+		}
 	}
 	created = false
 	return nil

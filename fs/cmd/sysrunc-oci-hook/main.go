@@ -68,6 +68,16 @@ func runWithOps(input io.Reader, ops fsOps, args ...string) error {
 	if fsEnabled && spec.Linux == nil {
 		return fmt.Errorf("FS container requires Linux spec")
 	}
+	if len(args) == 1 && args[0] == "--recover-shim" {
+		if spec.Annotations[shimproxy.Annotation] != "true" ||
+			spec.Annotations["io.kubernetes.cri.container-name"] != "k3s-server" || !fsEnabled {
+			return fmt.Errorf("shim recovery requires an opted-in K3s FS container")
+		}
+		if ops.recoverShim == nil {
+			return fmt.Errorf("shim recovery unavailable")
+		}
+		return ops.recoverShim(&spec, state.Pid)
+	}
 	if len(args) == 1 && args[0] == "--mount" {
 		if err := ops.mount(&spec, state.ID, state.Pid); err != nil {
 			return fmt.Errorf("mount FS into OCI container: %w", err)
@@ -76,12 +86,6 @@ func runWithOps(input io.Reader, ops fsOps, args ...string) error {
 	}
 	if len(args) != 0 {
 		return fmt.Errorf("unknown OCI hook arguments: %v", args)
-	}
-	if spec.Annotations[shimproxy.Annotation] == "true" &&
-		spec.Annotations["io.kubernetes.cri.container-name"] == "k3s-server" && ops.recoverShim != nil {
-		if err := ops.recoverShim(&spec, state.Pid); err != nil {
-			return fmt.Errorf("recover inner K3s shim entry: %w", err)
-		}
 	}
 	if oci.SystemdCgroupPrepared(&spec) {
 		if err := delegateNestedCgroup(&spec, state.Pid); err != nil {
