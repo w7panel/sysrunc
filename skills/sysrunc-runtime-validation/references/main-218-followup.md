@@ -74,3 +74,54 @@
 最终镜像的直接 Pod 自动创建、独立读卷、重建持久化检查全部通过；旧 1Gi 模板配合已扩容 2Gi PVC，Deployment 缩到零再恢复也通过。宿主测试 release revision 184 为 deployed，安装器完成，宿主 K3s 未重启。验收工作负载已清理，PVC UID 集合不变；隔离外层保持 Ready。完整恢复预检 `checkpoint_containers=4`、`known_mount_paths=4`、`problems=[]`，broker FD Store 回到 4。收尾证据为 `controller-final.log`、`cleanup.log`、`preflight-final.json`、`helm-final.txt`、`services-final.txt`。
 
 当前结论是两项修复通过，在线存储扩容丢数据仍未解决；不宣称三个问题全部关闭。
+
+## 4. 在线扩容后续定位与修复验证（2026-12-31）
+
+本节补充第 2 节的定位结果，保留此前丢数据的失败记录。
+
+### 已确认的危险路径
+
+此前 PVC 的 `managedFields` 显示，面板以 `w7panel` 身份写入了 `storage.w7.cc/resize-*` 注解。`resize-pods` 保存的原 Pod 与失败用例一致。现场 PVC webhook 指向面板 agent；对应面板源码在收到 Longhorn PVC 增容时回退真实请求容量，创建自定义扩容任务。
+
+该任务依次执行：记录挂载信息 → 对仍在使用的卷执行 `forceDetach=true` → 扩容 → 恢复绑定 → 删除原 Pod。强制分离前没有等待应用退出及文件系统正常卸载。先前将问题笼统归于 Longhorn 扩容链路不够准确：已发现面板在原生 CSI 之前插入的危险拔盘流程。普通卷同样丢数据的现象不能据此认定为 Longhorn 原生在线扩容缺陷。
+
+### 修复及范围
+
+面板 `common/service/k8s/webhook/pvc.go` 已修改：新请求保留目标容量，交给 external-resizer、Longhorn CSI 与 kubelet 扩容，不再生成强制拔盘任务；清理已结束的旧任务注解，保留其他注解。已有活跃任务仍保留原恢复处理，不能宣称修复会自动中止此前已开始的危险任务。
+
+本轮不修改 Sysrunc 运行时代码。面板 webhook 和 Longhorn 控制器相关测试通过，包括新请求、不干扰历史活跃任务、拒绝冲突目标、清理已结束任务状态。
+
+### 218 隔离验证
+
+仅对本次隔离 namespace 的 PVC 更新排除面板 webhook，验证原生 CSI 路径；其他 namespace 保持原行为。该现场配置验证了修复所选择的扩容路径，不能等同于新面板镜像已在集群运行。
+
+| 场景 | 结果 |
+| --- | --- |
+| 原失败普通 PVC，2Gi → 3Gi，写入后不手动 sync | 同一 Pod UID、同一 PVC UID；标记及 8MiB 随机文件 SHA-256 保留，实际容量约 3Gi |
+| 原失败 rootfs PVC，2Gi → 3Gi，写入后不手动 sync | 同一 Pod UID、同一 PVC UID；FUSE 根目录约 3Gi，标记及 8MiB 随机文件 SHA-256 保留 |
+| 修改 `rootfs-disk-size`，3Gi → 4Gi | 注解触发的正常工作负载更新完成；同一 PVC，原标记和新写文件全部保留，根目录约 4Gi |
+| 缩容至零、等待退出、恢复副本 | 新 Pod 读回两个标记和两个随机文件的相同校验和，随后观察至少 30 秒 |
+
+CSI 日志确认 `ControllerExpandVolume` 与 `NodeExpandVolume` 成功。未执行 fsck、未删除或重建 PVC、未改 Longhorn 共享配置、未重启共享 FS。测试结束删除本轮应用 Deployment，保留全部 PVC 并比对 UID 集合。
+
+原始证据在仓库外：`native-test.log`、`native-plain-result.json`、`native-rootfs-result.json`、`annotation-test.log`、`annotation-result.json`、`csi-final.log`、`panel-tests-final.log`、`cleanup.log`。
+
+共享面板发布会超出原先“仅隔离实例、不要改其他生产工作负载”的范围，须在镜像准备完毕后确认发布范围；此处不宣称整个集群已消除旧扩容路径。
+
+待发布的面板修复镜像：`ccr.ccs.tencentyun.com/afan-public/w7panel-dev:v1.1.97.72-pvc-native-20261231-2`，推送 digest 为 `sha256:1fc54de3c90046f117e1f64486fb0ac7790bf0fe185d26f9dc3e2bddd6c7573b`。已按面板仓库要求先构建前端，再通过 Makefile 构建推送；这不是 Sysrunc 镜像。
+
+## 5. 按 Sysrunc 请求来源生效（2026-12-31）
+
+用户进一步要求“Sysrunc 来的都绕过”。本节取代上一节待全局发布方案：不升级共享面板镜像，仅对 Sysrunc 发起的 PVC 更新启用原生 CSI。
+
+- 用 API Server 已认证的 `request.userInfo.username` 精确匹配 Sysrunc admission 的 ServiceAccount，不按目标 namespace、Pod 名称或可自行填写的 PVC 标签识别。
+- 在面板主 webhook 和 jobs webhook 添加 `native-sysrunc-pvc-resize` 条件：可信账号发起 core/v1 PVC UPDATE 时跳过面板接管。目标可以是任意 namespace；其他账号、其他资源和 CREATE 请求继续走原规则。
+- 删除上一轮仅针对隔离 namespace 的 `sysrunc-resize-native-validation` 条件，避免普通账号在该 namespace 也绕过。
+- Helm 源码增加 `webhook.nativePVCResizeUsers`，默认包含标准 Sysrunc admission 安装身份；自定义安装 namespace/ServiceAccount 时填写实际完整身份，空列表关闭排除。已知身份只代表该安装；不会自动信任其他 namespace 的同名账号。
+- 收回上一轮面板源码中未发布的全局原生扩容修改，普通 PVC 控制器逻辑保持原样。上一节的全局修复镜像不用于本方案。
+
+验证：CEL 测试覆盖三个目标 namespace、可信身份、其他账号、其他 namespace 的同名账号和非 PVC 请求；webhook/Longhorn 相关测试通过。Helm 渲染确认两个入口具有相同条件。现场 server dry-run 对同一 PVC 增容：普通管理员仍返回旧容量及 pending 任务，Sysrunc 身份通过 UPDATE 保留新容量且不创建任务；dry-run 后真实 PVC 容量不变。最初用 PATCH 模拟 Sysrunc 被现有 RBAC 拒绝，改用 admission 实际使用的 UPDATE 验证通过，未扩大权限。
+
+规则已直接应用到 218，不需要重启面板、agent 或 Sysrunc。原始配置备份、dry-run 结果和真实扩容日志继续保存在仓库外。后续升级须使用包含本节规则的 Helm chart；旧 chart 可能覆盖现场条件。
+
+真实 Sysrunc 注解路径复验通过：复用同一 rootfs PVC，将 `rootfs-disk-size` 从 4Gi 改为 5Gi，Sysrunc admission 发出的 PVC UPDATE 立即保留 5Gi 目标，未生成 pending/detaching 等任务；CSI 完成后容器根目录约 5Gi。历史两个标记、新标记和 8MiB 新随机文件 SHA-256 全部保留；Pod 最终 2/2 Ready、restart 0，稳定观察 30 秒后清理测试 Deployment，原 PVC UID 不变。原始证据为 `source-real-test.log`、`source-real-result.json`、`source-update-dryrun.log`、`sysrunc-source-tests.log`；空名单 Helm 渲染也验证通过。
